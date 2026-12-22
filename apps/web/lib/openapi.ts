@@ -16,7 +16,7 @@ import * as links from "./api-schemas/payment-links";
 import * as requests from "./api-schemas/payment-requests";
 import * as payments from "./api-schemas/payments";
 import * as products from "./api-schemas/products";
-import { okSchema, successSchema } from "./api-schemas/shared";
+import { dateSchema, okSchema, successSchema } from "./api-schemas/shared";
 import * as subscriptions from "./api-schemas/subscriptions";
 import * as webhooks from "./api-schemas/webhooks";
 
@@ -166,8 +166,8 @@ const errorResponse = (description: string, headers?: Record<string, unknown>) =
 const PAGE_PARAMETERS: Record<string, z.ZodType> = {
   limit: z.number().int().min(1).max(100),
   starting_after: z.string().uuid().describe("The id of the last row you have."),
-  created_after: z.string().datetime(),
-  created_before: z.string().datetime(),
+  created_after: dateSchema,
+  created_before: dateSchema,
 };
 
 function parameters(op: ApiOperation, filters: Record<string, z.ZodType> = {}) {

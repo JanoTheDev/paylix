@@ -42,7 +42,7 @@
          "productId": {
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
          },
          "customerId": {
           "type": "string"
@@ -104,14 +104,13 @@
           "checkoutId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "trialEndsAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -161,7 +160,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -185,23 +184,19 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "amount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -211,8 +206,8 @@
           "subtotalAmount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -222,8 +217,8 @@
           "taxAmount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -231,23 +226,15 @@
            ]
           },
           "networkKey": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "tokenSymbol": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "paymentId": {
@@ -255,7 +242,7 @@
             {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             {
              "type": "null"
@@ -267,7 +254,7 @@
             {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             {
              "type": "null"
@@ -285,8 +272,7 @@
           },
           "expiresAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "livemode": {
            "type": "boolean"
@@ -374,7 +360,7 @@
           "couponId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "code": {
            "type": "string"
@@ -436,12 +422,12 @@
            "maximum": 9007199254740991
           },
           "subtotalAmount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "amount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           }
          },
          "required": [
@@ -536,7 +522,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -560,13 +546,9 @@
            "type": "string"
           },
           "onChainId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "intervalSeconds": {
@@ -585,8 +567,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -597,8 +578,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -609,8 +589,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -620,7 +599,7 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "productName": {
            "type": "string"
@@ -639,8 +618,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "customer": {
            "type": "object",
@@ -649,43 +627,27 @@
              "type": "string"
             },
             "email": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "firstName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "lastName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "walletAddress": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             }
            },
@@ -747,10 +709,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -758,8 +720,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -767,16 +728,15 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
       "name": "customerId",
       "in": "query",
       "schema": {
-       "description": "Your own id for the customer.",
-       "type": "string"
+       "type": "string",
+       "description": "Your own id for the customer."
       }
      },
      {
@@ -799,14 +759,14 @@
       "name": "metadata",
       "in": "query",
       "schema": {
-       "description": "metadata[key]=value; every pair has to match. At most 10, each key once.",
        "type": "object",
        "propertyNames": {
         "type": "string"
        },
        "additionalProperties": {
         "type": "string"
-       }
+       },
+       "description": "metadata[key]=value; every pair has to match. At most 10, each key once."
       },
       "style": "deepObject",
       "explode": true
@@ -825,7 +785,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "status": {
             "type": "string",
@@ -849,13 +809,9 @@
             "type": "string"
            },
            "onChainId": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "intervalSeconds": {
@@ -874,8 +830,7 @@
             "anyOf": [
              {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              {
               "type": "null"
@@ -886,8 +841,7 @@
             "anyOf": [
              {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              {
               "type": "null"
@@ -898,8 +852,7 @@
             "anyOf": [
              {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              {
               "type": "null"
@@ -909,7 +862,7 @@
            "productId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "productName": {
             "type": "string"
@@ -928,8 +881,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            },
            "customer": {
             "type": "object",
@@ -938,43 +890,27 @@
               "type": "string"
              },
              "email": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "firstName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "lastName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "walletAddress": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              }
             },
@@ -1038,7 +974,7 @@
          "productId": {
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
          },
          "customerId": {
           "type": "string",
@@ -1046,8 +982,7 @@
          },
          "expiresAt": {
           "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+          "format": "date-time"
          },
          "metadata": {
           "type": "object",
@@ -1078,17 +1013,17 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "customerId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -1109,8 +1044,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -1119,8 +1053,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -1171,13 +1104,9 @@
          "type": "object",
          "properties": {
           "txHash": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           }
          }
@@ -1248,8 +1177,7 @@
           },
           "cancelAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -1435,7 +1363,7 @@
          "productId": {
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
          },
          "networkKey": {
           "type": "string"
@@ -1473,14 +1401,13 @@
           "checkoutId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "trialEndsAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -1563,14 +1490,13 @@
           "checkoutId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "trialEndsAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -1646,8 +1572,7 @@
           },
           "trialEndsAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -1791,12 +1716,11 @@
           "paymentId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "nextChargeDate": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -1843,8 +1767,7 @@
         "properties": {
          "nextChargeDate": {
           "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+          "format": "date-time"
          }
         },
         "required": [
@@ -1868,8 +1791,7 @@
           },
           "nextChargeDate": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -1918,7 +1840,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "amount": {
            "type": "integer",
@@ -1931,13 +1853,9 @@
            "maximum": 9007199254740991
           },
           "txHash": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "chain": {
@@ -1947,23 +1865,15 @@
            "type": "string"
           },
           "fromAddress": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "toAddress": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "refundedCents": {
@@ -1973,8 +1883,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "customerId": {
            "type": "string"
@@ -1982,7 +1891,7 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -2054,10 +1963,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -2065,8 +1974,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -2074,16 +1982,15 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
       "name": "customerId",
       "in": "query",
       "schema": {
-       "description": "Your own id for the customer.",
-       "type": "string"
+       "type": "string",
+       "description": "Your own id for the customer."
       }
      },
      {
@@ -2102,14 +2009,14 @@
       "name": "metadata",
       "in": "query",
       "schema": {
-       "description": "metadata[key]=value; every pair has to match. At most 10, each key once.",
        "type": "object",
        "propertyNames": {
         "type": "string"
        },
        "additionalProperties": {
         "type": "string"
-       }
+       },
+       "description": "metadata[key]=value; every pair has to match. At most 10, each key once."
       },
       "style": "deepObject",
       "explode": true
@@ -2128,7 +2035,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "amount": {
             "type": "integer",
@@ -2149,13 +2056,9 @@
             ]
            },
            "txHash": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "chain": {
@@ -2167,26 +2070,18 @@
            "productId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "fromAddress": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "toAddress": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "refundedCents": {
@@ -2208,8 +2103,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            },
            "customer": {
             "type": "object",
@@ -2218,43 +2112,27 @@
               "type": "string"
              },
              "email": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "firstName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "lastName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "walletAddress": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              }
             },
@@ -2355,12 +2233,12 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "paymentId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "amount": {
            "type": "integer",
@@ -2368,13 +2246,9 @@
            "maximum": 9007199254740991
           },
           "reason": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "txHash": {
@@ -2390,8 +2264,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -2434,10 +2307,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -2445,8 +2318,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -2454,8 +2326,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -2475,12 +2346,12 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "paymentId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "amount": {
               "type": "integer",
@@ -2488,13 +2359,9 @@
               "maximum": 9007199254740991
              },
              "reason": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "txHash": {
@@ -2510,8 +2377,7 @@
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              }
             },
             "required": [
@@ -2564,10 +2430,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -2575,8 +2441,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -2584,8 +2449,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -2615,12 +2479,12 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "paymentId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "customerId": {
             "type": "string"
@@ -2631,13 +2495,9 @@
             "maximum": 9007199254740991
            },
            "reason": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "status": {
@@ -2650,13 +2510,9 @@
             ]
            },
            "merchantReason": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "refundId": {
@@ -2664,7 +2520,7 @@
              {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              {
               "type": "null"
@@ -2675,8 +2531,7 @@
             "anyOf": [
              {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              {
               "type": "null"
@@ -2685,8 +2540,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            }
           },
           "required": [
@@ -2733,10 +2587,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -2744,8 +2598,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -2753,8 +2606,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -2774,7 +2626,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "number": {
               "type": "string"
@@ -2789,8 +2641,7 @@
              },
              "issuedAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              "emailStatus": {
               "type": "string",
@@ -2804,7 +2655,7 @@
              "paymentId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "customerId": {
               "type": "string"
@@ -2890,7 +2741,7 @@
            {
             "type": "string",
             "format": "email",
-            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
            },
            {
             "type": "null"
@@ -2959,7 +2810,7 @@
             "id": {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "customerId": {
              "type": "string"
@@ -2968,73 +2819,45 @@
              "type": "string"
             },
             "email": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "firstName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "lastName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "phone": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "walletAddress": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "country": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "taxId": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "source": {
@@ -3053,8 +2876,7 @@
              "anyOf": [
               {
                "type": "string",
-               "format": "date-time",
-               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+               "format": "date-time"
               },
               {
                "type": "null"
@@ -3063,8 +2885,7 @@
             },
             "createdAt": {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             }
            },
            "required": [
@@ -3117,10 +2938,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -3128,8 +2949,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -3137,8 +2957,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -3158,7 +2977,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "customerId": {
               "type": "string"
@@ -3167,73 +2986,45 @@
               "type": "string"
              },
              "email": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "firstName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "lastName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "phone": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "walletAddress": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "country": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "taxId": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "source": {
@@ -3252,8 +3043,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -3262,8 +3052,7 @@
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              }
             },
             "required": [
@@ -3334,7 +3123,7 @@
             "id": {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "customerId": {
              "type": "string"
@@ -3343,73 +3132,45 @@
              "type": "string"
             },
             "email": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "firstName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "lastName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "phone": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "walletAddress": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "country": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "taxId": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "source": {
@@ -3428,8 +3189,7 @@
              "anyOf": [
               {
                "type": "string",
-               "format": "date-time",
-               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+               "format": "date-time"
               },
               {
                "type": "null"
@@ -3438,8 +3198,7 @@
             },
             "createdAt": {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             }
            },
            "required": [
@@ -3467,7 +3226,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "amount": {
               "type": "integer",
@@ -3483,38 +3242,25 @@
               "type": "string"
              },
              "txHash": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              "productName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "productType": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "metadata": {
@@ -3548,7 +3294,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "status": {
               "type": "string",
@@ -3564,15 +3310,13 @@
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              "nextChargeDate": {
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -3583,8 +3327,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -3592,13 +3335,9 @@
               ]
              },
              "productName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "metadata": {
@@ -3630,7 +3369,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "number": {
               "type": "string"
@@ -3645,8 +3384,7 @@
              },
              "issuedAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              "emailStatus": {
               "type": "string",
@@ -3738,7 +3476,7 @@
            {
             "type": "string",
             "format": "email",
-            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
            },
            {
             "type": "null"
@@ -3818,7 +3556,7 @@
             "id": {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "customerId": {
              "type": "string"
@@ -3827,73 +3565,45 @@
              "type": "string"
             },
             "email": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "firstName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "lastName": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "phone": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "walletAddress": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "country": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "taxId": {
-             "anyOf": [
-              {
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
+             "type": [
+              "string",
+              "null"
              ]
             },
             "source": {
@@ -3912,8 +3622,7 @@
              "anyOf": [
               {
                "type": "string",
-               "format": "date-time",
-               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+               "format": "date-time"
               },
               {
                "type": "null"
@@ -3922,8 +3631,7 @@
             },
             "createdAt": {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             }
            },
            "required": [
@@ -4012,7 +3720,7 @@
            "items": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            }
           }
          },
@@ -4102,10 +3810,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -4113,8 +3821,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -4122,8 +3829,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -4143,7 +3849,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "number": {
               "type": "string"
@@ -4158,8 +3864,7 @@
              },
              "issuedAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              "emailStatus": {
               "type": "string",
@@ -4181,13 +3886,9 @@
               "maximum": 9007199254740991
              },
              "taxLabel": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "hostedUrl": {
@@ -4297,10 +3998,10 @@
              "maxLength": 32
             },
             "amount": {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
              "type": "string",
              "maxLength": 40,
-             "pattern": "^\\d+$"
+             "pattern": "^\\d+$",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             }
            },
            "required": [
@@ -4427,7 +4128,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -4436,13 +4137,9 @@
            "type": "string"
           },
           "description": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "type": {
@@ -4530,13 +4227,9 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "reverseChargeEligible": {
@@ -4570,8 +4263,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "prices": {
            "type": "array",
@@ -4581,12 +4273,12 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "productId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "networkKey": {
               "type": "string"
@@ -4595,8 +4287,8 @@
               "type": "string"
              },
              "amount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-              "type": "string"
+              "type": "string",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              },
              "isActive": {
               "type": "boolean"
@@ -4662,10 +4354,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -4673,8 +4365,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -4682,8 +4373,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -4700,7 +4390,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "organizationId": {
             "type": "string"
@@ -4709,13 +4399,9 @@
             "type": "string"
            },
            "description": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "type": {
@@ -4803,13 +4489,9 @@
             ]
            },
            "taxLabel": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "reverseChargeEligible": {
@@ -4843,8 +4525,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            },
            "prices": {
             "type": "array",
@@ -4854,12 +4535,12 @@
               "id": {
                "type": "string",
                "format": "uuid",
-               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
               },
               "productId": {
                "type": "string",
                "format": "uuid",
-               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
               },
               "networkKey": {
                "type": "string"
@@ -4868,8 +4549,8 @@
                "type": "string"
               },
               "amount": {
-               "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-               "type": "string"
+               "type": "string",
+               "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
               },
               "isActive": {
                "type": "boolean"
@@ -4945,7 +4626,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -4954,13 +4635,9 @@
            "type": "string"
           },
           "description": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "type": {
@@ -5048,13 +4725,9 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "reverseChargeEligible": {
@@ -5088,8 +4761,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "prices": {
            "type": "array",
@@ -5099,12 +4771,12 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "productId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "networkKey": {
               "type": "string"
@@ -5113,8 +4785,8 @@
               "type": "string"
              },
              "amount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-              "type": "string"
+              "type": "string",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              },
              "isActive": {
               "type": "boolean"
@@ -5233,10 +4905,10 @@
              "maxLength": 32
             },
             "amount": {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
              "type": "string",
              "maxLength": 40,
-             "pattern": "^\\d+$"
+             "pattern": "^\\d+$",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             }
            },
            "required": [
@@ -5358,7 +5030,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -5367,13 +5039,9 @@
            "type": "string"
           },
           "description": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "type": {
@@ -5461,13 +5129,9 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "reverseChargeEligible": {
@@ -5501,8 +5165,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "prices": {
            "type": "array",
@@ -5512,12 +5175,12 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "productId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "networkKey": {
               "type": "string"
@@ -5526,8 +5189,8 @@
               "type": "string"
              },
              "amount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-              "type": "string"
+              "type": "string",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              },
              "isActive": {
               "type": "boolean"
@@ -5596,7 +5259,7 @@
          "productId": {
           "type": "string",
           "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
          },
          "name": {
           "type": "string",
@@ -5646,7 +5309,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "url": {
            "type": "string"
@@ -5654,39 +5317,27 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "name": {
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "networkKey": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "tokenSymbol": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "isActive": {
@@ -5727,8 +5378,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -5774,10 +5424,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -5785,8 +5435,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -5794,8 +5443,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -5812,7 +5460,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "url": {
             "type": "string"
@@ -5820,39 +5468,27 @@
            "productId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "name": {
             "type": "string"
            },
            "customerId": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "networkKey": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "tokenSymbol": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "isActive": {
@@ -5893,8 +5529,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            }
           },
           "required": [
@@ -5950,7 +5585,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "url": {
            "type": "string"
@@ -5958,39 +5593,27 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "name": {
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "networkKey": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "tokenSymbol": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "isActive": {
@@ -6031,8 +5654,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -6126,7 +5748,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "url": {
            "type": "string"
@@ -6134,39 +5756,27 @@
           "productId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "name": {
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "networkKey": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "tokenSymbol": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "isActive": {
@@ -6207,8 +5817,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -6307,7 +5916,7 @@
           "type": "string",
           "maxLength": 254,
           "format": "email",
-          "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
          },
          "lines": {
           "minItems": 1,
@@ -6327,10 +5936,10 @@
              "maximum": 100000
             },
             "unitAmount": {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
              "type": "string",
              "maxLength": 40,
-             "pattern": "^\\d+$"
+             "pattern": "^\\d+$",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             }
            },
            "required": [
@@ -6363,8 +5972,7 @@
          },
          "dueAt": {
           "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+          "format": "date-time"
          },
          "remindersEnabled": {
           "type": "boolean"
@@ -6393,7 +6001,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -6407,33 +6015,21 @@
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientName": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientEmail": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "lines": {
@@ -6452,10 +6048,10 @@
               "maximum": 100000
              },
              "unitAmount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
               "type": "string",
               "maxLength": 40,
-              "pattern": "^\\d+$"
+              "pattern": "^\\d+$",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              }
             },
             "required": [
@@ -6466,14 +6062,14 @@
            }
           },
           "subtotalAmount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "taxAmount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -6493,18 +6089,14 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "amount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "networkKey": {
            "type": "string"
@@ -6513,21 +6105,16 @@
            "type": "string"
           },
           "note": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "dueAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -6542,7 +6129,7 @@
             {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             {
              "type": "null"
@@ -6556,8 +6143,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -6568,8 +6154,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -6580,8 +6165,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -6590,8 +6174,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -6647,10 +6230,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -6658,8 +6241,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -6667,8 +6249,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -6700,7 +6281,7 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "status": {
               "type": "string",
@@ -6714,33 +6295,21 @@
               "type": "string"
              },
              "customerId": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "recipientName": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "recipientEmail": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "lines": {
@@ -6759,10 +6328,10 @@
                  "maximum": 100000
                 },
                 "unitAmount": {
-                 "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
                  "type": "string",
                  "maxLength": 40,
-                 "pattern": "^\\d+$"
+                 "pattern": "^\\d+$",
+                 "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
                 }
                },
                "required": [
@@ -6773,14 +6342,14 @@
               }
              },
              "subtotalAmount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-              "type": "string"
+              "type": "string",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              },
              "taxAmount": {
               "anyOf": [
                {
-                "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-                "type": "string"
+                "type": "string",
+                "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
                },
                {
                 "type": "null"
@@ -6800,18 +6369,14 @@
               ]
              },
              "taxLabel": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "amount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-              "type": "string"
+              "type": "string",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              },
              "networkKey": {
               "type": "string"
@@ -6820,21 +6385,16 @@
               "type": "string"
              },
              "note": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "dueAt": {
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -6849,7 +6409,7 @@
                {
                 "type": "string",
                 "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                },
                {
                 "type": "null"
@@ -6863,8 +6423,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -6875,8 +6434,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -6887,8 +6445,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -6897,8 +6454,7 @@
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              }
             },
             "required": [
@@ -6973,7 +6529,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -6987,33 +6543,21 @@
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientName": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientEmail": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "lines": {
@@ -7032,10 +6576,10 @@
               "maximum": 100000
              },
              "unitAmount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
               "type": "string",
               "maxLength": 40,
-              "pattern": "^\\d+$"
+              "pattern": "^\\d+$",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              }
             },
             "required": [
@@ -7046,14 +6590,14 @@
            }
           },
           "subtotalAmount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "taxAmount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -7073,18 +6617,14 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "amount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "networkKey": {
            "type": "string"
@@ -7093,21 +6633,16 @@
            "type": "string"
           },
           "note": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "dueAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7122,7 +6657,7 @@
             {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             {
              "type": "null"
@@ -7136,8 +6671,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7148,8 +6682,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7160,8 +6693,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7170,8 +6702,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -7239,7 +6770,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -7253,33 +6784,21 @@
            "type": "string"
           },
           "customerId": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientName": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "recipientEmail": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "lines": {
@@ -7298,10 +6817,10 @@
               "maximum": 100000
              },
              "unitAmount": {
-              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
               "type": "string",
               "maxLength": 40,
-              "pattern": "^\\d+$"
+              "pattern": "^\\d+$",
+              "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
              }
             },
             "required": [
@@ -7312,14 +6831,14 @@
            }
           },
           "subtotalAmount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "taxAmount": {
            "anyOf": [
             {
-             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-             "type": "string"
+             "type": "string",
+             "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
             },
             {
              "type": "null"
@@ -7339,18 +6858,14 @@
            ]
           },
           "taxLabel": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "amount": {
-           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18.",
-           "type": "string"
+           "type": "string",
+           "description": "Whole number in the token's smallest unit, not cents: \"10000000\" is 10 USDC where USDC has 6 decimals; on BNB it has 18."
           },
           "networkKey": {
            "type": "string"
@@ -7359,21 +6874,16 @@
            "type": "string"
           },
           "note": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "dueAt": {
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7388,7 +6898,7 @@
             {
              "type": "string",
              "format": "uuid",
-             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             {
              "type": "null"
@@ -7402,8 +6912,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7414,8 +6923,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7426,8 +6934,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7436,8 +6943,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -7535,8 +7041,7 @@
          },
          "redeemBy": {
           "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+          "format": "date-time"
          },
          "firstTimeCustomerOnly": {
           "type": "boolean"
@@ -7562,7 +7067,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "code": {
            "type": "string"
@@ -7639,8 +7144,7 @@
            "anyOf": [
             {
              "type": "string",
-             "format": "date-time",
-             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+             "format": "date-time"
             },
             {
              "type": "null"
@@ -7655,13 +7159,11 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "updatedAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -7709,10 +7211,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -7720,8 +7222,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -7729,8 +7230,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -7747,7 +7247,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "code": {
             "type": "string"
@@ -7824,8 +7324,7 @@
             "anyOf": [
              {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              },
              {
               "type": "null"
@@ -7840,13 +7339,11 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            },
            "updatedAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            }
           },
           "required": [
@@ -7940,10 +7437,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -7951,8 +7448,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -7960,8 +7456,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -7978,7 +7473,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "type": {
             "type": "string",
@@ -7992,29 +7487,20 @@
             "type": "string"
            },
            "reason": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "createdBy": {
-            "anyOf": [
-             {
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
+            "type": [
+             "string",
+             "null"
             ]
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            }
           },
           "required": [
@@ -8090,7 +7576,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "type": {
            "type": "string",
@@ -8104,29 +7590,20 @@
            "type": "string"
           },
           "reason": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "createdBy": {
-           "anyOf": [
-            {
-             "type": "string"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "string",
+            "null"
            ]
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -8268,7 +7745,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -8290,8 +7767,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           },
           "secret": {
            "type": "string"
@@ -8336,10 +7812,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -8347,8 +7823,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -8356,8 +7831,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      }
     ],
@@ -8374,7 +7848,7 @@
            "id": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
            },
            "organizationId": {
             "type": "string"
@@ -8396,8 +7870,7 @@
            },
            "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            "format": "date-time"
            }
           },
           "required": [
@@ -8448,7 +7921,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -8470,8 +7943,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -8573,7 +8045,7 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "organizationId": {
            "type": "string"
@@ -8595,8 +8067,7 @@
           },
           "createdAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -8690,15 +8161,14 @@
           "id": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "secret": {
            "type": "string"
           },
           "previousSecretExpiresAt": {
            "type": "string",
-           "format": "date-time",
-           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+           "format": "date-time"
           }
          },
          "required": [
@@ -8745,10 +8215,10 @@
       "name": "starting_after",
       "in": "query",
       "schema": {
-       "description": "The id of the last row you have.",
        "type": "string",
        "format": "uuid",
-       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+       "description": "The id of the last row you have."
       }
      },
      {
@@ -8756,8 +8226,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -8765,8 +8234,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "format": "date-time",
-       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+       "format": "date-time"
       }
      },
      {
@@ -8805,17 +8273,17 @@
              "id": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "webhookId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "eventId": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
              },
              "event": {
               "type": "string"
@@ -8848,23 +8316,15 @@
               ]
              },
              "responseBody": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "lastError": {
-              "anyOf": [
-               {
-                "type": "string"
-               },
-               {
-                "type": "null"
-               }
+              "type": [
+               "string",
+               "null"
               ]
              },
              "attempts": {
@@ -8876,8 +8336,7 @@
               "anyOf": [
                {
                 "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                "format": "date-time"
                },
                {
                 "type": "null"
@@ -8886,8 +8345,7 @@
              },
              "createdAt": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+              "format": "date-time"
              }
             },
             "required": [
@@ -9000,7 +8458,7 @@
           "deliveryId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -9075,7 +8533,7 @@
           "deliveryId": {
            "type": "string",
            "format": "uuid",
-           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "status": {
            "type": "string",
@@ -9168,10 +8626,10 @@
            "type": "string"
           },
           "amountMinted": {
-           "description": "Whole test USDC, not cents.",
            "type": "integer",
            "minimum": -9007199254740991,
-           "maximum": 9007199254740991
+           "maximum": 9007199254740991,
+           "description": "Whole test USDC, not cents."
           }
          },
          "required": [

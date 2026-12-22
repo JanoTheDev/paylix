@@ -8,7 +8,14 @@ import { z } from "zod/v4";
 
 export const metadataSchema = z.record(z.string(), z.string());
 export const uuidSchema = z.string().uuid();
-export const dateSchema = z.string().datetime();
+/** A moment in UTC. The seconds may be left out: callers of the API do that, and zod 4 alone would refuse it. */
+export const dateSchema = z
+  .string()
+  .refine(
+    (date) => z.iso.datetime().safeParse(date.replace(/(T\d\d:\d\d)Z$/, "$1:00Z")).success,
+    "Invalid ISO datetime",
+  )
+  .meta({ format: "date-time" });
 /** Every amount that is not in cents. The file's readers see the description. */
 export const baseUnitsSchema = z
   .string()
