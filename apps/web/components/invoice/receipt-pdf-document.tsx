@@ -1,5 +1,6 @@
 import { Document, Page, Text, View, StyleSheet, Link } from "@react-pdf/renderer";
 import type { Invoice } from "@paylix/db/schema";
+import { formatDateTime } from "@/lib/format";
 
 const styles = StyleSheet.create({
   page: { padding: 48, fontSize: 10, fontFamily: "Helvetica", color: "#0b0b0f" },
@@ -46,13 +47,7 @@ interface Props {
 
 export function ReceiptPdfDocument({ invoice, payment, blockExplorer }: Props) {
   const txUrl = payment.txHash ? `${blockExplorer}/tx/${payment.txHash}` : null;
-  const paidOn = new Date(payment.createdAt).toLocaleString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const paidOn = formatDateTime(payment.createdAt);
 
   return (
     <Document>

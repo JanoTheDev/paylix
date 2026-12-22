@@ -1,5 +1,6 @@
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { Invoice, InvoiceLineItem } from "@paylix/db/schema";
+import { formatDate } from "@/lib/format";
 
 const styles = StyleSheet.create({
   page: { padding: 40, fontSize: 10, fontFamily: "Helvetica", color: "#0b0b0f" },
@@ -47,7 +48,7 @@ export function InvoicePdfDocument({ invoice, lineItems }: Props) {
             <Text style={styles.title}>Invoice</Text>
             <Text style={styles.number}>{invoice.number}</Text>
             <Text style={{ marginTop: 4 }}>
-              Issued {new Date(invoice.issuedAt).toLocaleDateString()}
+              Issued {formatDate(invoice.issuedAt)}
             </Text>
           </View>
         </View>

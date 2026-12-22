@@ -1,4 +1,5 @@
 import type { Invoice, InvoiceLineItem } from "@paylix/db/schema";
+import { formatDate } from "@/lib/format";
 
 interface Props {
   invoice: Invoice;
@@ -49,7 +50,7 @@ export function HostedInvoice({ invoice, lineItems, downloadHref, receiptHref }:
           </div>
           <div className="font-mono text-lg">{invoice.number}</div>
           <div className="mt-2 text-xs text-foreground-muted">
-            Issued {new Date(invoice.issuedAt).toLocaleDateString()}
+            Issued {formatDate(invoice.issuedAt)}
           </div>
           <div className="mt-4 flex flex-col items-end gap-1.5">
             <a

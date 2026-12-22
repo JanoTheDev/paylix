@@ -6,14 +6,18 @@ import { HostedInvoice } from "@/components/invoice/hosted-invoice";
 import { PageShell, PageHeader } from "@/components/paykit";
 import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
+import { isUuid } from "@/app/api/_shared/pagination";
 
 interface PageProps {
   params: Promise<{ id: string }>;
 }
 
 export default async function InvoiceDetailPage({ params }: PageProps) {
-  const { organizationId, livemode } = await getActiveOrgOrRedirect();
-  const { id } = await params;
+  const [{ organizationId, livemode }, { id }] = await Promise.all([
+    getActiveOrgOrRedirect(),
+    params,
+  ]);
+  if (!isUuid(id)) notFound();
 
   const [invoice] = await db
     .select()
