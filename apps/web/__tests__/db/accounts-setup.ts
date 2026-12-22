@@ -52,6 +52,9 @@ export const mail = {
   },
 };
 
+// biome-ignore lint/suspicious/noExplicitAny: every route has its own params and answer
+type Loose = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
 let addresses = 0;
 type Handler = (request: Request, context: { params: Promise<never> }) => Promise<Response>;
 
@@ -75,8 +78,7 @@ export class Person {
   }
 
   /** A request to the login library, through the app's own route. */
-  // biome-ignore lint/suspicious/noExplicitAny: every endpoint answers something else
-  async auth(path: string, body?: unknown, extra?: Record<string, string>): Promise<{ status: number; body: any; headers: Headers }> {
+  async auth(path: string, body?: unknown, extra?: Record<string, string>): Promise<{ status: number; body: Loose; headers: Headers }> {
     const { GET, POST } = await import("@/app/api/auth/[...all]/route");
     const request = new Request(`http://localhost:3000/api/auth${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -113,8 +115,7 @@ export class Person {
   }
 
   /** One of the app's own routes, as this person. */
-  // biome-ignore lint/suspicious/noExplicitAny: every route has its own params and answer
-  async call(handler: (request: Request, context: any) => Promise<Response>, options: { method?: string; body?: unknown; params?: Record<string, string>; headers?: Record<string, string> } = {}): Promise<{ status: number; body: any }> {
+  async call(handler: (request: Request, context: Loose) => Promise<Response>, options: { method?: string; body?: unknown; params?: Record<string, string>; headers?: Record<string, string> } = {}): Promise<{ status: number; body: Loose }> {
     state.headers = this.headers(options.headers);
     const request = new Request("http://localhost:3000/api/x", {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
