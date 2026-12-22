@@ -49,7 +49,7 @@ export function unsubscribeUrl(
   return appUrl(`/api/public/unsubscribe?token=${payload}.${hmac(secret, payload)}`);
 }
 
-const PORTAL_LINK_DAYS = 30;
+const PORTAL_LINK_DAYS = 7;
 
 export function portalUrl(customerId: string): string | null {
   const secret = usable(process.env.BETTER_AUTH_SECRET);

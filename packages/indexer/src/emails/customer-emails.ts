@@ -237,6 +237,18 @@ async function prepare(mail: SubscriptionEmail): Promise<Prepared> {
       break;
     case "trial-ending-soon": {
       if (subscription.status !== "trialing") return { skip: "trial is over" };
+      // A changed plan or wallet that takes over later: nothing was free.
+      if (subscription.replacesSubscriptionId) {
+        const chargeDate = formatDate(trialEndsAt);
+        subject = `${product.name} renews on ${chargeDate}`;
+        body = createElement(RenewalReminderEmail, {
+          ...common,
+          amountLabel: firstCharge,
+          chargeDate,
+          portalUrl: portal,
+        });
+        break;
+      }
       const days = Math.max(0, Math.ceil((trialEndsAt.getTime() - Date.now()) / 86_400_000));
       const daysLeft = `${days} day${days === 1 ? "" : "s"}`;
       subject = `Your trial of ${product.name} ends in ${daysLeft}`;

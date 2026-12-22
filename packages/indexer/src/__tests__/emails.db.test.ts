@@ -164,6 +164,21 @@ describe.skipIf(!testServerUrl)("mails", () => {
     expect((await rows()).at(-1)?.last_error).toBe("customer unsubscribed");
   });
 
+  it("calls a changed plan that starts later a renewal, not a trial", async () => {
+    const m = await team();
+    const old = await subscription(m);
+    const id = await subscription(m, {
+      status: "trialing",
+      trial_ends_at: inDays(2),
+      replaces_subscription_id: old,
+    });
+    await customerMails.enqueueSubscriptionEmail({ kind: "trial-ending-soon", subscriptionId: id });
+    await outbox.sendDueEmails();
+    expect(mailer.sent[0].subject).toMatch(/^Pro renews on /);
+    expect(html()).toContain("10.50 USDC");
+    expect(html()).not.toMatch(/trial (ends|of)/i);
+  });
+
   it("puts what happens within an hour into one mail for owners and admins", async () => {
     const m = await team({ merchantPayment: true });
     await payment(m);
