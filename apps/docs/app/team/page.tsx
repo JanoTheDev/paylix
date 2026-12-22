@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { List, P, PageHeading, SectionHeading, Table } from "@/components/docs";
+
+export const metadata: Metadata = { title: "Team and roles" };
+
+export default function Page() {
+  return (
+    <>
+      <PageHeading
+        title="Team and roles"
+        description="Everything in Paylix belongs to a team. Invite people under Settings, Team, and give each a role."
+      />
+      <Table
+        head={["Can", "Owner", "Admin", "Member"]}
+        rows={[
+          ["See payments, customers and subscriptions", "Yes", "Yes", "Yes"],
+          ["Manage products, checkout links and payment links", "Yes", "Yes", "Yes"],
+          ["Record refunds, decide refund requests, give gifts", "Yes", "Yes", "No"],
+          ["Manage API keys, webhooks and the blocklist", "Yes", "Yes", "No"],
+          ["Delete customers or export their data", "Yes", "Yes", "No"],
+          ["Change the payout wallet and settings", "Yes", "Yes", "No"],
+          ["Invite and remove people", "Yes", "Yes", "No"],
+          ["Hand over or delete the team", "Yes", "No", "No"],
+        ]}
+      />
+      <P>An [API key](/api-keys) acts as an admin, without the parts about keys, people, settings and wallets.</P>
+      <SectionHeading>Invitations</SectionHeading>
+      <List
+        items={[
+          "The invited person gets a mail with a link that works for 7 days.",
+          "If the server sends no mail, you see the link and pass it on yourself. Treat it like a password.",
+          "They sign in or register with the invited address.",
+        ]}
+      />
+      <SectionHeading>More than one team</SectionHeading>
+      <P>
+        One login can be in several teams; switch at the top of the menu. Teams share nothing: not products, not
+        customers, not payout wallets.
+      </P>
+    </>
+  );
+}

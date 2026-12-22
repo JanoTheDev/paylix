@@ -1,89 +1,43 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, CodeBlock, List, P, PageHeading, SectionHeading } from "@/components/docs";
 
-export const metadata: Metadata = { title: "CSV Export" };
+export const metadata: Metadata = { title: "CSV export" };
 
-export default function CsvExportPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="CSV Export"
-        description="Download your payments, subscriptions, invoices, and customers as CSV for accounting tools, reporting, or backup."
+        title="CSV export"
+        description="Download payments and customers from the dashboard, and subscriptions and invoices by address."
       />
-
-      <SectionHeading>From the dashboard</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Click the <strong>Export CSV</strong> button in the header of the
-        Payments or Customers page. The file downloads immediately with a
-        name like{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          paylix-payments-live-2026-04-22.csv
-        </code>
-        . Test mode and live mode export separate files.
-      </p>
-
-      <SectionHeading>Endpoints</SectionHeading>
-      <ul className="ml-5 list-disc space-y-1.5 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            GET /api/payments/export
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            GET /api/subscriptions/export
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            GET /api/invoices/export
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            GET /api/customers/export
-          </code>
-        </li>
-      </ul>
-
-      <SubsectionHeading>Format</SubsectionHeading>
-      <ul className="ml-5 list-disc space-y-1.5 text-sm leading-relaxed text-foreground-muted">
-        <li>UTF-8, RFC 4180. Commas/quotes/newlines are escaped properly.</li>
-        <li>Dates are ISO 8601 (UTC).</li>
-        <li>Amounts are integer cents; the token symbol is a separate column.</li>
-        <li>
-          Metadata expands to <code>metadata.&lt;key&gt;</code> columns. Keys
-          are unioned across all rows in the file.
-        </li>
-      </ul>
-
-      <Callout variant="info" title="50,000 row cap">
-        Exports are capped at 50,000 rows per download. When the cap is
-        hit the response carries an{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          X-Paylix-Truncated: true
-        </code>{" "}
-        header and the dashboard shows a warning toast. Narrow your
-        filters (status, date range) and run multiple exports for full
-        historical pulls.
+      <P>
+        Press **Export CSV** on Payments or Customers. You get the mode you are looking at. The others have no button; open
+        the address while you are signed in:
+      </P>
+      <List
+        items={[
+          "`/api/payments/export`, with `?status=confirmed` if you like",
+          "`/api/customers/export`",
+          "`/api/subscriptions/export`, with `?status=active` if you like",
+          "`/api/invoices/export`",
+        ]}
+      />
+      <SectionHeading>What is in it</SectionHeading>
+      <List
+        items={[
+          "UTF-8 with commas. Dates are ISO 8601 in UTC, amounts are whole cents.",
+          "Each metadata key has a column of its own, such as `metadata.orderId`.",
+          "Text that a spreadsheet would run as a formula is made harmless.",
+        ]}
+      />
+      <Callout variant="warning" title="50,000 rows at most">
+        When there are more, the answer has the header `X-Paylix-Truncated: true` and the file stops there. Use the API with
+        [paging](/pagination) for the rest.
       </Callout>
-
-      <SectionHeading>No secrets in CSVs</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        API key hashes, webhook secrets, and permit signatures are never
-        included in any export.
-      </p>
-
-      <CodeBlock language="bash">{`# Requires an authenticated dashboard session cookie.
-curl -L --cookie-jar paylix.cookies \\
-  "https://pay.example.com/api/payments/export?status=confirmed" \\
-  -o payments.csv`}</CodeBlock>
+      <SectionHeading>From a script</SectionHeading>
+      <P>Exports need a login and do not take an API key. In a script, use the lists of the API:</P>
+      <CodeBlock language="bash">{`curl "$PAYLIX_URL/api/payments?limit=100&created_after=2026-01-01T00:00:00Z" \\
+  -H "Authorization: Bearer $PAYLIX_SECRET_KEY"`}</CodeBlock>
     </>
   );
 }
