@@ -191,10 +191,12 @@ export async function listOtherPlans(old: Subscription) {
 
 /**
  * The checkout as its coupon has to be counted: a discount the customer already
- * has goes on, so it is not redeemed again and its limits do not matter.
+ * has on this plan goes on, so it is not redeemed again and its limits do not
+ * matter. Typed again for another plan, it is a new use.
  */
 export function withoutKeptCoupon(session: CheckoutSession, change: PlannedChange): CheckoutSession {
-  return session.appliedCouponId === change.old.appliedCouponId
+  const { appliedCouponId, productId } = change.old;
+  return session.appliedCouponId === appliedCouponId && session.productId === productId
     ? { ...session, appliedCouponId: null }
     : session;
 }
