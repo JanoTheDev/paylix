@@ -41,7 +41,7 @@ pnpm install
 cp .env.example .env
 # Fill it in as SELFHOST.md, steps 2 and 3, says, and set DATABASE_URL too:
 #   postgresql://paylix:YOUR_DB_PASSWORD@127.0.0.1:5432/paylix
-docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d --wait
 pnpm --filter @paylix/db db:migrate
 pnpm dev
 ```

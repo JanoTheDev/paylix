@@ -44,6 +44,9 @@ git clone https://github.com/JanoTheDev/paylix.git
 cd paylix
 ```
 
+One Paylix per machine. Docker names containers and data after the folder, so a second
+copy in another folder called `paylix` would work on the data of the first.
+
 ## Step 2: settings
 
 ```bash
@@ -66,13 +69,20 @@ Fill in these. The file explains every other setting.
 Leave `DATABASE_URL` empty: the containers find their database by themselves. Set it
 only to use a Postgres of your own, version 15 or newer.
 
-What each wallet is for:
+What each wallet is for, with contracts of version 2, which step 3 deploys. Older ones
+protect less, see [Replace the contracts](#replace-the-contracts).
 
 | Wallet | Does | If its key is stolen |
 |---|---|---|
-| Deployer | Creates the contracts and owns them until you hand them over. Never on the server. | The thief can change the fee and pause payments, but not take a buyer's money. |
+| Deployer | Creates the contracts and owns them until you hand them over. Never on the server. | The thief can send all platform fees to themselves, raise the fee for new orders up to the contract's limit, pause payments, name another relayer and keeper, cancel subscriptions, and give the contracts away. They cannot take a buyer's or merchant's money. |
 | Relayer | Sends what buyers signed, starts and cancels subscriptions. | It cannot redirect a payment. It can cancel subscriptions, up to a daily limit, and spend its gas. |
 | Keeper | Charges subscriptions that are due. | It can charge what is due, and spend its gas. |
+
+If a key is stolen, the owner of the contracts acts on both of them: `setRelayer` or, on
+the `SubscriptionManager`, `setKeeper` with the address of a new wallet, then the new key
+in `.env`. Until that is done `setGaslessPaused(true)` stops the relayer, and `pause()`
+stops everything. If the owner's own key is stolen, only being faster helps: call
+`transferOwnership` to a safe wallet, and accept it from there. So use a multisig.
 
 Relayer and keeper may be one wallet, but two are safer. Both hold only gas:
 
@@ -87,8 +97,8 @@ Relayer and keeper may be one wallet, but two are safer. Both hold only gas:
 
 ## Step 3: deploy the contracts
 
-Create a second file, `.env.deploy`, beside `.env`. No container reads it, and git
-ignores it. Delete the deployer's key from it when you are done.
+Create a second file, `.env.deploy`, beside `.env`, and `chmod 600` it. No container
+reads it, and git ignores it. Delete the deployer's key from it when you are done.
 
 ```bash
 RPC_URL=https://...
@@ -118,8 +128,11 @@ cd ../..
 On a **live network** run the tests first, and use the other script:
 
 ```bash
-forge test
+cd packages/contracts
+set -a; . ../../.env.deploy; set +a
+forge test --no-match-path 'test/mainnet-fork/*'
 forge script script/DeployMainnet.s.sol --rpc-url "$RPC_URL" --broadcast --slow
+cd ../..
 ```
 
 The script prints the addresses. Put them into `.env`:
@@ -185,8 +198,23 @@ pay.example.com {
 You cannot sign in over plain http, except on `localhost`.
 
 The app takes a visitor's address from the header `X-Forwarded-For`, for its rate
-limits. `TRUSTED_PROXY_HOPS=1` in `.env` is right for this one proxy. With a CDN in
-front of it, it is 2.
+limits. `TRUSTED_PROXY_HOPS=1` in `.env` is right for this one proxy.
+
+With a CDN in front of it three things belong together, or visitors share one limit or
+can pick their own address:
+
+- `TRUSTED_PROXY_HOPS=2`
+- Caddy must believe the CDN, and only the CDN. At the top of the `Caddyfile`, with the
+  address ranges your CDN publishes:
+
+  ```
+  {
+  	servers {
+  		trusted_proxies static 192.0.2.0/24 198.51.100.0/24
+  	}
+  }
+  ```
+- A firewall that lets only the CDN reach ports 80 and 443 of this machine.
 
 ## Step 6: the first account and a test payment
 
@@ -210,6 +238,9 @@ front of it, it is 2.
 - [ ] New wallets for every role, none of them from testing
 - [ ] The multisig owns both contracts (step 3), and gets the platform fee
 - [ ] The deployer's key is nowhere on the server
+- [ ] `DISABLE_SIGNUP=true`, unless strangers are meant to open shops here: you pay the gas
+      for all of them, up to `RELAYER_DAILY_LIMIT_PER_TEAM` transactions a day each
+- [ ] The test server is another machine
 - [ ] The contracts are [verified](https://getfoundry.sh/forge/deploying/) on the block explorer
 - [ ] Mail works (`MAIL_DRIVER` and its settings), and `OPERATOR_EMAIL` is somebody who reads it
 - [ ] An uptime monitor watches `/api/health`
@@ -247,13 +278,17 @@ The database holds what no blockchain can give back: customers, invoices, keys, 
 signatures of running trials. `docker compose down -v` deletes it.
 
 ```bash
+umask 077      # what this shell writes from here on, only you can read
 docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > paylix.dump
-docker compose cp web:/app/apps/web/public/uploads ./uploads
+mkdir -p uploads
+docker compose cp web:/app/apps/web/public/uploads/. ./uploads
 ```
 
 Do this every day, and keep copies on another machine, together with `.env`: without
-the same `BETTER_AUTH_SECRET` people are signed out and links in old mails stop
-working. The files hold personal data and keys, so keep them as safe as the server.
+the same `BETTER_AUTH_SECRET` people are signed out, links in old mails stop working, and
+whoever uses two-step login cannot get in: their second step is encrypted with it. Then
+`reset-link.mjs --without-two-step` (see [Watch it](#watch-it)) lets them in one by one.
+The files hold personal data and keys, so keep them as safe as the server.
 
 ### Restore
 
@@ -275,6 +310,13 @@ come back by themselves. Accounts, products and orders made since do not. Compar
 subscriptions with the network afterwards, as in the next section.
 
 ## Upgrade
+
+Two things to know before you start, if your server is from before December 2026:
+
+- **With contracts of version 1 the new version refuses every checkout.** Subscriptions go
+  on. `cast call <PaymentVault> "version()(string)" --rpc-url "$RPC_URL"` answers `"2"`,
+  or fails on an older one. Then [deploy new contracts](#replace-the-contracts) first.
+- Do what [Once](#once-for-a-server-from-before-december-2026) says, at the places it names.
 
 ```bash
 git pull
@@ -301,10 +343,28 @@ docker compose run --rm indexer node --import tsx src/repair-subscriptions.ts
 docker compose run --rm indexer node --import tsx src/repair-subscriptions.ts --apply
 ```
 
-### Once, for a database made before December 2026
+### Once, for a server from before December 2026
 
-Older guides made the database with `db:push`. Then `migrate` stops with
-`type "billing_interval" already exists`. Back up, and mark the old state as done:
+**After `git pull`, before `docker compose build`,** in the old `.env`:
+
+- If `DATABASE_URL` points to `127.0.0.1`, `localhost` or `postgres`, make it empty.
+- If `DB_PASSWORD` is not set, the password is `paylix_dev`. Write that down there for now.
+- Move `DEPLOYER_PRIVATE_KEY` and everything that starts with `TESTNET_` or `MAINNET_`
+  out of it. Nothing reads them there.
+- Delete `MAX_BACKFILL_BLOCKS` and `KEEPER_INTERVAL_MINUTES`, which do nothing now, and
+  `INDEXER_CONFIRMATIONS` and `RPC_POLL_INTERVAL_MS`: each network has its own values.
+
+**The backup** is the only copy of the logos: they were inside the old container, and the
+next `up` replaces it. If the line with `uploads` says that there is no such folder, nobody
+has uploaded one. After `docker compose up -d` put them back:
+
+```bash
+docker compose cp ./uploads/. web:/app/apps/web/public/uploads
+docker compose exec -u root web chown -R node:node /app/apps/web/public/uploads
+```
+
+**If `migrate` stops** with `type "billing_interval" already exists`, the database was made
+with `db:push`, as older guides said. Mark the old state as done:
 
 ```bash
 docker compose run --rm migrate node scripts/baseline-stamp.mjs --dry-run
@@ -314,33 +374,35 @@ docker compose up -d
 
 If it refuses, it says what is missing and has changed nothing.
 
-Also once, in the old `.env`:
+**When it runs, change the passwords.** The old `docker-compose.yml` opened Postgres to
+the internet, with the password `paylix_dev` unless you had set another. Set a new one in
+the database, then the same in `.env`, and run `docker compose up -d`:
 
-- **The old `docker-compose.yml` opened Postgres to the internet**, with the password
-  `paylix_dev` unless you had set another. If yours was reachable, treat the data as
-  seen: change `BETTER_AUTH_SECRET`, the API keys and the webhook secrets, and check
-  every payout wallet. Change the password in the database, then in `.env`:
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "\password"'
+```
 
-  ```bash
-  docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "\password"'
-  ```
-- If `DATABASE_URL` points to `127.0.0.1` or `postgres`, make it empty.
-- Move `DEPLOYER_PRIVATE_KEY` and everything that starts with `TESTNET_` or `MAINNET_`
-  out of it. Nothing reads them there.
-- Delete `MAX_BACKFILL_BLOCKS` and `KEEPER_INTERVAL_MINUTES`, which do nothing now, and
-  `INDEXER_CONFIRMATIONS` and `RPC_POLL_INTERVAL_MS`: each network has its own values.
+If yours was reachable, treat the data as seen: change the API keys and the webhook
+secrets, and check every payout wallet. Change `BETTER_AUTH_SECRET` too. That signs
+everybody out, and people with two-step login need a link from
+`reset-link.mjs --without-two-step` afterwards.
 
 ## Replace the contracts
 
 This version of Paylix needs contracts whose `version()` is `"2"`. With older ones
 checkouts are refused, but subscriptions go on. Contracts cannot be changed and
 subscriptions cannot be moved, so the old `SubscriptionManager` keeps charging until its
-last subscriber is gone. In short:
+last subscriber is gone. In this order:
 
-1. Deploy new contracts as in step 3, up to `acceptOwnership()`.
-2. Wait until open checkouts have expired and trials have started to pay: they were
+1. **Decide on the wallets first.** Contracts of version 1 know no keeper: only their
+   relayer can renew. As long as one of them has subscribers, relayer and keeper must both
+   be that old wallet. So deploy with its address as `RELAYER_ADDRESS` and
+   `KEEPER_ADDRESS`, and use its key for `RELAYER_PRIVATE_KEY` and `KEEPER_PRIVATE_KEY`.
+   With other addresses the new contracts accept neither key, and nothing is charged.
+2. Deploy new contracts as in step 3, up to `acceptOwnership()`.
+3. Wait until open checkouts have expired and trials have started to pay: they were
    signed for the old contracts.
-3. In `.env`, set the new addresses, and add the old ones to the retired contracts.
+4. In `.env`, set the new addresses, and add the old ones to the retired contracts.
    **Without the third line nobody renews the existing subscriptions.**
 
    ```bash
@@ -349,10 +411,12 @@ last subscriber is gone. In short:
    BASE_RETIRED_SUBSCRIPTION_MANAGERS=0xOld...
    BASE_RETIRED_PAYMENT_VAULTS=0xOld...
    ```
-4. Contracts of version 1 know no keeper. As long as one of them has subscribers, use
-   the key of its relayer for both `RELAYER_PRIVATE_KEY` and `KEEPER_PRIVATE_KEY`, and
-   its address for both when you deploy.
 5. `docker compose up -d --build`, then check `/api/health`.
+6. **Close the old contracts to new orders**, from their owner: `setGaslessPaused(true)` on
+   the old manager and `pause()` on the old vault. Contracts of version 1 trust their
+   relayer more than those of version 2 do, so until this is done, and until the last
+   subscriber is gone, take extra care of that key. It has no daily limit for cancelling
+   there.
 
 Do not `pause()` the old manager while it has subscribers: that stops the charges too.
 [The contracts' README](packages/contracts/README.md#replacing-contracts-that-are-in-use)
@@ -365,9 +429,9 @@ For development. Needs Node.js 24 and pnpm 9.15.4 (`corepack enable pnpm`). In `
 
 ```bash
 pnpm install
-docker compose -f docker-compose.dev.yml up -d     # only Postgres, on 127.0.0.1:5432
+docker compose -f docker-compose.dev.yml up -d --wait   # only Postgres, on 127.0.0.1:5432
 pnpm --filter @paylix/db db:migrate
-pnpm dev                                           # dashboard :3000, docs :3001, indexer
+pnpm dev                                                # dashboard :3000, docs :3001, indexer
 ```
 
 Stop the containers `web` and `indexer` first if they run on the same machine. The tools

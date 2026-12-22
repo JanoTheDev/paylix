@@ -29,7 +29,7 @@ try {
   console.error(`The migration failed and changed nothing: ${cause.message || cause.code}`);
   if (cause.detail) console.error(cause.detail);
   if (cause.message?.includes('type "billing_interval" already exists')) {
-    console.error("This database was made with db:push. See SELFHOST.md, \"Once, for a database made before December 2026\".");
+    console.error("This database was made with db:push. See SELFHOST.md, \"Once, for a server from before December 2026\".");
   }
   process.exitCode = 1;
 } finally {
