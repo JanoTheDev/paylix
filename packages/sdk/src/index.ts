@@ -1,5 +1,22 @@
 export { Paylix } from "./client";
-export { webhooks } from "./webhooks";
+export {
+  webhooks,
+  WebhookVerificationError,
+  type WebhookParseParams,
+} from "./webhooks";
+export type {
+  PaylixEvent,
+  WebhookEventMap,
+  WebhookEventName,
+} from "./events";
+export type {
+  CreatePaymentRequestParams,
+  ListPaymentRequestsParams,
+  ListPaymentRequestsResult,
+  PaymentRequest,
+  PaymentRequestLine,
+  PaymentRequestStatus,
+} from "./payment-requests";
 export { NETWORKS } from "./networks";
 export {
   PaylixError,
@@ -28,16 +45,33 @@ export type {
 export type {
   ReplayWebhookDeliveryResult,
   SendTestWebhookResult,
+  WebhookDelivery,
+  ListWebhookDeliveriesResult,
 } from "./webhook-management";
 export type {
   GiftSubscriptionParams,
   GiftedSubscription,
   CancelWhen,
 } from "./subscription-schedule";
-export type { RefundPaymentParams, Refund } from "./refunds";
+export type {
+  RefundPaymentParams,
+  Refund,
+  ListRefundsResult,
+  RefundRequest,
+  RefundRequestStatus,
+  ListRefundRequestsParams,
+} from "./refunds";
 export type { FaucetParams, FaucetResult } from "./test";
 export type {
   PaylixConfig,
+  RequestConfig,
+  ListParams,
+  Checkout,
+  ChangeSubscriptionPlanParams,
+  InvoiceSummary,
+  ListInvoicesResult,
+  ListCustomersResult,
+  WebhookSignParams,
   PaylixNetwork,
   SubscriptionStatus,
   PaymentStatus,

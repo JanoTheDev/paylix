@@ -1,5 +1,5 @@
-import { request } from "./request";
-import type { PaylixConfig } from "./types";
+import { buildQuery, request } from "./request";
+import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 /**
  * Discount shape. Mirrors the `coupon_type` enum in
@@ -34,7 +34,7 @@ export interface Coupon {
 }
 
 export interface CreateCouponParams {
-  /** Case-sensitive code the buyer types at checkout, e.g. `"WELCOME10"`. */
+  /** Code the buyer types at checkout, e.g. `"WELCOME10"`. Upper and lower case are the same. */
   code: string;
   type: CouponType;
   /** 1-100. Required when `type` is `"percent"`. */
@@ -54,13 +54,19 @@ export interface CreateCouponParams {
 export async function createCoupon(
   config: PaylixConfig,
   params: CreateCouponParams,
+  options?: RequestConfig,
 ): Promise<Coupon> {
-  return request<Coupon>(config, "POST", "/api/coupons", { body: params });
+  return request<Coupon>(config, "POST", "/api/coupons", { body: params, idempotencyKey: options?.idempotencyKey });
 }
 
 /** Lists every coupon on the organization, archived ones included. */
-export async function listCoupons(config: PaylixConfig): Promise<Coupon[]> {
-  return request<Coupon[]>(config, "GET", "/api/coupons");
+export async function listCoupons(
+  config: PaylixConfig,
+  params?: ListParams,
+): Promise<Coupon[]> {
+  return request<Coupon[]>(config, "GET", "/api/coupons", {
+    query: buildQuery(params),
+  });
 }
 
 /**
@@ -89,9 +95,9 @@ export interface ApplyCouponResult {
   durationInCycles: number | null;
   /** Discount applied to this session, integer cents. */
   discountCents: number;
-  /** Pre-discount total, in the token's native units, as a decimal string. */
+  /** Before the discount, in the token's smallest unit. */
   subtotalAmount: string;
-  /** Post-discount total, in the token's native units, as a decimal string. */
+  /** After the discount, in the token's smallest unit. */
   amount: string;
 }
 
@@ -103,12 +109,13 @@ export async function applyCouponToCheckout(
   config: PaylixConfig,
   sessionId: string,
   code: string,
+  options?: RequestConfig,
 ): Promise<ApplyCouponResult> {
   return request<ApplyCouponResult>(
     config,
     "POST",
     `/api/checkout/${encodeURIComponent(sessionId)}/apply-coupon`,
-    { body: { code } },
+    { body: { code }, idempotencyKey: options?.idempotencyKey },
   );
 }
 

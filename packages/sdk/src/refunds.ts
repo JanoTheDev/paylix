@@ -1,5 +1,5 @@
-import { request } from "./request";
-import type { PaylixConfig, PaymentStatus } from "./types";
+import { buildQuery, request } from "./request";
+import type { ListParams, PaylixConfig, PaymentStatus, RequestConfig } from "./types";
 
 export interface RefundPaymentParams {
   paymentId: string;
@@ -36,12 +36,62 @@ export interface Refund {
 export async function refundPayment(
   config: PaylixConfig,
   params: RefundPaymentParams,
+  options?: RequestConfig,
 ): Promise<Refund> {
   const { paymentId, ...body } = params;
   return request<Refund>(
     config,
     "POST",
     `/api/payments/${encodeURIComponent(paymentId)}/refund`,
-    { body },
+    { body, idempotencyKey: options?.idempotencyKey },
   );
+}
+
+export interface ListRefundsResult {
+  refunds: Refund[];
+  has_more: boolean;
+}
+
+export async function listRefunds(
+  config: PaylixConfig,
+  params?: ListParams,
+): Promise<ListRefundsResult> {
+  return request<ListRefundsResult>(config, "GET", "/api/refunds", {
+    query: buildQuery(params),
+  });
+}
+
+export type RefundRequestStatus =
+  | "pending"
+  | "approved"
+  | "declined"
+  | "expired";
+
+/** A customer asking for a refund in the portal. You decide in the dashboard. */
+export interface RefundRequest {
+  id: string;
+  paymentId: string;
+  customerId: string;
+  /** Integer cents. */
+  amount: number;
+  reason: string | null;
+  status: RefundRequestStatus;
+  merchantReason: string | null;
+  /** Set once approved. */
+  refundId: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export interface ListRefundRequestsParams extends ListParams {
+  status?: RefundRequestStatus;
+}
+
+export async function listRefundRequests(
+  config: PaylixConfig,
+  params?: ListRefundRequestsParams,
+): Promise<RefundRequest[]> {
+  return request<RefundRequest[]>(config, "GET", "/api/refund-requests", {
+    query: buildQuery(params),
+  });
 }

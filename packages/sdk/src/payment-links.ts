@@ -1,5 +1,5 @@
-import { request } from "./request";
-import type { PaylixConfig } from "./types";
+import { buildQuery, request } from "./request";
+import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 export interface CreatePaymentLinkParams {
   productId: string;
@@ -53,9 +53,11 @@ export interface CreatePaymentLinkResult {
 export async function createPaymentLink(
   config: PaylixConfig,
   params: CreatePaymentLinkParams,
+  options?: RequestConfig,
 ): Promise<CreatePaymentLinkResult> {
   const link = await request<PaymentLink>(config, "POST", "/api/payment-links", {
     body: params,
+    idempotencyKey: options?.idempotencyKey,
   });
   return {
     link,
@@ -66,8 +68,11 @@ export async function createPaymentLink(
 /** Lists every payment link on the organization, archived ones included. */
 export async function listPaymentLinks(
   config: PaylixConfig,
+  params?: ListParams,
 ): Promise<PaymentLink[]> {
-  return request<PaymentLink[]>(config, "GET", "/api/payment-links");
+  return request<PaymentLink[]>(config, "GET", "/api/payment-links", {
+    query: buildQuery(params),
+  });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { request } from "./request";
-import type { PaylixConfig, SubscriptionStatus } from "./types";
+import type { PaylixConfig, SubscriptionStatus, RequestConfig } from "./types";
 
 export interface GiftSubscriptionParams {
   productId: string;
@@ -31,9 +31,11 @@ export interface GiftedSubscription {
 export async function giftSubscription(
   config: PaylixConfig,
   params: GiftSubscriptionParams,
+  options?: RequestConfig,
 ): Promise<GiftedSubscription> {
   return request<GiftedSubscription>(config, "POST", "/api/subscriptions/gift", {
     body: params,
+    idempotencyKey: options?.idempotencyKey,
   });
 }
 
@@ -51,12 +53,13 @@ export type CancelWhen = "immediate" | "period_end";
 export async function scheduleSubscriptionCancellation(
   config: PaylixConfig,
   subscriptionId: string,
+  options?: RequestConfig,
 ): Promise<{ cancelAt: string }> {
   return request<{ cancelAt: string }>(
     config,
     "POST",
     `/api/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
-    { body: { when: "period_end" satisfies CancelWhen } },
+    { body: { when: "period_end" satisfies CancelWhen }, idempotencyKey: options?.idempotencyKey },
   );
 }
 
@@ -67,10 +70,12 @@ export async function scheduleSubscriptionCancellation(
 export async function resumeSubscriptionSchedule(
   config: PaylixConfig,
   subscriptionId: string,
+  options?: RequestConfig,
 ): Promise<void> {
   await request<void>(
     config,
     "POST",
     `/api/subscriptions/${encodeURIComponent(subscriptionId)}/resume-schedule`,
+    { idempotencyKey: options?.idempotencyKey },
   );
 }

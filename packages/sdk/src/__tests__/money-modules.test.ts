@@ -116,84 +116,26 @@ describe("admin trial operations", () => {
   });
 });
 
-/**
- * These three routes ignore `Idempotency-Key` server-side and their effects
- * accumulate, so a replay grants a second trial extension / comps a second
- * period. They must never be retried, regardless of client config.
- */
-describe("accumulative admin routes are never retried", () => {
-  /**
-   * These cases inject `fetch` through `PaylixConfig` rather than patching
-   * the global. Patching the global for a mock that hangs or throws also
-   * catches the test runner's own internal `fetch` traffic, which showed up
-   * as unhandled rejections and hook timeouts unrelated to the SDK.
-   */
-  function retryHappy(impl: (...args: any[]) => Promise<any>, timeoutMs?: number) {
-    const spy = vi.fn(impl);
-    const paylix = new Paylix({
-      apiKey: "sk_test_123",
-      backendUrl: "http://localhost:3000",
-      maxRetries: 5, // deliberately aggressive; these calls must ignore it
-      ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      fetch: spy as unknown as typeof fetch,
-    });
-    return { paylix, spy };
-  }
-
-  const cases: Array<[string, (p: Paylix) => Promise<unknown>]> = [
+describe("a lost answer to an admin action", () => {
+  it.each<[string, (p: Paylix) => Promise<unknown>]>([
     ["extendTrial", (p) => p.extendTrial("sub-1", 7)],
     ["compCharge", (p) => p.compCharge("sub-1")],
     ["rescheduleSubscription", (p) => p.rescheduleSubscription("sub-1", "2026-10-01T00:00:00Z")],
-  ];
-
-  it.each(cases)("%s does not retry a 500", async (_name, invoke) => {
-    const { paylix, spy } = retryHappy(async () => fail(500, { error: "boom" }));
-    await invoke(paylix).catch(() => undefined);
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(cases)("%s does not retry a 429", async (_name, invoke) => {
-    const { paylix, spy } = retryHappy(async () => fail(429, { error: "rate limited" }));
-    await invoke(paylix).catch(() => undefined);
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(cases)("%s does not retry a dropped connection", async (_name, invoke) => {
-    // The dangerous case: the mutation may already have been applied and
-    // only the response was lost.
-    const { paylix, spy } = retryHappy(() => Promise.reject(new TypeError("ECONNRESET")));
-    const err = (await invoke(paylix).catch((e) => e)) as PaylixError;
-    expect(err.type).toBe("connection");
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(cases)("%s does not retry a timeout", async (_name, invoke) => {
-    // Equally dangerous: the server may have applied the mutation and
-    // simply taken longer than timeoutMs to answer.
-    const { paylix, spy } = retryHappy(hangUntilAborted, 20);
-    const err = (await invoke(paylix).catch((e) => e)) as PaylixError;
-    expect(err.type).toBe("timeout");
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(cases)("%s sends no Idempotency-Key it cannot honour", async (_name, invoke) => {
-    const { paylix, spy } = retryHappy(async () => ok({ success: true }));
-    await invoke(paylix);
-    expect(spy.mock.calls[0][1].headers["Idempotency-Key"]).toBeUndefined();
-  });
-
-  it("still surfaces the error to the caller rather than swallowing it", async () => {
-    const { paylix } = retryHappy(async () => fail(500, { error: "boom" }));
-    await expect(paylix.compCharge("sub-1")).rejects.toThrow("boom");
-  });
-
-  it("leaves other POSTs retryable — this is a targeted veto, not a global one", async () => {
-    let n = 0;
-    const { paylix, spy } = retryHappy(async () =>
-      ++n === 1 ? fail(500, { error: "boom" }) : ok({ id: "sub-g", isGift: true }),
+  ])("%s is tried again with the same key", async (_name, invoke) => {
+    const spy = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("ECONNRESET"))
+      .mockResolvedValueOnce(ok({ success: true }));
+    await invoke(
+      new Paylix({
+        apiKey: "sk_test_123",
+        backendUrl: "http://localhost:3000",
+        fetch: spy as unknown as typeof fetch,
+      }),
     );
-    await paylix.giftSubscription({ productId: "p", customerId: "c" });
-    expect(spy).toHaveBeenCalledTimes(2);
+    const keys = spy.mock.calls.map((c) => c[1].headers["Idempotency-Key"]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
   });
 });
 

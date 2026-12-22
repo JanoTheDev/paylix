@@ -1,17 +1,20 @@
 import { request } from "./request";
-import type { PaylixConfig } from "./types";
+import type { PaylixConfig, RequestConfig } from "./types";
 
 export interface FaucetParams {
   /** Address to mint mock USDC to. */
   address: string;
-  /** Integer cents. Defaults to the deployment's per-request cap. */
+  /**
+   * **Whole test USDC, not cents**: `50` mints 50 USDC. At most 1000, which is
+   * also the default.
+   */
   amount?: number;
 }
 
 export interface FaucetResult {
   success: true;
   txHash: string;
-  /** Integer cents actually minted. */
+  /** Whole test USDC minted. */
   amountMinted: number;
 }
 
@@ -22,8 +25,10 @@ export interface FaucetResult {
 export async function faucet(
   config: PaylixConfig,
   req: FaucetParams,
+  options?: RequestConfig,
 ): Promise<FaucetResult> {
   return request<FaucetResult>(config, "POST", "/api/test/faucet", {
     body: req,
+    idempotencyKey: options?.idempotencyKey,
   });
 }

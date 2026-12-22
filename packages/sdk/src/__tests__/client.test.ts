@@ -3,7 +3,7 @@ import { Paylix } from "../client";
 
 describe("Paylix", () => {
   const validConfig = {
-    apiKey: "pk_test_abc123",
+    apiKey: "sk_test_abc123",
     network: "base-sepolia" as const,
     backendUrl: "http://localhost:3000",
   };
@@ -15,6 +15,10 @@ describe("Paylix", () => {
 
   it("throws if apiKey is missing", () => {
     expect(() => new Paylix({ ...validConfig, apiKey: "" })).toThrow("apiKey is required");
+  });
+
+  it.each(["pk_test_1", "pk_live_1"])("throws on the publishable key %s", (apiKey) => {
+    expect(() => new Paylix({ ...validConfig, apiKey })).toThrow("publishable key");
   });
 
   it("throws if backendUrl is missing", () => {

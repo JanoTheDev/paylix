@@ -5,6 +5,61 @@ All notable changes to `@paylix/sdk`.
 This project follows [Semantic Versioning](https://semver.org/). While the
 major version is `0`, breaking changes ship in minor releases.
 
+## 0.2.0
+
+### Migrating from 0.1.0
+
+Method names and arguments are the same. Check these four points:
+
+1. **A `pk_` key throws in `new Paylix()`.** No endpoint ever accepted one, so
+   such a client could not work. Use an `sk_` key, on your server.
+2. **Old `sha256=…` webhook signatures are refused.** They held no time, so a
+   recorded delivery stayed valid for ever. Paylix sends `t=…,v1=…`. If your
+   tests build a signature by hand, use `webhooks.sign`.
+3. **A long `Retry-After` throws at once.** The SDK used to wait 8 seconds at most
+   and then try again too early. Wait `err.retryAfterSeconds` yourself.
+4. **A 200 that is not JSON throws** `PaylixError` with code `invalid_response`.
+   It used to return `undefined`. The usual cause is a `backendUrl` that points
+   at another site.
+
+`testFaucet({ amount })` did not change, but its description did: it is whole USDC,
+not cents. If you passed `5000` for $50, pass `50`.
+
+### Added
+
+- `getCheckout`, `getSubscription`, `pauseSubscription`, `resumeSubscription`,
+  `changeSubscriptionPlan`, `cancelTrial`, `retryTrial`, `listRefunds`,
+  `listRefundRequests`, `listInvoices`, `listCustomers`, `getProduct`,
+  `createPaymentRequest`, `getPaymentRequest`, `listPaymentRequests`,
+  `voidPaymentRequest` and `listWebhookDeliveries`. They need a server with
+  these routes.
+- `webhooks.parse` checks a webhook and returns a typed event, `webhooks.sign`
+  makes a signature for your tests. New types `PaylixEvent`, `WebhookEventMap`
+  and `WebhookEventName`.
+- `{ idempotencyKey }` as last argument of every method that sends a `POST`.
+- `startingAfter`, `createdAfter` and `createdBefore` on every list, and `limit`
+  on the lists that did not have it.
+- `allowQuantity`, `minQuantity` and `maxQuantity` on products.
+- `NetworkConfig.available`: `false` for Solana, Bitcoin and Litecoin, which no
+  Paylix server can take payments on yet.
+
+### Changed
+
+- `updateSubscriptionWallet` returns `{ checkoutUrl, checkoutId }`: the customer
+  signs there with the new wallet.
+- `extendTrial`, `compCharge` and `rescheduleSubscription` are retried like every
+  other `POST`, now that the server does them once per idempotency key.
+- While a webhook secret is being rotated, a signature with either secret is
+  accepted.
+
+### Fixed
+
+- `webhooks.verify` accepted a signature made with an empty secret when the secret
+  was not set. It now returns `false`, also for a missing header.
+- `timeoutMs` covers reading the answer, not only waiting for its start.
+- `@paylix/sdk/webhooks` has types under older TypeScript `moduleResolution`
+  settings.
+
 ## 0.1.0
 
 First release with a stable, audited public surface. **This release

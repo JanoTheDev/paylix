@@ -1,21 +1,25 @@
-import { request } from "./request";
+import { buildQuery, request } from "./request";
 import type {
+  ListCustomersResult,
+  ListParams,
   PaylixConfig,
   CreateCustomerParams,
   UpdateCustomerParams,
   Customer,
   CustomerDetail,
+  RequestConfig,
 } from "./types";
 
 export async function createCustomer(
   config: PaylixConfig,
   params: CreateCustomerParams,
+  options?: RequestConfig,
 ): Promise<Customer> {
   const data = await request<{ customer: Customer }>(
     config,
     "POST",
     "/api/customers",
-    { body: params },
+    { body: params, idempotencyKey: options?.idempotencyKey },
   );
   return data.customer;
 }
@@ -48,10 +52,21 @@ export async function updateCustomer(
 export async function deleteCustomer(
   config: PaylixConfig,
   id: string,
+  options?: RequestConfig,
 ): Promise<{ ok: true }> {
   return request<{ ok: true }>(
     config,
     "POST",
     `/api/customers/${encodeURIComponent(id)}/delete`,
+    { idempotencyKey: options?.idempotencyKey },
   );
+}
+
+export async function listCustomers(
+  config: PaylixConfig,
+  params?: ListParams,
+): Promise<ListCustomersResult> {
+  return request<ListCustomersResult>(config, "GET", "/api/customers", {
+    query: buildQuery(params),
+  });
 }

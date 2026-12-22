@@ -2,6 +2,12 @@ import type {
   PaylixConfig,
   CreateCheckoutParams,
   CreateCheckoutResult,
+  Checkout,
+  ChangeSubscriptionPlanParams,
+  RequestConfig,
+  ListParams,
+  ListCustomersResult,
+  ListInvoicesResult,
   CreateSubscriptionParams,
   CreateSubscriptionResult,
   CancelSubscriptionParams,
@@ -31,15 +37,16 @@ import type {
   UpdateWebhookParams,
 } from "./types";
 import { NETWORKS } from "./networks";
-import { createCheckout } from "./checkout";
-import { createSubscription, cancelSubscription, updateSubscriptionWallet } from "./subscription";
+import { createCheckout, getCheckout } from "./checkout";
+import { createSubscription, cancelSubscription, changeSubscriptionPlan, updateSubscriptionWallet } from "./subscription";
 import { verifyPayment } from "./verify";
 import { getCustomerPortal } from "./portal";
-import { createPortalSession, listCustomerInvoices } from "./invoices";
+import { createPortalSession, listCustomerInvoices, listInvoices } from "./invoices";
 import { webhooks } from "./webhooks";
 import {
   createCustomer,
   getCustomer,
+  listCustomers,
   updateCustomer,
   deleteCustomer,
 } from "./customers";
@@ -47,9 +54,10 @@ import {
   createProduct,
   updateProduct,
   listProducts,
+  getProduct,
 } from "./products";
 import { listPayments, getPayment } from "./payments";
-import { listSubscriptions } from "./subscriptions";
+import { getSubscription, listSubscriptions } from "./subscriptions";
 import {
   listWebhooks,
   createWebhook,
@@ -58,6 +66,8 @@ import {
   deleteWebhook,
   replayWebhookDelivery,
   sendTestWebhook,
+  listWebhookDeliveries,
+  type ListWebhookDeliveriesResult,
   type ReplayWebhookDeliveryResult,
   type SendTestWebhookResult,
 } from "./webhook-management";
@@ -73,6 +83,16 @@ import {
   type PaymentLink,
   type UpdatePaymentLinkParams,
 } from "./payment-links";
+import {
+  createPaymentRequest,
+  getPaymentRequest,
+  listPaymentRequests,
+  voidPaymentRequest,
+  type CreatePaymentRequestParams,
+  type ListPaymentRequestsParams,
+  type ListPaymentRequestsResult,
+  type PaymentRequest,
+} from "./payment-requests";
 import {
   createCoupon,
   listCoupons,
@@ -99,11 +119,20 @@ import {
 } from "./subscription-schedule";
 import {
   refundPayment,
+  listRefunds,
+  listRefundRequests,
+  type ListRefundsResult,
+  type ListRefundRequestsParams,
+  type RefundRequest,
   type RefundPaymentParams,
   type Refund,
 } from "./refunds";
 import {
   extendTrial,
+  cancelTrial,
+  retryTrial,
+  pauseSubscription,
+  resumeSubscription,
   compCharge,
   rescheduleSubscription,
 } from "./admin";
@@ -114,11 +143,15 @@ import {
  * **Server-side only.** Every method authenticates with an `sk_` secret
  * key, which grants full access to your organization. Instantiate it in
  * server code — an API route, a job, a server component — and read the key
- * from the environment. `pk_` publishable keys are the client-safe half of
- * the pair and are rejected by these endpoints.
+ * from the environment. The constructor throws on a `pk_` key: no endpoint
+ * accepts one.
  *
- * All monetary amounts on this surface are **integer cents**: `1000` is
- * $10.00.
+ * Amounts are **integer cents** (`1000` is $10.00) unless a field says
+ * otherwise. The ones that do are product prices and checkout totals, which are
+ * strings in the token's smallest unit, and the test faucet.
+ *
+ * Every method that sends a `POST` takes `{ idempotencyKey }` as its last
+ * argument.
  *
  * Every failure throws a {@link PaylixError} carrying `status`, `code`, and
  * the parsed response `body`.
@@ -132,7 +165,9 @@ import {
  *   backendUrl: 'https://pay.example.com',
  * })
  *
- * const { checkoutUrl } = await paylix.createCheckout({ productId: 'prod_abc' })
+ * const { checkoutUrl } = await paylix.createCheckout({
+ *   productId: '7f0c1d5e-3a52-4d0c-9b55-0a5a4f0c9b11',
+ * })
  * ```
  */
 export class Paylix {
@@ -142,6 +177,11 @@ export class Paylix {
 
   constructor(config: PaylixConfig) {
     if (!config.apiKey) throw new Error("Paylix: apiKey is required");
+    if (config.apiKey.startsWith("pk_")) {
+      throw new Error(
+        "Paylix: this is a publishable key (pk_), which no endpoint accepts. Use a secret key (sk_), on your server only.",
+      );
+    }
     if (!config.backendUrl) throw new Error("Paylix: backendUrl is required");
     if (config.network !== undefined && !NETWORKS[config.network]) {
       throw new Error(`Paylix: unsupported network "${config.network}"`);
@@ -166,8 +206,13 @@ export class Paylix {
    * Creates a hosted checkout session for a one-time product and returns
    * the URL to redirect the buyer to.
    */
-  async createCheckout(params: CreateCheckoutParams): Promise<CreateCheckoutResult> {
-    return createCheckout(this.config, params);
+  async createCheckout(params: CreateCheckoutParams, options?: RequestConfig): Promise<CreateCheckoutResult> {
+    return createCheckout(this.config, params, options);
+  }
+
+  /** Fetches one checkout, by the `checkoutId` from `createCheckout`. */
+  async getCheckout(id: string): Promise<Checkout> {
+    return getCheckout(this.config, id);
   }
 
   /**
@@ -175,11 +220,11 @@ export class Paylix {
    *
    * `checkoutId` is the *session* id, not the on-chain subscription id —
    * the latter is assigned when the buyer completes the flow and arrives
-   * via the `subscription.created` webhook. When the product has a trial,
-   * `trialEndsAt` is populated and nothing is charged up front.
+   * via the `subscription.created` webhook. With a trial nothing is charged
+   * up front.
    */
-  async createSubscription(params: CreateSubscriptionParams): Promise<CreateSubscriptionResult> {
-    return createSubscription(this.config, params);
+  async createSubscription(params: CreateSubscriptionParams, options?: RequestConfig): Promise<CreateSubscriptionResult> {
+    return createSubscription(this.config, params, options);
   }
 
   /**
@@ -187,39 +232,62 @@ export class Paylix {
    * `scheduleSubscriptionCancellation` to let the customer keep access
    * until the end of the period they already paid for.
    */
-  async cancelSubscription(params: CancelSubscriptionParams): Promise<void> {
-    return cancelSubscription(this.config, params);
+  async cancelSubscription(params: CancelSubscriptionParams, options?: RequestConfig): Promise<void> {
+    return cancelSubscription(this.config, params, options);
   }
 
   /**
-   * Points a subscription at a different payer wallet. The new wallet must
-   * already have signed a permit for the subscription's amount.
+   * Moves a subscription to another wallet. Nothing changes until the customer
+   * opens the returned `checkoutUrl` and signs there with the new wallet.
    */
-  async updateSubscriptionWallet(params: UpdateSubscriptionWalletParams): Promise<void> {
-    return updateSubscriptionWallet(this.config, params);
+  async updateSubscriptionWallet(params: UpdateSubscriptionWalletParams, options?: RequestConfig): Promise<CreateCheckoutResult> {
+    return updateSubscriptionWallet(this.config, params, options);
   }
 
   /**
    * Schedules cancellation at the end of the current billing period. The
    * subscription stays `active` until then.
    */
-  async scheduleSubscriptionCancellation(subscriptionId: string): Promise<{ cancelAt: string }> {
-    return scheduleSubscriptionCancellation(this.config, subscriptionId);
+  async scheduleSubscriptionCancellation(subscriptionId: string, options?: RequestConfig): Promise<{ cancelAt: string }> {
+    return scheduleSubscriptionCancellation(this.config, subscriptionId, options);
   }
 
   /** Undoes a pending period-end cancellation so billing continues. */
-  async resumeSubscriptionSchedule(subscriptionId: string): Promise<void> {
-    return resumeSubscriptionSchedule(this.config, subscriptionId);
+  async resumeSubscriptionSchedule(subscriptionId: string, options?: RequestConfig): Promise<void> {
+    return resumeSubscriptionSchedule(this.config, subscriptionId, options);
   }
 
   /** Grants a subscription with no payment method and no on-chain charge. */
-  async giftSubscription(params: GiftSubscriptionParams): Promise<GiftedSubscription> {
-    return giftSubscription(this.config, params);
+  async giftSubscription(params: GiftSubscriptionParams, options?: RequestConfig): Promise<GiftedSubscription> {
+    return giftSubscription(this.config, params, options);
   }
 
   /** Lists subscriptions, newest first. Filter by customer, status, or metadata. */
   async listSubscriptions(params?: ListSubscriptionsParams): Promise<SubscriptionSummary[]> {
     return listSubscriptions(this.config, params);
+  }
+
+  /** Fetches one subscription. */
+  async getSubscription(id: string): Promise<SubscriptionSummary> {
+    return getSubscription(this.config, id);
+  }
+
+  /** Stops charging until `resumeSubscription`. */
+  async pauseSubscription(subscriptionId: string, options?: RequestConfig): Promise<void> {
+    return pauseSubscription(this.config, subscriptionId, options);
+  }
+
+  /** Continues charging after your own pause. A pause by the customer is theirs to end. */
+  async resumeSubscription(subscriptionId: string, options?: RequestConfig): Promise<void> {
+    return resumeSubscription(this.config, subscriptionId, options);
+  }
+
+  /**
+   * Moves a subscription to another product. Nothing changes until the customer
+   * opens the returned `checkoutUrl` and signs there.
+   */
+  async changeSubscriptionPlan(params: ChangeSubscriptionPlanParams, options?: RequestConfig): Promise<CreateCheckoutResult> {
+    return changeSubscriptionPlan(this.config, params, options);
   }
 
   // ── Payments ──────────────────────────────────────────────────────
@@ -255,15 +323,25 @@ export class Paylix {
    * Records a refund you have already broadcast on-chain. Paylix is
    * non-custodial and never moves funds on your behalf.
    */
-  async refundPayment(params: RefundPaymentParams): Promise<Refund> {
-    return refundPayment(this.config, params);
+  async refundPayment(params: RefundPaymentParams, options?: RequestConfig): Promise<Refund> {
+    return refundPayment(this.config, params, options);
+  }
+
+  /** Lists recorded refunds, newest first. */
+  async listRefunds(params?: ListParams): Promise<ListRefundsResult> {
+    return listRefunds(this.config, params);
+  }
+
+  /** Lists the refunds customers asked for in the portal, newest first. */
+  async listRefundRequests(params?: ListRefundRequestsParams): Promise<RefundRequest[]> {
+    return listRefundRequests(this.config, params);
   }
 
   // ── Customers ─────────────────────────────────────────────────────
 
   /** Creates a customer record. */
-  async createCustomer(params: CreateCustomerParams): Promise<Customer> {
-    return createCustomer(this.config, params);
+  async createCustomer(params: CreateCustomerParams, options?: RequestConfig): Promise<Customer> {
+    return createCustomer(this.config, params, options);
   }
 
   /**
@@ -272,6 +350,11 @@ export class Paylix {
    */
   async getCustomer(id: string): Promise<CustomerDetail> {
     return getCustomer(this.config, id);
+  }
+
+  /** Lists customers, newest first. */
+  async listCustomers(params?: ListParams): Promise<ListCustomersResult> {
+    return listCustomers(this.config, params);
   }
 
   /** Updates a customer in place. Only the fields you pass are changed. */
@@ -283,8 +366,8 @@ export class Paylix {
    * Soft-deletes a customer. Their payments and invoices are retained for
    * reporting.
    */
-  async deleteCustomer(id: string): Promise<{ ok: true }> {
-    return deleteCustomer(this.config, id);
+  async deleteCustomer(id: string, options?: RequestConfig): Promise<{ ok: true }> {
+    return deleteCustomer(this.config, id, options);
   }
 
   /** Fetches the data behind the hosted customer portal for one customer. */
@@ -310,14 +393,26 @@ export class Paylix {
     return listCustomerInvoices(this.config, params);
   }
 
+  /** Lists all invoices, newest first. */
+  async listInvoices(params?: ListParams): Promise<ListInvoicesResult> {
+    return listInvoices(this.config, params);
+  }
+
   // ── Products ──────────────────────────────────────────────────────
 
   /**
    * Creates a product and its per-network prices. `prices[].amount` is a
-   * decimal string in the token's own units, not cents.
+   * whole number in
+   * the token's smallest unit, as a string: `"10000000"` is 10 USDC where USDC has
+   * 6 decimals.
    */
-  async createProduct(params: CreateProductParams): Promise<Product> {
-    return createProduct(this.config, params);
+  async createProduct(params: CreateProductParams, options?: RequestConfig): Promise<Product> {
+    return createProduct(this.config, params, options);
+  }
+
+  /** Fetches one product with its prices. */
+  async getProduct(id: string): Promise<Product> {
+    return getProduct(this.config, id);
   }
 
   /** Updates a product in place. Only the fields you pass are changed. */
@@ -326,20 +421,20 @@ export class Paylix {
   }
 
   /** Lists every product on the organization, with its prices. */
-  async listProducts(): Promise<Product[]> {
-    return listProducts(this.config);
+  async listProducts(params?: ListParams): Promise<Product[]> {
+    return listProducts(this.config, params);
   }
 
   // ── Payment links ─────────────────────────────────────────────────
 
   /** Creates a reusable hosted payment link for a product. */
-  async createPaymentLink(params: CreatePaymentLinkParams): Promise<CreatePaymentLinkResult> {
-    return createPaymentLink(this.config, params);
+  async createPaymentLink(params: CreatePaymentLinkParams, options?: RequestConfig): Promise<CreatePaymentLinkResult> {
+    return createPaymentLink(this.config, params, options);
   }
 
   /** Lists every payment link, archived ones included. */
-  async listPaymentLinks(): Promise<PaymentLink[]> {
-    return listPaymentLinks(this.config);
+  async listPaymentLinks(params?: ListParams): Promise<PaymentLink[]> {
+    return listPaymentLinks(this.config, params);
   }
 
   /** Fetches a single payment link by id. */
@@ -357,16 +452,41 @@ export class Paylix {
     return archivePaymentLink(this.config, id);
   }
 
+  // ── Payment requests ──────────────────────────────────────────────
+
+  /**
+   * Creates a bill for one customer, with its own lines. `url` is only in this
+   * answer: store it or let Paylix mail it with `sendEmail`.
+   */
+  async createPaymentRequest(params: CreatePaymentRequestParams, options?: RequestConfig): Promise<PaymentRequest> {
+    return createPaymentRequest(this.config, params, options);
+  }
+
+  /** Fetches one payment request. */
+  async getPaymentRequest(id: string): Promise<PaymentRequest> {
+    return getPaymentRequest(this.config, id);
+  }
+
+  /** Lists payment requests, newest first. */
+  async listPaymentRequests(params?: ListPaymentRequestsParams): Promise<ListPaymentRequestsResult> {
+    return listPaymentRequests(this.config, params);
+  }
+
+  /** Withdraws an open payment request; its link stops working. */
+  async voidPaymentRequest(id: string, options?: RequestConfig): Promise<PaymentRequest> {
+    return voidPaymentRequest(this.config, id, options);
+  }
+
   // ── Coupons ───────────────────────────────────────────────────────
 
   /** Creates a discount code. */
-  async createCoupon(params: CreateCouponParams): Promise<Coupon> {
-    return createCoupon(this.config, params);
+  async createCoupon(params: CreateCouponParams, options?: RequestConfig): Promise<Coupon> {
+    return createCoupon(this.config, params, options);
   }
 
   /** Lists every coupon, archived ones included. */
-  async listCoupons(): Promise<Coupon[]> {
-    return listCoupons(this.config);
+  async listCoupons(params?: ListParams): Promise<Coupon[]> {
+    return listCoupons(this.config, params);
   }
 
   /** Deactivates a coupon. Past redemptions keep applying. */
@@ -378,8 +498,8 @@ export class Paylix {
    * Applies a coupon to an open checkout session and returns the
    * recalculated totals.
    */
-  async applyCouponToCheckout(sessionId: string, code: string): Promise<ApplyCouponResult> {
-    return applyCouponToCheckout(this.config, sessionId, code);
+  async applyCouponToCheckout(sessionId: string, code: string, options?: RequestConfig): Promise<ApplyCouponResult> {
+    return applyCouponToCheckout(this.config, sessionId, code, options);
   }
 
   /** Removes the coupon applied to a checkout session. */
@@ -390,13 +510,13 @@ export class Paylix {
   // ── Blocklist ─────────────────────────────────────────────────────
 
   /** Lists every blocklist entry for the current mode. */
-  async listBlocklist(): Promise<BlocklistEntry[]> {
-    return listBlocklist(this.config);
+  async listBlocklist(params?: ListParams): Promise<BlocklistEntry[]> {
+    return listBlocklist(this.config, params);
   }
 
   /** Blocks a wallet, email, or country from completing checkout. */
-  async addBlocklistEntry(params: AddBlocklistEntryParams): Promise<BlocklistEntry> {
-    return addBlocklistEntry(this.config, params);
+  async addBlocklistEntry(params: AddBlocklistEntryParams, options?: RequestConfig): Promise<BlocklistEntry> {
+    return addBlocklistEntry(this.config, params, options);
   }
 
   /** Removes a blocklist entry, unblocking the value immediately. */
@@ -407,16 +527,16 @@ export class Paylix {
   // ── Webhooks ──────────────────────────────────────────────────────
 
   /** Lists every webhook endpoint on the organization. */
-  async listWebhooks(): Promise<Webhook[]> {
-    return listWebhooks(this.config);
+  async listWebhooks(params?: ListParams): Promise<Webhook[]> {
+    return listWebhooks(this.config, params);
   }
 
   /**
    * Registers a webhook endpoint. The response is the only time `secret`
    * is returned — store it, you need it to verify signatures.
    */
-  async createWebhook(params: CreateWebhookParams): Promise<Webhook> {
-    return createWebhook(this.config, params);
+  async createWebhook(params: CreateWebhookParams, options?: RequestConfig): Promise<Webhook> {
+    return createWebhook(this.config, params, options);
   }
 
   /** Fetches a webhook endpoint by id. `secret` is not included. */
@@ -435,39 +555,57 @@ export class Paylix {
   }
 
   /** Re-sends a past delivery to its endpoint, unchanged. */
-  async replayWebhookDelivery(deliveryId: string): Promise<ReplayWebhookDeliveryResult> {
-    return replayWebhookDelivery(this.config, deliveryId);
+  async replayWebhookDelivery(deliveryId: string, options?: RequestConfig): Promise<ReplayWebhookDeliveryResult> {
+    return replayWebhookDelivery(this.config, deliveryId, options);
   }
 
   /** Sends a synthetic event of the given type to a webhook endpoint. */
-  async sendTestWebhook(webhookId: string, event: string): Promise<SendTestWebhookResult> {
-    return sendTestWebhook(this.config, webhookId, event);
+  async sendTestWebhook(webhookId: string, event: string, options?: RequestConfig): Promise<SendTestWebhookResult> {
+    return sendTestWebhook(this.config, webhookId, event, options);
+  }
+
+  /** Lists what was sent to a webhook endpoint, newest first. */
+  async listWebhookDeliveries(webhookId: string, params?: ListParams): Promise<ListWebhookDeliveriesResult> {
+    return listWebhookDeliveries(this.config, webhookId, params);
   }
 
   // ── Subscription admin ────────────────────────────────────────────
 
   /** Pushes a trial's end date out by `days`. Only valid while `trialing`. */
-  async extendTrial(subscriptionId: string, days: number): Promise<{ success: true; trialEndsAt: string }> {
-    return extendTrial(this.config, subscriptionId, days);
+  async extendTrial(subscriptionId: string, days: number, options?: RequestConfig): Promise<{ success: true; trialEndsAt: string }> {
+    return extendTrial(this.config, subscriptionId, days, options);
+  }
+
+  /** Ends a trial at once; nothing is ever charged. */
+  async cancelTrial(subscriptionId: string, options?: RequestConfig): Promise<void> {
+    return cancelTrial(this.config, subscriptionId, options);
+  }
+
+  /** Tries the first charge again of a trial in `trial_conversion_failed`. */
+  async retryTrial(subscriptionId: string, options?: RequestConfig): Promise<void> {
+    return retryTrial(this.config, subscriptionId, options);
   }
 
   /**
    * Records a zero-amount charge for the current period and advances the
    * next charge date. Nothing moves on-chain.
    */
-  async compCharge(subscriptionId: string): Promise<{ success: true; paymentId: string; nextChargeDate: string }> {
-    return compCharge(this.config, subscriptionId);
+  async compCharge(subscriptionId: string, options?: RequestConfig): Promise<{ success: true; paymentId: string; nextChargeDate: string }> {
+    return compCharge(this.config, subscriptionId, options);
   }
 
   /** Moves the next charge to a specific ISO-8601 instant. */
-  async rescheduleSubscription(subscriptionId: string, nextChargeDate: string): Promise<{ success: true; nextChargeDate: string }> {
-    return rescheduleSubscription(this.config, subscriptionId, nextChargeDate);
+  async rescheduleSubscription(subscriptionId: string, nextChargeDate: string, options?: RequestConfig): Promise<{ success: true; nextChargeDate: string }> {
+    return rescheduleSubscription(this.config, subscriptionId, nextChargeDate, options);
   }
 
   // ── Test helpers ──────────────────────────────────────────────────
 
-  /** Mints mock USDC on a testnet deployment. Rejected outside test mode. */
-  async testFaucet(req: FaucetParams): Promise<FaucetResult> {
-    return faucet(this.config, req);
+  /**
+   * Mints mock USDC. `amount` is **whole USDC, not cents**, at most 1000. Needs
+   * an `sk_test_` key.
+   */
+  async testFaucet(req: FaucetParams, options?: RequestConfig): Promise<FaucetResult> {
+    return faucet(this.config, req, options);
   }
 }

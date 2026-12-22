@@ -3,11 +3,11 @@
 TypeScript SDK for accepting crypto payments and subscriptions with
 [Paylix](https://github.com/JanoTheDev/paylix) — one-time charges and
 recurring billing in stablecoins, across EVM chains (Ethereum, Base,
-Arbitrum, Optimism, Polygon, BNB, Avalanche and their testnets), Solana,
-and UTXO chains (Bitcoin, Litecoin). Which of those a given deployment
-actually accepts is up to the deployment.
+Arbitrum, Optimism, Polygon, BNB, Avalanche and their testnets). Which of
+those a given deployment actually accepts is up to the deployment. Solana,
+Bitcoin and Litecoin have a name in this package but are not available yet.
 
-Zero runtime dependencies. Node 18+, and any runtime with global `fetch`.
+Zero runtime dependencies. Node 20+, and any runtime with global `fetch`.
 
 ## Install
 
@@ -22,7 +22,7 @@ Paylix issues two kinds of key, and the difference matters:
 | Prefix | Where it may go | Access |
 |---|---|---|
 | `sk_` **secret** | **Server only.** Never in a browser bundle, mobile app, React client component, or anything shipped to a user. | Full access to your organization: create charges, issue refunds, read every customer. |
-| `pk_` **publishable** | Safe in client code. | Rate-limited, narrow. |
+| `pk_` **publishable** | Not a secret. | None: no endpoint accepts it, and `new Paylix()` throws on it. |
 
 **This SDK requires an `sk_` key** — every method it exposes calls an
 authenticated merchant endpoint. So the `Paylix` client is server-side
@@ -38,8 +38,8 @@ const paylix = new Paylix({
 If a secret key ever reaches a client, treat it as compromised: roll it in
 the dashboard immediately.
 
-The one part of this package that is safe anywhere is `webhooks.verify` —
-it makes no network calls and needs no API key.
+The webhook functions need no API key, but they do need the webhook secret,
+which belongs on your server just the same.
 
 ## Quick start
 
@@ -53,7 +53,7 @@ const paylix = new Paylix({
 
 // One-time payment
 const checkout = await paylix.createCheckout({
-  productId: 'prod_abc',
+  productId: '7f0c1d5e-3a52-4d0c-9b55-0a5a4f0c9b11', // from the dashboard
   customerId: 'user_123',
   successUrl: 'https://myapp.com/success',
   cancelUrl: 'https://myapp.com/cancel',
@@ -62,14 +62,16 @@ const checkout = await paylix.createCheckout({
 
 // Subscription (with a free trial if the product defines one)
 const sub = await paylix.createSubscription({
-  productId: 'prod_pro_monthly',
+  productId: '0d9a7c52-6d0e-4a41-8f0b-1f6b0a2a7f10',
   customerId: 'user_123',
 })
-// sub.trialEndsAt is set when the product has a trial period
 
-// Confirm settlement server-side — don't trust the redirect
-const payment = await paylix.verifyPayment({ paymentId: 'pay_abc' })
-if (payment.verified) grantAccess(payment.customerId)
+// On your success page: ask, don't trust the redirect
+const { status, paymentId } = await paylix.getCheckout(checkout.checkoutId)
+if (paymentId) {
+  const payment = await paylix.verifyPayment({ paymentId })
+  if (payment.verified) grantAccess(payment.customerId)
+}
 ```
 
 ### Amounts are integer cents
@@ -77,9 +79,10 @@ if (payment.verified) grantAccess(payment.customerId)
 `1000` means **$10.00**. This holds across the API, the database, and every
 type in this package. Never pass a float.
 
-The exception is `prices[].amount` on a product and the `amount` /
-`subtotalAmount` strings on a coupon result, which are decimal strings in
-the token's own units — they are typed `string` for exactly that reason.
+Amounts typed `string` are the exception: product prices, checkout and coupon
+totals, and payment requests. They are whole numbers in the token's smallest
+unit. `"10000000"` is 10 USDC on a network where USDC has 6 decimals; on BNB it
+has 18. `testFaucet` takes whole test USDC: `50` is 50 USDC.
 
 ## Configuration
 
@@ -134,73 +137,98 @@ try {
 
 ## Timeouts, retries, and idempotency
 
-- Requests abort after `timeoutMs` (default 30s). Node's `fetch` has no
-  timeout of its own, so without this a hung backend hangs your process.
-- Failures retry `maxRetries` times (default 2) with jittered exponential
-  backoff, honouring `Retry-After`. Retries fire on **429**, **5xx**, and
-  network errors. A 429 is always replayed — the rate limiter rejects the
-  request before anything changes. A 5xx or dropped socket is replayed only
-  for idempotent verbs and for `POST`s carrying an idempotency key.
-- Every `POST` carries an auto-generated `Idempotency-Key`, reused across
-  retries, so the server collapses a replayed `createCheckout` or
-  `refundPayment` into one.
+- A request fails when its answer is not completely in after `timeoutMs`
+  (default 30s). Each attempt gets the full time.
+- Failures are tried again `maxRetries` times (default 2), waiting longer each
+  time. That covers **429**, **5xx** and network errors.
+- When the server asks for a wait of more than 8 seconds (`Retry-After`), the SDK
+  throws at once and leaves the wait to you: see `err.retryAfterSeconds`.
+- Every `POST` carries an `Idempotency-Key`, the same one on every attempt, so
+  the server does the work once.
 
-Set `maxRetries: 0` to opt out entirely.
+Set `maxRetries: 0` to opt out of retries.
 
-### Three methods are never retried
+### Your own idempotency key
 
-`extendTrial`, `compCharge`, and `rescheduleSubscription` call routes that
-do not honour `Idempotency-Key`, and their effects accumulate — a replayed
-`compCharge` comps a second billing period and writes a duplicate payment
-row. The SDK never retries them, whatever `maxRetries` says.
-
-If one of them throws a `connection` or `timeout` error, **the mutation may
-still have been applied** — a response lost to a 504 is indistinguishable
-from a request that never arrived. Read the subscription back before
-re-issuing:
+The SDK's key lives as long as the call. If your process can crash and start the
+job again, pass a key that names the job. Every method that sends a `POST` takes
+it as its last argument:
 
 ```ts
-try {
-  await paylix.compCharge(subscriptionId)
-} catch (err) {
-  if (err instanceof PaylixError && (err.type === 'timeout' || err.type === 'connection')) {
-    const [sub] = await paylix.listSubscriptions({ customerId })
-    // Only re-issue if nextChargeDate did not move.
-  }
-  throw err
+await paylix.createCheckout(params, { idempotencyKey: `order-${order.id}` })
+```
+
+Within 24 hours the same key with the same request returns the first answer. The
+same key with another request is refused (`idempotency_key_reused`). An answer
+that held a secret (`createWebhook`) is not kept, so a repeat of it is refused too.
+
+## Lists
+
+Lists are newest first and take `limit` (1-100), `startingAfter`, `createdAfter`
+and `createdBefore`. To read everything, continue after the last row until a page
+is not full:
+
+```ts
+let startingAfter: string | undefined
+for (;;) {
+  const page = await paylix.listPayments({ limit: 100, startingAfter })
+  for (const payment of page) handle(payment)
+  if (page.length < 100) break
+  startingAfter = page.at(-1)?.id
 }
 ```
 
+`listCustomers`, `listInvoices`, `listCustomerInvoices`, `listRefunds`,
+`listPaymentRequests` and `listWebhookDeliveries` return an object with the rows
+and `has_more`; the other lists return the rows themselves.
+
 ## Webhooks
 
-`webhooks.verify` uses a bundled HMAC-SHA256 rather than `node:crypto`, so
-it runs unchanged in Node, Cloudflare Workers, Next.js edge routes, Deno,
-Bun, and browsers. Import it from the root or from its own entry point when
-you don't need the HTTP client:
-
 ```ts
-import { webhooks } from '@paylix/sdk/webhooks'
+import { webhooks, WebhookVerificationError } from '@paylix/sdk/webhooks'
 
-// Pass the RAW body. Re-serializing a parsed object changes key order
-// and invalidates the signature.
-const valid = await webhooks.verifyAsync({
-  payload: rawBody,                            // string | Uint8Array
-  signature: req.headers['x-paylix-signature'],
-  secret: process.env.PAYLIX_WEBHOOK_SECRET!,
-  maxAgeSeconds: 300,                          // replay window, default 5 min
-})
-if (!valid) return new Response('bad signature', { status: 400 })
+export async function POST(request: Request) {
+  let event
+  try {
+    event = webhooks.parse({
+      payload: await request.text(), // the raw body, not a parsed one
+      signature: request.headers.get('x-paylix-signature'),
+      secret: process.env.PAYLIX_WEBHOOK_SECRET,
+    })
+  } catch (err) {
+    if (err instanceof WebhookVerificationError) return new Response(err.message, { status: 400 })
+    throw err
+  }
+
+  // Retries and replays keep the same id.
+  if (await alreadyHandled(event.id)) return new Response('ok')
+
+  switch (event.event) {
+    case 'payment.confirmed':
+      await fulfil(event.data.checkoutId, event.data.metadata)
+      break
+    case 'subscription.cancelled':
+      await endAccess(event.data.customerId)
+      break
+  }
+  return new Response('ok')
+}
 ```
 
-**`verifyAsync` is the preferred entry point.** It computes the HMAC with
-the platform's `crypto.subtle` — an audited, usually native implementation.
-`webhooks.verify` takes the identical arguments and returns the identical
-result synchronously, using the bundled HMAC; use it when you cannot
-`await`, or on a runtime without `crypto.subtle`. Both are pinned against
-the RFC 4231 vectors and cross-checked against `node:crypto`.
+`parse` checks the signature and its age (`maxAgeSeconds`, default 300) and
+returns the event with typed `data`. It throws `WebhookVerificationError` on
+anything it cannot trust, a missing secret included.
 
-Neither throws on malformed input — a bad signature, a missing `sha256=`
-prefix, or a stale timestamp all return `false`.
+To test your handler, make a signature yourself:
+
+```ts
+const payload = JSON.stringify(event)
+const signature = webhooks.sign({ payload, secret })
+```
+
+`webhooks.verify` and `webhooks.verifyAsync` only return `true` or `false` and
+never throw. Prefer `verifyAsync`: it uses the platform's `crypto.subtle`.
+All of them run in Node, Cloudflare Workers, Next.js edge routes, Deno and Bun.
 
 `createWebhook` returns `secret` exactly once — store it when you create
 the endpoint.
@@ -216,11 +244,15 @@ show the details inline.
 |---|---|
 | `createCheckout(params)` | Hosted checkout session for a one-time product. |
 | `createSubscription(params)` | Hosted checkout session for a recurring product. |
+| `getCheckout(id)` | Status of a checkout and its payment. |
 | `cancelSubscription({ subscriptionId })` | Cancel immediately, gaslessly. |
 | `scheduleSubscriptionCancellation(id)` | Cancel at the end of the paid period. |
 | `resumeSubscriptionSchedule(id)` | Undo a pending period-end cancellation. |
-| `updateSubscriptionWallet({ subscriptionId, newWallet })` | Change the payer wallet. |
+| `updateSubscriptionWallet({ subscriptionId, newWallet })` | Link where the customer signs with another wallet. |
+| `changeSubscriptionPlan({ subscriptionId, productId })` | Link where the customer signs for another product. |
+| `pauseSubscription(id)` / `resumeSubscription(id)` | Stop and continue charging. |
 | `giftSubscription(params)` | Grant a subscription with no payment method. |
+| `getSubscription(id)` | One subscription. |
 | `listSubscriptions(params?)` | Filter by customer, status, or metadata. |
 
 ### Payments
@@ -231,6 +263,9 @@ show the details inline.
 | `getPayment(id)` | Alias of `verifyPayment` over the same endpoint. |
 | `listPayments(params?)` | Filter by customer, status, or metadata. |
 | `refundPayment(params)` | Record a refund you already broadcast on-chain. |
+| `listRefunds(params?)` | Recorded refunds. |
+| `listRefundRequests(params?)` | Refunds customers asked for in the portal. |
+| `listInvoices(params?)` | All invoices. |
 
 ### Customers
 
@@ -238,6 +273,7 @@ show the details inline.
 |---|---|
 | `createCustomer(params)` | Create a customer record. |
 | `getCustomer(id)` | Customer with payments, subscriptions, invoices. |
+| `listCustomers(params?)` | All customers. |
 | `updateCustomer(id, params)` | Update in place. |
 | `deleteCustomer(id)` | Soft-delete; history is retained. |
 | `getCustomerPortal({ customerId })` | Raw portal data. |
@@ -250,10 +286,18 @@ show the details inline.
 |---|---|
 | `createProduct(params)` | Create a product and its per-network prices. |
 | `updateProduct(id, params)` | Update in place. |
-| `listProducts()` | Every product, with prices. |
+| `getProduct(id)` / `listProducts(params?)` | Products with their prices. |
 | `createPaymentLink(params)` | Reusable hosted payment link. |
-| `listPaymentLinks()` / `getPaymentLink(id)` | Read links. |
+| `listPaymentLinks(params?)` / `getPaymentLink(id)` | Read links. |
 | `updatePaymentLink(id, params)` / `archivePaymentLink(id)` | Modify links. |
+
+### Payment requests
+
+| Method | Description |
+|---|---|
+| `createPaymentRequest(params)` | A bill for one customer. `url` is only in this answer. |
+| `getPaymentRequest(id)` / `listPaymentRequests(params?)` | Read them. |
+| `voidPaymentRequest(id)` | Withdraw an unpaid one. |
 
 ### Coupons & blocklist
 
@@ -272,7 +316,9 @@ show the details inline.
 | `updateWebhook(id, params)` / `deleteWebhook(id)` | Modify endpoints. |
 | `sendTestWebhook(webhookId, event)` | Send a synthetic event. |
 | `replayWebhookDelivery(deliveryId)` | Re-send a past delivery. |
-| `webhooks.verify(params)` | Verify a signature. No key required. |
+| `listWebhookDeliveries(webhookId, params?)` | What was sent to an endpoint. |
+| `webhooks.parse(params)` / `webhooks.verify(params)` | Check a webhook. No API key required. |
+| `webhooks.sign(params)` | Make a signature for your tests. |
 
 ### Subscription admin
 
@@ -281,21 +327,21 @@ show the details inline.
 | `extendTrial(id, days)` | Push a trial's end date out. |
 | `compCharge(id)` | Comp the current period; nothing moves on-chain. |
 | `rescheduleSubscription(id, nextChargeDate)` | Move the billing anchor. |
+| `cancelTrial(id)` | End a trial; nothing is charged. |
+| `retryTrial(id)` | Try the first charge of a failed trial again. |
 
 ### Test helpers
 
 | Method | Description |
 |---|---|
-| `testFaucet({ address, amount? })` | Mint mock USDC. Testnet deployments only. |
+| `testFaucet({ address, amount? })` | Mint mock USDC, in whole USDC (at most 1000). Needs an `sk_test_` key. |
 
 ## Compatibility
 
-Some routes this SDK would naturally expose do not exist yet on the server
-— `GET /api/customers`, `GET /api/products/{id}`, and
-`GET /api/subscriptions/{id}`. `listCustomers()`, `getProduct()`, and
-`getSubscription()` were removed in 0.1.0 rather than continue to ship
-methods that returned 405 for every caller. See [CHANGELOG.md](./CHANGELOG.md)
-for workarounds.
+Use a Paylix server of the same age or newer: the methods that are new in 0.2.0
+need routes an older server does not have. Your server describes its whole API at
+`/api/openapi.json`. Changes per version, with what to do about them, are in
+[CHANGELOG.md](./CHANGELOG.md).
 
 ## License
 

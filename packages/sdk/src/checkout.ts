@@ -1,5 +1,5 @@
 import { request } from "./request";
-import type { PaylixConfig, CreateCheckoutParams, CreateCheckoutResult } from "./types";
+import type { Checkout, PaylixConfig, CreateCheckoutParams, CreateCheckoutResult, RequestConfig } from "./types";
 
 /**
  * Builds the `POST /api/checkout` body shared by one-time checkouts and
@@ -24,8 +24,22 @@ export function buildCheckoutBody(
 export async function createCheckout(
   config: PaylixConfig,
   params: CreateCheckoutParams,
+  options?: RequestConfig,
 ): Promise<CreateCheckoutResult> {
   return request<CreateCheckoutResult>(config, "POST", "/api/checkout", {
     body: buildCheckoutBody(params),
+    idempotencyKey: options?.idempotencyKey,
   });
+}
+
+/** Reads one checkout. */
+export async function getCheckout(
+  config: PaylixConfig,
+  id: string,
+): Promise<Checkout> {
+  return request<Checkout>(
+    config,
+    "GET",
+    `/api/checkout/${encodeURIComponent(id)}`,
+  );
 }

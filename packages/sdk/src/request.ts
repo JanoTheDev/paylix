@@ -1,4 +1,4 @@
-import type { PaylixConfig } from "./types";
+import type { ListParams, PaylixConfig } from "./types";
 import {
   PaylixError,
   defaultCodeForStatus,
@@ -23,19 +23,9 @@ export interface RequestOptions {
   query?: string;
   /**
    * Idempotency key. Auto-generated for `POST` when omitted, so that a
-   * replayed create is collapsed by the server's `withIdempotency`
-   * wrapper. Pass `null` to suppress the header — do that for routes that
-   * do **not** wrap themselves in `withIdempotency`, where advertising a
-   * key would imply a guarantee the server does not honour.
+   * replayed create is collapsed by the server.
    */
-  idempotencyKey?: string | null;
-  /**
-   * Set `false` to disable retries for this request entirely, including
-   * the 429 path. Required for accumulative endpoints: a route that adds
-   * N days or advances a billing anchor applies twice if it is replayed,
-   * and no client-side key can prevent that unless the server dedupes.
-   */
-  retry?: boolean;
+  idempotencyKey?: string;
 }
 
 interface NormalizedError {
@@ -99,12 +89,21 @@ function readHeader(res: Response, name: string): string | undefined {
   return headers.get(name) ?? undefined;
 }
 
-async function readJson(res: Response): Promise<unknown> {
-  if (typeof res.json !== "function") return undefined;
+/** The raw body. Some test doubles only have `json()`. */
+async function readText(res: Response): Promise<string> {
+  if (typeof res.text === "function") return res.text();
+  if (typeof res.json !== "function") return "";
+  return res.json().then(
+    (body: unknown) => JSON.stringify(body) ?? "",
+    () => "",
+  );
+}
+
+function parseJson(text: string): { ok: true; body: unknown } | { ok: false } {
   try {
-    return await res.json();
+    return { ok: true, body: JSON.parse(text) };
   } catch {
-    return undefined;
+    return { ok: false };
   }
 }
 
@@ -124,14 +123,18 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function backoffDelay(attempt: number, retryAfterSeconds?: number): number {
+/**
+ * How long to wait before the next attempt, or `null` when the server wants a
+ * longer wait than this SDK sleeps: trying earlier is certain to fail.
+ */
+function backoffDelay(attempt: number, retryAfterSeconds = 0): number | null {
+  if (retryAfterSeconds * 1000 > RETRY_MAX_DELAY_MS) return null;
   const exponential = Math.min(
     RETRY_BASE_DELAY_MS * 2 ** attempt,
     RETRY_MAX_DELAY_MS,
   );
   const jitter = Math.random() * RETRY_BASE_DELAY_MS;
-  const floor = retryAfterSeconds !== undefined ? retryAfterSeconds * 1000 : 0;
-  return Math.min(Math.max(exponential + jitter, floor), RETRY_MAX_DELAY_MS);
+  return Math.max(exponential + jitter, retryAfterSeconds * 1000);
 }
 
 /**
@@ -152,16 +155,19 @@ export async function request<T>(
   const doFetch = config.fetch ?? globalThis.fetch;
   if (typeof doFetch !== "function") {
     throw new PaylixError(
-      "Paylix: global fetch is unavailable. Use Node 18+ or pass a `fetch` implementation in PaylixConfig.",
+      "Paylix: global fetch is unavailable. Use Node 20+ or pass a `fetch` implementation in PaylixConfig.",
       { type: "connection", status: 0, code: "no_fetch", method, path },
     );
   }
 
   const hasBody = options.body !== undefined;
+  // An empty key would be dropped on the way, and with it the protection the
+  // caller asked for.
+  if (options.idempotencyKey === "") {
+    throw new Error("Paylix: idempotencyKey must not be empty");
+  }
   const idempotencyKey =
-    options.idempotencyKey === null
-      ? undefined
-      : (options.idempotencyKey ?? (method === "POST" ? randomId() : undefined));
+    options.idempotencyKey ?? (method === "POST" ? randomId() : undefined);
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.apiKey}`,
@@ -170,11 +176,7 @@ export async function request<T>(
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  // `retry: false` is an absolute veto: it outranks maxRetries, the 429
-  // path, and the idempotency key. Used for endpoints whose effect
-  // accumulates on replay (see `admin.ts`).
-  const maxRetries =
-    options.retry === false ? 0 : Math.max(0, config.maxRetries ?? DEFAULT_MAX_RETRIES);
+  const maxRetries = Math.max(0, config.maxRetries ?? DEFAULT_MAX_RETRIES);
   // A 429 is rejected by the rate limiter before the handler mutates
   // anything, so replaying it is safe. A 5xx or a dropped socket may
   // already have been applied server-side, so only replay those when the
@@ -189,6 +191,7 @@ export async function request<T>(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
+    let text: string;
 
     try {
       res = await doFetch(url, {
@@ -197,10 +200,13 @@ export async function request<T>(
         signal: controller.signal,
         ...(hasBody ? { body: JSON.stringify(options.body) } : {}),
       });
+      // Inside the try, before the timer is cleared: a body can stall or
+      // break off just like the request itself.
+      text = await readText(res);
     } catch (cause) {
       const aborted = controller.signal.aborted;
       if (replaySafe && attempt < maxRetries) {
-        await sleep(backoffDelay(attempt));
+        await sleep(backoffDelay(attempt) ?? 0);
         continue;
       }
       throw new PaylixError(
@@ -222,20 +228,27 @@ export async function request<T>(
       clearTimeout(timer);
     }
 
+    const status = typeof res.status === "number" ? res.status : 0;
+    const parsed = parseJson(text);
+
     if (res.ok) {
-      // 204s and empty bodies parse to `undefined`; callers typed `Promise<void>`
-      // simply ignore it.
-      return (await readJson(res)) as T;
+      if (parsed.ok) return parsed.body as T;
+      if (status === 204) return undefined as T;
+      // Every route answers in JSON, so this did not come from Paylix.
+      throw new PaylixError(
+        `Paylix: the answer is not JSON. Does backendUrl point at your Paylix server? (${status} ${method} ${path})`,
+        { type: "api", status, code: "invalid_response", method, path, body: text },
+      );
     }
 
-    const status = typeof res.status === "number" ? res.status : 0;
-    const body = await readJson(res);
+    const body = parsed.ok ? parsed.body : undefined;
     const retryAfterSeconds = parseRetryAfter(readHeader(res, "retry-after"));
 
     const retryable =
       status === 429 || (replaySafe && status >= 500 && status <= 599);
-    if (retryable && attempt < maxRetries) {
-      await sleep(backoffDelay(attempt, retryAfterSeconds));
+    const delay = backoffDelay(attempt, retryAfterSeconds);
+    if (retryable && attempt < maxRetries && delay !== null) {
+      await sleep(delay);
       continue;
     }
 
@@ -259,25 +272,26 @@ export async function request<T>(
   }
 }
 
-/**
- * Serializes `?a=b&metadata[k]=v` filters. Shared by `listPayments` and
- * `listSubscriptions`, which accept the same filter grammar.
- */
-export function buildQuery(params?: {
-  customerId?: string;
-  status?: string;
-  limit?: number;
-  metadata?: Record<string, string>;
-}): string {
-  if (!params) return "";
+/** Serializes the filters and paging of the list methods. */
+export function buildQuery(
+  params: (ListParams & {
+    customerId?: string;
+    status?: string;
+    metadata?: Record<string, string>;
+  }) = {},
+): string {
   const qs = new URLSearchParams();
-  if (params.customerId) qs.set("customerId", params.customerId);
-  if (params.status) qs.set("status", params.status);
-  if (params.limit) qs.set("limit", String(params.limit));
-  if (params.metadata) {
-    for (const [k, v] of Object.entries(params.metadata)) {
-      qs.set(`metadata[${k}]`, v);
-    }
+  const set = (name: string, value: string | number | undefined) => {
+    if (value !== undefined && value !== "") qs.set(name, String(value));
+  };
+  set("customerId", params.customerId);
+  set("status", params.status);
+  set("limit", params.limit);
+  set("starting_after", params.startingAfter);
+  set("created_after", params.createdAfter);
+  set("created_before", params.createdBefore);
+  for (const [k, v] of Object.entries(params.metadata ?? {})) {
+    qs.set(`metadata[${k}]`, v);
   }
   const str = qs.toString();
   return str ? `?${str}` : "";

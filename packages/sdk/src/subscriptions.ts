@@ -13,3 +13,15 @@ export async function listSubscriptions(
     query: buildQuery(params),
   });
 }
+
+/** Reads one subscription. */
+export async function getSubscription(
+  config: PaylixConfig,
+  id: string,
+): Promise<SubscriptionSummary> {
+  return request<SubscriptionSummary>(
+    config,
+    "GET",
+    `/api/subscriptions/${encodeURIComponent(id)}`,
+  );
+}

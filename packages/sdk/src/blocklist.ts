@@ -1,5 +1,5 @@
-import { request } from "./request";
-import type { PaylixConfig } from "./types";
+import { buildQuery, request } from "./request";
+import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 /**
  * What a blocklist entry matches on. Mirrors the `blocklist_type` enum in
@@ -32,8 +32,11 @@ export interface AddBlocklistEntryParams {
 /** Lists every blocklist entry for the current mode (test or live). */
 export async function listBlocklist(
   config: PaylixConfig,
+  params?: ListParams,
 ): Promise<BlocklistEntry[]> {
-  return request<BlocklistEntry[]>(config, "GET", "/api/blocklist");
+  return request<BlocklistEntry[]>(config, "GET", "/api/blocklist", {
+    query: buildQuery(params),
+  });
 }
 
 /**
@@ -44,9 +47,11 @@ export async function listBlocklist(
 export async function addBlocklistEntry(
   config: PaylixConfig,
   params: AddBlocklistEntryParams,
+  options?: RequestConfig,
 ): Promise<BlocklistEntry> {
   return request<BlocklistEntry>(config, "POST", "/api/blocklist", {
     body: params,
+    idempotencyKey: options?.idempotencyKey,
   });
 }
 

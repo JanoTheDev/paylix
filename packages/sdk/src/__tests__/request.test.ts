@@ -163,6 +163,44 @@ describe("timeouts", () => {
   });
 });
 
+describe("timeouts while the body is read", () => {
+  it("gives up when the headers came but the body never does", async () => {
+    const stalled = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = new ReadableStream({
+        start(c) {
+          init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    const paylix = client({ timeoutMs: 30, fetch: stalled as unknown as typeof fetch });
+    await expect(paylix.listPayments()).rejects.toMatchObject({ type: "timeout" });
+  });
+});
+
+describe("an answer that is not JSON", () => {
+  it.each([["an HTML page", "<!doctype html>"], ["nothing", ""]])("throws on a 200 with %s", async (_name, body) => {
+    const fetch = vi.fn(async () => new Response(body, { status: 200 }));
+    await expect(client({ fetch: fetch as unknown as typeof globalThis.fetch }).listPayments()).rejects.toMatchObject({
+      code: "invalid_response",
+      status: 200,
+    });
+  });
+});
+
+describe("Retry-After", () => {
+  it("throws at once when the wait is longer than the SDK sleeps", async () => {
+    mockFetch.mockResolvedValueOnce(
+      res({ status: 429, body: { error: "slow down" }, headers: { "retry-after": "60" } }),
+    );
+    await expect(client({ maxRetries: 2 }).listPayments()).rejects.toMatchObject({
+      type: "rate_limit",
+      retryAfterSeconds: 60,
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("retries", () => {
   it("retries a 500 on a GET and returns the eventual success", async () => {
     mockFetch
@@ -227,6 +265,17 @@ describe("idempotency keys", () => {
     const second = mockFetch.mock.calls[1][1].headers["Idempotency-Key"];
     expect(first).toBeTruthy();
     expect(second).toBe(first);
+  });
+
+  it("sends the caller's own", async () => {
+    mockFetch.mockResolvedValueOnce(res({ ok: true, status: 200, body: {} }));
+    await client().compCharge("sub-1", { idempotencyKey: "job-7" });
+    expect(mockFetch.mock.calls[0][1].headers["Idempotency-Key"]).toBe("job-7");
+  });
+
+  it("refuses an empty one", async () => {
+    await expect(client().compCharge("sub-1", { idempotencyKey: "" })).rejects.toThrow("must not be empty");
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("does not send one on GET", async () => {
