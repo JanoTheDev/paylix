@@ -31,6 +31,8 @@ describe("the checkout page", { timeout: 120_000 }, () => {
     const profile = await visit(browser, buyer);
     const page = await profile.checkout(checkout);
     await payButton(page).waitFor();
+    // The wallet kit fetches its last parts after the button is there.
+    await page.waitForLoadState("networkidle");
     const files = await page.evaluate(() =>
       performance.getEntriesByType("resource")
         .filter((r) => new URL(r.name).pathname.endsWith(".js"))
