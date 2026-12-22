@@ -112,10 +112,10 @@ async function takeCoupon(
 async function keepsCoupon(tx: Tx, session: CheckoutSession): Promise<boolean> {
   if (!session.replacesSubscriptionId) return false;
   const [old] = await tx
-    .select({ couponId: subscriptions.appliedCouponId })
+    .select({ couponId: subscriptions.appliedCouponId, productId: subscriptions.productId })
     .from(subscriptions)
     .where(eq(subscriptions.id, session.replacesSubscriptionId));
-  return old?.couponId === session.appliedCouponId;
+  return old?.couponId === session.appliedCouponId && old?.productId === session.productId;
 }
 
 /** Only now, because a payment that was sent can still fail. */

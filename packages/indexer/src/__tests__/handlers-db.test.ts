@@ -847,6 +847,28 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
     });
   });
 
+  it("ends the old unpaid one of the same wallet, whoever a public checkout names", async () => {
+    const wallet = hex(20);
+    const customerId = `cust_${hex(6)}`;
+    const first = await makeSession(team, { type: "subscription", customerId });
+    const buy = async (subscriber: string) => {
+      const session = await makeSession(team, {
+        type: "subscription",
+        customerId,
+        restartedFrom: first.id,
+      });
+      expect(await handleEvent(creationFor(session, { subscriber }))).toEqual({ done: true });
+      return reloadSubscription((await reloadSession(session.id)).subscriptionId!);
+    };
+    const old = await buy(wallet);
+    await db.update(subscriptions).set({ status: "past_due" }).where(eq(subscriptions.id, old.id));
+    await buy(hex(20));
+    expect((await reloadSubscription(old.id)).cancelRequestedAt).toBeNull();
+    const next = await buy(wallet);
+    expect(next.replacesSubscriptionId).toBe(old.id);
+    expect((await reloadSubscription(old.id)).cancelRequestedAt).toBeInstanceOf(Date);
+  });
+
   describe("a checkout that replaces a subscription", () => {
     it("ends exactly that one, also of another product, and says why", async () => {
       const old = await makeSubscription(team, { status: "past_due", productId: team.product.id });

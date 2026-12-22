@@ -5,6 +5,7 @@ import {
   type CheckoutSession,
   checkoutSessions,
   coupons,
+  type Customer,
   customers,
   paymentRequests,
   payments,
@@ -13,7 +14,7 @@ import {
   subscriptions,
 } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
-import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import { toCents } from "./amounts";
 import { recordAudit } from "./audit";
 import { getAccess } from "./billing";
@@ -199,9 +200,7 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
     const customer = await upsertSessionCustomer(tx, session, args.subscriber, livemode);
     const replaced = session.replacesSubscriptionId
       ? await retireUnpaid(tx, session, eq(subscriptions.id, session.replacesSubscriptionId))
-      : isTheirSession(session, customer, args.subscriber)
-        ? await retireUnpaid(tx, session, unpaidOf(session.productId, customer.id))
-        : null;
+      : await retireUnpaid(tx, session, unpaidOf(session, session.productId, customer, args.subscriber));
     const money = sessionMoney(session);
     const fullTaxCents = money.cents(price.fullTax);
     const recorded = await recordPaymentWithInvoice(
@@ -327,14 +326,16 @@ async function activateTrial(
     const [customer] = await tx.select().from(customers).where(eq(customers.id, trial.customerId));
     if (!customer) throw new Error(`Customer ${trial.customerId} not found`);
     const cancelled = trial.status === "cancelled";
-    const replaced =
-      !cancelled && isTheirSession(session, customer, args.subscriber)
-        ? await retireUnpaid(
-            tx,
-            trial,
-            and(unpaidOf(trial.productId, customer.id), ne(subscriptions.id, trial.id)),
-          )
-        : null;
+    const replaced = cancelled
+      ? null
+      : await retireUnpaid(
+          tx,
+          trial,
+          and(
+            unpaidOf(session, trial.productId, customer, args.subscriber),
+            ne(subscriptions.id, trial.id),
+          ),
+        );
 
     const { decimals } = getToken(trial.networkKey as NetworkKey, trial.tokenSymbol);
     const fullCents = toCents(args.amount, decimals);
@@ -878,10 +879,24 @@ async function subscriptionTax(tx: Tx, row: Subscription, known?: CheckoutSessio
 /**
  * A customer whose renewal or trial conversion failed may buy the same product
  * again. The old subscription must then end, or both are charged once the
- * wallet is refilled.
+ * wallet is refilled. The wallet that paid for the old one shows whose it is,
+ * also when anybody could have named the customer.
  */
-const unpaidOf = (productId: string, customerId: string) =>
-  and(eq(subscriptions.customerId, customerId), eq(subscriptions.productId, productId));
+const unpaidOf = (
+  session: CheckoutSession | undefined,
+  productId: string,
+  customer: Customer,
+  wallet: string,
+) =>
+  and(
+    eq(subscriptions.productId, productId),
+    or(
+      sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})`,
+      isTheirSession(session, customer, wallet)
+        ? eq(subscriptions.customerId, customer.id)
+        : undefined,
+    ),
+  );
 
 /**
  * Ends what `which` names of the same team and mode, if it is unpaid. Answers
