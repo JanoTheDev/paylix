@@ -7,6 +7,7 @@ import {
   products,
   type CheckoutSession,
 } from "@paylix/db/schema";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import { BLOCKLIST_MESSAGE, findBlocklistMatch } from "@/lib/blocklist";
 import { loadOrgBlocklist } from "@/lib/blocklist-load";
 import { db } from "@/lib/db";
@@ -20,6 +21,7 @@ import {
   type SignedTransaction,
 } from "@/lib/relayer";
 import {
+  endsUnpaid,
   finishChange,
   holdOldCharge,
   loadChange,
@@ -120,7 +122,14 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
     : trialLength > 0 && !input.acceptPaid
       ? new Date(Date.now() + trialLength * 1000)
       : null;
-  if ((change || trialEndsAt) && !checkoutProof(request, session)) {
+  // Without it, who only knows the id could keep the customer's old one held.
+  const needsLink =
+    change ||
+    trialEndsAt ||
+    (session.type === "subscription" &&
+      !isPublicCheckout(session) &&
+      (await endsUnpaid(session, input.buyer)));
+  if (needsLink && !checkoutProof(request, session)) {
     throw new RelayError(
       "checkout_token_required",
       "Open the checkout link you were given again.",

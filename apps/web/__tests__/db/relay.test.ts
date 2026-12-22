@@ -1290,6 +1290,21 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       await expect(store()).rejects.toMatchObject({ code: "invalid_state" });
     });
 
+    it("is held only for who was given the link of the customer's checkout", async () => {
+      const { buyer, customer, productId, old } = await unpaid();
+      const session = await makePlan({ productId, customerId: customer.customerId });
+      const stranger = newBuyer();
+      const noKey = { "x-checkout-key": "" };
+      const refused = await relay(session, await sign(session, stranger), noKey);
+      expect(refused).toMatchObject({ status: 401, code: "checkout_token_required" });
+      expect(node.attempts).toBe(0);
+      expect(await leaseOf(old)).toBeNull();
+      expect((await pay(session, buyer)).status).toBe(200);
+      // Where nothing is held, the id is enough, as it was.
+      const free = await makePlan({ productId, customerId: `new_${randomUUID()}` });
+      expect((await relay(free, await sign(free, stranger), noKey)).status).toBe(200);
+    });
+
     it("takes over only from one that has not ended meanwhile", async () => {
       const { requireNoSubscription } = await import("@/app/api/checkout/[id]/relay/store");
       const { buyer, customer, productId, old } = await unpaid();

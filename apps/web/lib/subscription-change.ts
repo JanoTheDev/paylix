@@ -378,6 +378,16 @@ function unpaidOf(reader: Reader, session: CheckoutSession, wallet: string) {
   );
 }
 
+/** Whether a payment by this buyer ends an unpaid subscription, which is held for it. */
+export async function endsUnpaid(session: CheckoutSession, wallet: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(unpaidOf(db, session, wallet))
+    .limit(1);
+  return rows.length > 0;
+}
+
 /** The checkouts with a change on its way of what this one replaces or ends. */
 export async function findChangesBeingPaid(
   reader: Reader,
