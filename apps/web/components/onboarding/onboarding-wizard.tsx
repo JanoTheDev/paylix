@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Rocket, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,8 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CopyIconButton } from "@/components/paykit";
+import { useSaveSettings } from "@/components/settings/use-save-settings";
+import { errorMessage } from "@/lib/error-message";
 import { useMerchantNetworks } from "@/components/networks/use-merchant-networks";
 
 const BILLING_INTERVALS = [
@@ -65,7 +68,9 @@ export function OnboardingWizard({
   const [walletAddress, setWalletAddress] = useState("");
 
   // Step 4 — result
+  const [productId, setProductId] = useState("");
   const [checkoutUrl, setCheckoutUrl] = useState("");
+  const { save, dialog } = useSaveSettings();
 
   async function createProduct() {
     setError("");
@@ -135,12 +140,13 @@ export function OnboardingWizard({
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setError(body.error?.message ?? body.error ?? "Failed to create product");
+        setError(errorMessage(body, "Could not create the product. Please try again."));
         setSubmitting(false);
         return;
       }
 
       const product = await res.json();
+      setProductId(product.id);
 
       if (hasWallet) {
         await generateCheckoutLink(product.id);
@@ -149,7 +155,7 @@ export function OnboardingWizard({
         setStep(3);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error");
+      setError(errorMessage(err, "Could not create the product. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -157,53 +163,46 @@ export function OnboardingWizard({
 
   async function saveWallet() {
     setError("");
-    if (!walletAddress.trim() || !walletAddress.startsWith("0x")) {
+    if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress.trim())) {
       setError("Enter a valid 0x wallet address");
       return;
     }
     setSubmitting(true);
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ walletAddress }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.error ?? "Failed to save wallet");
-        setSubmitting(false);
-        return;
-      }
-
-      const productsRes = await fetch("/api/products");
-      if (productsRes.ok) {
-        const prods = await productsRes.json();
-        if (prods.length > 0) {
-          await generateCheckoutLink(prods[prods.length - 1].id);
-        }
-      }
-
+      await save({ walletAddress: walletAddress.trim() });
+      await generateCheckoutLink(productId);
       setStep(4);
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the wallet. Please try again."));
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function generateCheckoutLink(productId: string) {
-    const res = await fetch("/api/checkout-links", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ productId }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setCheckoutUrl(data.url);
+  /** Never throws: the product exists by now, and the last step offers to try again. */
+  async function generateCheckoutLink(id: string) {
+    setError("");
+    try {
+      const res = await fetch("/api/checkout-links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId: id }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw body;
+      setCheckoutUrl(body.url);
+    } catch (err) {
+      setError(errorMessage(err, "Could not create the checkout link."));
     }
   }
 
+  async function retryLink() {
+    setSubmitting(true);
+    await generateCheckoutLink(productId);
+    setSubmitting(false);
+  }
 
+  const noNetworks = !networksLoading && !networksError && enabledNetworks.length === 0;
   const totalSteps = hasWallet ? 3 : 4;
   const displayStep = hasWallet && step >= 3 ? step - 1 : step;
   const stepDotIds = useMemo(
@@ -213,6 +212,7 @@ export function OnboardingWizard({
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col items-center px-4 py-16">
+      {dialog}
       <div className="mb-8 flex items-center gap-2">
         {stepDotIds.map((dotId, i) => {
           const stepNum = i + 1;
@@ -255,7 +255,23 @@ export function OnboardingWizard({
         </div>
       )}
 
-      {step === 2 && (
+      {/* Before anything is typed: going to Settings later would throw it away. */}
+      {step === 2 && noNetworks && (
+        <Card className="w-full">
+          <CardContent className="flex flex-col items-center gap-4 text-center">
+            <h2 className="text-lg font-semibold">Turn on a network first</h2>
+            <p className="text-sm text-foreground-muted">
+              A price needs a network your customers can pay on, and a wallet that receives the
+              money.
+            </p>
+            <Button asChild>
+              <Link href="/settings">Open Settings</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {step === 2 && !noNetworks && (
         <Card className="w-full">
           <CardContent className="space-y-4">
             <div className="text-center">
@@ -346,11 +362,6 @@ export function OnboardingWizard({
                   <Skeleton className="h-10 w-full" />
                   <Skeleton className="h-10 w-2/3" />
                 </div>
-              ) : enabledNetworks.length === 0 ? (
-                <p className="text-xs text-destructive">
-                  No networks enabled. Go to Settings and enable at least one
-                  network first.
-                </p>
               ) : (
                 <>
                   {prices.map((price, idx) => (
@@ -470,7 +481,7 @@ export function OnboardingWizard({
             <div className="text-center">
               <h2 className="text-lg font-semibold">Set up your payout wallet</h2>
               <p className="mt-1 text-sm text-foreground-muted">
-                This is where your USDC payments will be deposited.
+                This is where your payments go.
               </p>
             </div>
 
@@ -495,10 +506,8 @@ export function OnboardingWizard({
               </p>
             </div>
 
-            <div className="flex justify-between pt-2">
-              <Button variant="ghost" onClick={() => setStep(2)}>
-                Back
-              </Button>
+            {/* No way back: the product exists, and going back would create a second one. */}
+            <div className="flex justify-end pt-2">
               <Button onClick={saveWallet} disabled={submitting}>
                 {submitting ? "Saving..." : "Save wallet"}
               </Button>
@@ -523,6 +532,18 @@ export function OnboardingWizard({
                 {checkoutUrl}
               </code>
               <CopyIconButton value={checkoutUrl} label="Copy checkout URL" />
+            </div>
+          )}
+          {!checkoutUrl && (
+            <div className="mt-4 flex flex-col items-center gap-3">
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              <Button variant="outline" onClick={retryLink} disabled={submitting}>
+                {submitting ? "Creating…" : "Create a checkout link"}
+              </Button>
             </div>
           )}
           <Button
