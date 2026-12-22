@@ -1,0 +1,12 @@
+# Only the database, open to this machine, for `pnpm dev`:
+#   docker compose -f docker-compose.dev.yml up -d
+services:
+  postgres:
+    extends:
+      file: docker-compose.yml
+      service: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+
+volumes:
+  pgdata:

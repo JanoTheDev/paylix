@@ -1,48 +1,114 @@
+# A whole Paylix: docker compose up -d --build
+# Settings come from .env, see .env.example. SELFHOST.md explains the rest.
+
+# A bug in one container must not give away keys that only another one, or only
+# a deploy, needs. An empty value here wins over env_file.
+x-never-in-a-container: &never-in-a-container
+  DB_PASSWORD: ""
+  DEPLOYER_PRIVATE_KEY: ""
+  MAINNET_DEPLOYER_PRIVATE_KEY: ""
+  MAINNET_KEEPER_PRIVATE_KEY: ""
+  MAINNET_RELAYER_PRIVATE_KEY: ""
+  TESTNET_DEPLOYER_PRIVATE_KEY: ""
+  TESTNET_KEEPER_PRIVATE_KEY: ""
+  TESTNET_MOCK_USDC_MINTER_PRIVATE_KEY: ""
+  TESTNET_RELAYER_PRIVATE_KEY: ""
+
+# The database below, unless DATABASE_URL names another one.
+x-database-url: &database-url ${DATABASE_URL:-postgresql://${DB_USER:-paylix}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-paylix}}
+
 services:
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      # .env is excluded from the build context (.dockerignore) so its private
-      # keys never land in an image layer. next build still needs it, so it is
-      # passed as a BuildKit secret — mounted on tmpfs for one RUN, never stored.
-      secrets:
-        - dotenv
+      # These end up in the checkout page. A new value needs a new build.
+      args:
+        NEXT_PUBLIC_NETWORK: ${NEXT_PUBLIC_NETWORK:?set it in .env}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?set it in .env}
+        NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID: ${NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID:?set it in .env}
+        NEXT_PUBLIC_MOCK_USDC_ADDRESS: ${NEXT_PUBLIC_MOCK_USDC_ADDRESS:-}
+    # Only this machine: a proxy with HTTPS stands in front, see SELFHOST.md.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file: .env
+    environment:
+      <<: *never-in-a-container
+      KEEPER_PRIVATE_KEY: ""
+      DATABASE_URL: *database-url
+    volumes:
+      - uploads:/app/apps/web/public/uploads
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      # Answers only when the database does.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/system/indexer-status"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
 
   indexer:
+    image: paylix-indexer
     build:
       context: .
       dockerfile: packages/indexer/Dockerfile
     env_file: .env
+    environment:
+      <<: *never-in-a-container
+      MOCK_USDC_MINTER_PRIVATE_KEY: ""
+      DATABASE_URL: *database-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    # A charge that was sent waits up to KEEPER_RECEIPT_TIMEOUT_MS (2 minutes)
+    # for its receipt, and then 30 seconds.
+    stop_grace_period: 3m
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Brings the database up to date and exits. Web and indexer wait for it.
+  migrate:
+    image: paylix-indexer
+    build:
+      context: .
+      dockerfile: packages/indexer/Dockerfile
+    working_dir: /app/packages/db
+    command: ["node", "node_modules/drizzle-kit/bin.cjs", "migrate"]
+    environment:
+      DATABASE_URL: *database-url
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
 
+  # Not reachable from outside the containers. docker-compose.dev.yml opens it
+  # to this machine for development.
   postgres:
     image: postgres:16-alpine
-    ports:
-      - "5432:5432"
     environment:
       POSTGRES_DB: ${DB_NAME:-paylix}
       POSTGRES_USER: ${DB_USER:-paylix}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-paylix_dev}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set it in .env, openssl rand -hex 24 makes one}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    stop_grace_period: 1m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-paylix}"]
+      # Over TCP: while the image sets itself up it answers on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${DB_USER:-paylix} -d ${DB_NAME:-paylix}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
 volumes:
   pgdata:
-
-secrets:
-  dotenv:
-    file: ./.env
+  uploads:

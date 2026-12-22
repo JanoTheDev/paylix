@@ -1,47 +1,43 @@
 # syntax=docker/dockerfile:1
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 RUN corepack enable pnpm
-
-FROM base AS deps
-WORKDIR /app
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/web/package.json ./apps/web/
-COPY packages/db/package.json ./packages/db/
-COPY packages/config/package.json ./packages/config/
-# apps/web declares @paylix/mailer as a workspace dependency; without its
-# manifest `pnpm install --frozen-lockfile` cannot resolve `workspace:*`.
-COPY packages/mailer/package.json ./packages/mailer/
-RUN pnpm install --frozen-lockfile
 
 FROM base AS builder
 WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
-COPY --from=deps /app/packages/db/node_modules ./packages/db/node_modules
-COPY --from=deps /app/packages/config/node_modules ./packages/config/node_modules
-COPY --from=deps /app/packages/mailer/node_modules ./packages/mailer/node_modules
-# Copy sources explicitly instead of `COPY . .` so the context is opt-in:
-# nothing outside these paths (.env, .git, audit/, build caches) can reach a layer.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/
+COPY packages/config/package.json ./packages/config/
+COPY packages/db/package.json ./packages/db/
+COPY packages/mailer/package.json ./packages/mailer/
+RUN pnpm install --frozen-lockfile
+# Named folders instead of `COPY . .`: nothing else can reach a layer.
 COPY apps/web ./apps/web
-COPY packages/db ./packages/db
 COPY packages/config ./packages/config
+COPY packages/db ./packages/db
 COPY packages/mailer ./packages/mailer
-ENV NEXT_TELEMETRY_DISABLED=1
-# `next build` inlines NEXT_PUBLIC_* into the client bundle and evaluates route
-# modules that read server env, so it needs .env at build time. It is mounted as
-# a BuildKit secret (tmpfs, never written to any layer) rather than COPYed in —
-# see .dockerignore. docker-compose.yml wires the secret up; a plain
-# `docker build` without it still runs (required=false) but produces a bundle
-# with no chain configured.
-RUN --mount=type=secret,id=dotenv,target=/app/.env,required=false \
-    pnpm --filter @paylix/web build
 
-FROM base AS runner
-WORKDIR /app
-ENV NODE_ENV=production
+# Next writes these into the pages, so they are fixed when the image is built.
+# As arguments they are part of Docker's cache key: a new value builds anew.
+# All of them are public. Never pass a secret here, it would stay in the image.
+ARG NEXT_PUBLIC_NETWORK
+ARG NEXT_PUBLIC_APP_URL
+ARG NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID
+ARG NEXT_PUBLIC_MOCK_USDC_ADDRESS
 ENV NEXT_TELEMETRY_DISABLED=1
+# The build loads modules that refuse to start without a database address and a
+# secret. It uses neither; the real ones come in when the container starts.
+RUN DATABASE_URL=postgresql://build:build@127.0.0.1:1/build \
+    BETTER_AUTH_SECRET=only-for-the-build-only-for-the-build \
+    BETTER_AUTH_URL="$NEXT_PUBLIC_APP_URL" \
+    pnpm --filter @paylix/web exec next build
+
+FROM node:24-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=builder /app/apps/web/.next/standalone ./
 COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
+# Uploaded logos. A new volume takes over the owner of this folder.
+RUN mkdir -p apps/web/public/uploads && chown node:node apps/web/public/uploads
+USER node
 EXPOSE 3000
 CMD ["node", "apps/web/server.js"]

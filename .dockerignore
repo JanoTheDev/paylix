@@ -1,10 +1,6 @@
-# Docker build context exclusions.
-#
-# The web + indexer images are built with `context: .` (see docker-compose.yml),
-# so without this file every secret and build artifact in the working tree ends
-# up in an intermediate image layer. `.env` in particular is expected to hold
-# MAINNET_DEPLOYER_PRIVATE_KEY / MAINNET_RELAYER_PRIVATE_KEY / MAINNET_KEEPER_PRIVATE_KEY
-# (see .env.example) — it must never reach a layer.
+# What must never reach the Docker build (`context: .` in docker-compose.yml).
+# The Dockerfiles copy named folders only; this list keeps secrets and build
+# output inside those folders out of the image as well.
 
 # --- secrets -----------------------------------------------------------------
 # NOTE: dockerignore uses filepath.Match, NOT gitignore semantics — a bare
@@ -43,7 +39,9 @@ packages/contracts/broadcast
 packages/solana-program/target
 **/target
 
-# --- audit + planning artifacts ---------------------------------------------
+# --- notes and tests --------------------------------------------------------
+.planning
+packages/e2e
 audit
 graphify-out
 docs/superpowers
@@ -67,4 +65,4 @@ TODO.local.md
 Dockerfile
 **/Dockerfile
 .dockerignore
-docker-compose.yml
+docker-compose*.yml
