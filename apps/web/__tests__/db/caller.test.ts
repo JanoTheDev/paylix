@@ -115,6 +115,14 @@ describe.skipIf(!TEST_DB)("resolveCaller", () => {
     expect((await call(adminOnly)).status).toBe(401);
   });
 
+  it("answers on a route without an id, where Next gives no params at all", async () => {
+    await call(whoami, { key: team.key });
+    const response = await whoami(new Request("http://test/api/x"), {
+      params: Promise.resolve(undefined) as never,
+    });
+    expect(response.status).toBe(200);
+  });
+
   it("tells a key its rate limit, and when to come back", async () => {
     const first = await call(whoami, { key: team.key });
     expect(first.headers.get("ratelimit-limit")).toBe("250");

@@ -16,7 +16,7 @@ export function apiRoute<P = Record<string, never>>(
     if (!caller.ok) return caller.response;
     const params = await context.params;
     const response =
-      refuseNul(request, params as Record<string, string>) ??
+      refuseNul(request, params as Record<string, string> | undefined) ??
       (await handler(request, caller, params));
     for (const [name, value] of Object.entries(caller.rateLimitHeaders)) {
       response.headers.set(name, value);
@@ -26,8 +26,12 @@ export function apiRoute<P = Record<string, never>>(
 }
 
 /** Postgres cannot take a NUL, so no id has one and no filter can match one. */
-function refuseNul(request: Request, params: Record<string, string>): Response | null {
-  if (Object.values(params).some((value) => value.includes("\0"))) {
+function refuseNul(
+  request: Request,
+  // Undefined on a route without an id, whatever Next's types say.
+  params: Record<string, string> | undefined,
+): Response | null {
+  if (Object.values(params ?? {}).some((value) => value.includes("\0"))) {
     return apiError("not_found", "Not found", 404);
   }
   if (new URL(request.url).search.includes("%00")) {
