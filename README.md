@@ -91,7 +91,7 @@ git clone https://github.com/JanoTheDev/paylix.git
 cd paylix
 pnpm install
 cp .env.example .env                  # fill it in: see SELFHOST.md
-docker compose -f docker-compose.dev.yml up -d   # only the database
+docker compose -f docker-compose.dev.yml up -d --wait   # only the database
 pnpm --filter @paylix/db db:migrate
 pnpm dev                              # dashboard on :3000, docs on :3001, indexer
 ```

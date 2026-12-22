@@ -57,7 +57,7 @@ cp .env.example .env`}</CodeBlock>
           ["`OPERATOR_EMAIL`", "Who gets alerts about the server."],
         ]}
       />
-      <CodeBlock language="bash">{`docker compose -f docker-compose.dev.yml up -d
+      <CodeBlock language="bash">{`docker compose -f docker-compose.dev.yml up -d --wait
 pnpm --filter @paylix/db db:migrate
 pnpm dev`}</CodeBlock>
       <P>
@@ -71,7 +71,7 @@ pnpm dev`}</CodeBlock>
           "`DISABLE_SIGNUP=true` lets only invited people register, and the very first account.",
           "People can turn on two-step login in their account settings. They get backup codes to keep.",
           "Somebody is locked out and the server sends no mail? `node packages/db/scripts/reset-link.mjs <email>` prints a link for a new password. Add `--without-two-step` when they lost their second step too.",
-          "`TRUSTED_PROXY_HOPS` is the number of proxies in front of the web app: 1 if you do not set it, 0 for none. With a wrong number the limits on requests count the wrong address.",
+          "`TRUSTED_PROXY_HOPS` is the number of proxies in front of the web app: 1 if you do not set it, 0 for none. With a wrong number the limits on requests count the wrong address. Behind a CDN the proxy needs a setting too: step 5 of SELFHOST.md has it.",
         ]}
       />
       <Callout variant="danger" title="This is a test server">
