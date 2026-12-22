@@ -464,7 +464,13 @@ async function onSubscriptionCharged(
         : chargedAt + intervalMs;
     // A pause or a free period moves our date and not the chain's. The customer
     // paid for a full interval from that later date on.
-    const ownNext = (subscription.nextChargeDate?.getTime() ?? 0) + intervalMs;
+    // Unless our date holds this charge already, because it was taken from the
+    // chain before the charge was read. A date that was due when the charge was
+    // made does not hold it; an hour allows for clocks that differ.
+    const own = subscription.nextChargeDate?.getTime() ?? 0;
+    const isCounted =
+      own >= chain.nextChargeDate.getTime() && own - chargedAt > 60 * 60 * 1000;
+    const ownNext = isCounted ? own : own + intervalMs;
     // A charge read late, after others have followed: the chain's date is more
     // than one interval away from it. It is written down and changes nothing
     // else, or the newer ones would be undone or counted twice.

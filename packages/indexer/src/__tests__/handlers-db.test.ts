@@ -550,6 +550,30 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect(await paymentsOf(team.id)).toHaveLength(2);
     });
 
+    it("does not add a period that our date already holds", async () => {
+      const sub = await makeSubscription(team, {
+        nextChargeDate: new Date("2026-03-31T00:00:00Z"),
+      });
+      chainSays("active", "2026-03-31T00:00:00Z");
+      await handleEvent(charged(sub));
+      expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
+        new Date("2026-03-31T00:00:00Z"),
+      );
+    });
+
+    it("does not charge again at once after a free period", async () => {
+      // One month was free, so our date is a month after the chain's. The block
+      // of the charge is a few seconds behind our clock.
+      const sub = await makeSubscription(team, {
+        nextChargeDate: new Date("2026-03-01T00:00:05Z"),
+      });
+      chainSays("active", "2026-03-01T00:00:05Z");
+      await handleEvent(charged(sub));
+      expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
+        new Date("2026-03-31T00:00:05Z"),
+      );
+    });
+
     it("only records a charge that later ones have overtaken", async () => {
       const lease = new Date(Date.now() + 300_000);
       const before = {
