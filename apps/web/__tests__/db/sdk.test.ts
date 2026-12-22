@@ -114,6 +114,7 @@ describe.skipIf(!TEST_DB)("the SDK against the real routes", () => {
         tokenSymbol: "USDC",
         status: "active",
         onChainId: String(Math.floor(Math.random() * 1e9)),
+        intervalSeconds: 30 * 86_400,
         nextChargeDate: new Date(Date.now() + 10 * 86_400_000),
         ...values,
       })
@@ -192,7 +193,9 @@ describe.skipIf(!TEST_DB)("the SDK against the real routes", () => {
       customerId: customer.id,
       amount: 100,
     } as never);
-    expect(await ask(paylix, "listRefundRequests", { status: "pending" })).toHaveLength(1);
+    expect(await ask(paylix, "listRefundRequests", { status: "pending" })).toMatchObject([
+      { customerId: customer.customerId },
+    ]);
     await ask(paylix, "listRefunds");
     await ask(paylix, "listInvoices");
   });
@@ -203,7 +206,8 @@ describe.skipIf(!TEST_DB)("the SDK against the real routes", () => {
     expect((await ask(paylix, "listSubscriptions", { status: "active" })).map((s) => s.id)).toContain(id);
     await ask(paylix, "pauseSubscription", id);
     await ask(paylix, "resumeSubscription", id);
-    await ask(paylix, "rescheduleSubscription", id, new Date(Date.now() + 5 * 86_400_000).toISOString());
+    // Later than now planned: an earlier date is compared with the chain.
+    await ask(paylix, "rescheduleSubscription", id, new Date(Date.now() + 15 * 86_400_000).toISOString());
     await ask(paylix, "compCharge", id);
     await ask(paylix, "scheduleSubscriptionCancellation", id);
     await ask(paylix, "resumeSubscriptionSchedule", id);
