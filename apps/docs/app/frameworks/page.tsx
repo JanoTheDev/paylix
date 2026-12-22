@@ -1,72 +1,39 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { PageHeading, SectionHeading } from "@/components/docs";
+import { List, P, PageHeading, SectionHeading } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Framework Examples" };
+export const metadata: Metadata = { title: "Frameworks" };
 
-const frameworks = [
-  {
-    href: "/frameworks/nextjs-app-router",
-    title: "Next.js (App Router)",
-    description: "Next.js 13+ with Route Handlers and Server Actions.",
-  },
-  {
-    href: "/frameworks/nextjs-pages-router",
-    title: "Next.js (Pages Router)",
-    description: "Classic Pages Router with pages/api/ handlers.",
-  },
-  {
-    href: "/frameworks/react-vite",
-    title: "React (Vite)",
-    description: "Vite + React SPA with a small Express backend.",
-  },
-  {
-    href: "/frameworks/sveltekit",
-    title: "SvelteKit",
-    description: "Form actions and +server.ts endpoints.",
-  },
-  {
-    href: "/frameworks/nuxt",
-    title: "Nuxt 3",
-    description: "server/api/ routes with runtime config.",
-  },
-  {
-    href: "/frameworks/remix",
-    title: "Remix",
-    description: "Loaders and actions with .server.ts modules.",
-  },
-  {
-    href: "/frameworks/express",
-    title: "Express / Fastify",
-    description: "Standalone Node.js backend for any client.",
-  },
-];
-
-export default function FrameworksIndex() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Framework Examples"
-        description="Step-by-step integration guides for the most popular frameworks. Each guide walks through install, environment variables, file structure, and the code you need to create checkouts, verify payments, and handle webhooks."
+        title="Frameworks"
+        description="The same three pieces everywhere: a client on the server, a route that creates a checkout, and a route that receives webhooks."
       />
-
-      <SectionHeading>Pick your framework</SectionHeading>
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {frameworks.map((f) => (
-          <Link
-            key={f.href}
-            href={f.href}
-            className="group rounded-lg border border-border bg-surface-1 p-5 transition-colors hover:border-border-strong hover:bg-surface-2"
-          >
-            <div className="text-sm font-semibold text-foreground">
-              {f.title}
-            </div>
-            <div className="mt-1 text-xs leading-relaxed text-foreground-muted">
-              {f.description}
-            </div>
-          </Link>
-        ))}
-      </div>
+      <List
+        items={[
+          "[Next.js with the App Router](/frameworks/nextjs-app-router)",
+          "[Next.js with the Pages Router](/frameworks/nextjs-pages-router)",
+          "[React with Vite](/frameworks/react-vite) and a server of your own",
+          "[SvelteKit](/frameworks/sveltekit)",
+          "[Nuxt](/frameworks/nuxt)",
+          "[Remix](/frameworks/remix)",
+          "[Express and Fastify](/frameworks/express)",
+        ]}
+      />
+      <SectionHeading>Something else</SectionHeading>
+      <P>
+        Any server that can send JSON works. Call the [API](/sdk-reference) directly, and copy the
+        [signature check](/webhook-verification) for Python, Go or Ruby.
+      </P>
+      <SectionHeading>Rules for all of them</SectionHeading>
+      <List
+        items={[
+          "The key stays on the server.",
+          "The customer id comes from the session, not from the request.",
+          "The webhook route reads the raw body.",
+        ]}
+      />
     </>
   );
 }
