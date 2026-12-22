@@ -11,6 +11,7 @@ import type { Caller } from "@/lib/require-active-org";
 import { clientIp } from "../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../_shared/http";
 import { isUuid } from "../../_shared/pagination";
+import { hasPaymentUnderWay } from "../../checkout/[id]/edit-session";
 import { checkPrices, checkProduct, hasTrial, withPrices } from "../checks";
 
 const notFound = () => apiError("not_found", "Not found", 404);
@@ -80,6 +81,16 @@ export const PATCH = apiRoute<{ id: string }>(
         checkProduct(next) ??
         (pricesMatter ? checkPrices(activePrices, next, existing.livemode) : null);
       if (refused) return refused;
+      // The buyer signed the old terms, and the payment is matched against them.
+      const newTerms =
+        next.type !== existing.type || next.billingInterval !== existing.billingInterval;
+      if (newTerms && (await hasPaymentUnderWay(tx, id))) {
+        return apiError(
+          "relay_in_flight",
+          "A payment for this product is being confirmed. Try again in a few minutes.",
+          409,
+        );
+      }
 
       const [row] = await tx
         .update(products)

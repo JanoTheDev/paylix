@@ -1,6 +1,6 @@
 // First: it sets the database address before anything opens a connection.
 import { call, db, makeProduct, makeTeam, signIn, TEST_DB, type Team } from "./setup";
-import { auditLogs, merchantPayoutWallets, merchantProfiles, products } from "@paylix/db/schema";
+import { auditLogs, checkoutSessions, merchantPayoutWallets, merchantProfiles, products } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as checkout } from "@/app/api/checkout/route";
@@ -100,6 +100,33 @@ describe.skipIf(!TEST_DB)("products", () => {
     expect(await get(id)).toMatchObject({ name: "New", billingInterval: "monthly" });
     await patch(id, { type: "one_time" });
     expect((await get(id)).billingInterval).toBeNull();
+  });
+
+  it("keeps its type and interval while a payment is under way", async () => {
+    const monthly = { type: "subscription", billingInterval: "monthly" };
+    const { id } = await (await post(monthly)).json();
+    const [session] = await db
+      .insert(checkoutSessions)
+      .values({
+        organizationId: team.id,
+        livemode: false,
+        productId: id,
+        merchantWallet: "0x1",
+        amount: 1n,
+        status: "relaying",
+        expiresAt: new Date(),
+      })
+      .returning();
+    expect(await code(await patch(id, { billingInterval: "yearly" }))).toEqual([409, "relay_in_flight"]);
+    expect(await code(await patch(id, { type: "one_time" }))).toEqual([409, "relay_in_flight"]);
+    expect((await patch(id, { ...monthly, name: "New" })).status).toBe(200);
+    expect(await get(id)).toMatchObject({ ...monthly, name: "New" });
+
+    await db
+      .update(checkoutSessions)
+      .set({ status: "completed" })
+      .where(eq(checkoutSessions.id, session.id));
+    expect((await patch(id, { billingInterval: "yearly" })).status).toBe(200);
   });
 
   it("refuses prices nobody can pay", async () => {
