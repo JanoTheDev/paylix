@@ -91,7 +91,9 @@ describe("renewals", { timeout: 150_000 }, () => {
     await open("c8-end");
     const { id, customerId } = await subscribed(shop);
     expect((await shop.portal(customerId, "cancel-at-period-end", id)).status).toBe(200);
-    expect((await onChain(shop, id)).status).toBe("active");
+    // Held: the merchant's wallet cannot charge it, only the relayer or the keeper could.
+    await waitFor("the hold on chain", async () => (await onChain(shop, id)).status === "past_due");
+    expect((await shop.subscriptions())[0].status).toBe("active");
     await lab.advance(MONTH + 5);
     await status(shop, "cancelled");
     expect((await onChain(shop, id)).status).toBe("cancelled");
