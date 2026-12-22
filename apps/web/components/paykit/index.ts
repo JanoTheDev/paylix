@@ -20,7 +20,6 @@ export { col } from "./columns";
 
 export { FormSection, FormRow, FormActions } from "./form-section";
 
-export { Toolbar } from "./toolbar";
 export { SearchField } from "./search-field";
 export { DetailDrawer } from "./detail-drawer";
 export { ConfirmDialog } from "./confirm-dialog";

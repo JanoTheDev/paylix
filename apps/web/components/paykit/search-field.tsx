@@ -30,29 +30,35 @@ export function SearchField({
   const current = params.get(param) ?? "";
   const [text, setText] = useState(current);
   const [seen, setSeen] = useState(current);
+  // What the address says, or will say once the last search is answered.
+  const [asked, setAsked] = useState(current);
   const [pending, startTransition] = useTransition();
 
   // Follow the address when it changes by itself (Back, a cleared filter), but
   // not over what is being typed.
   if (seen !== current) {
     setSeen(current);
-    if (text.trim() === seen) setText(current);
+    if (current !== asked) {
+      setAsked(current);
+      if (text.trim() === asked) setText(current);
+    }
   }
 
   useEffect(() => {
     const wanted = text.trim();
-    if (wanted === current) return;
+    if (wanted === asked) return;
     const timer = setTimeout(() => {
       const next = new URLSearchParams(params);
       for (const name of resets) next.delete(name);
       if (wanted) next.set(param, wanted);
       else next.delete(param);
+      setAsked(wanted);
       startTransition(() =>
         router.replace(next.size > 0 ? `${pathname}?${next}` : pathname, { scroll: false }),
       );
     }, 300);
     return () => clearTimeout(timer);
-  }, [text, current, params, param, resets, pathname, router]);
+  }, [text, asked, params, param, resets, pathname, router]);
 
   return (
     <Input

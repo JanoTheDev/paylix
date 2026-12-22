@@ -85,12 +85,3 @@ export function nativeUnitsToCents(amount: bigint, decimals: number): number {
   }
   return Number(cents);
 }
-
-/** Pretty-print an amount with its symbol (used in UI labels). */
-export function formatNativeAmount(
-  amount: bigint,
-  decimals: number,
-  symbol: string,
-): string {
-  return `${fromNativeUnits(amount, decimals)} ${symbol}`;
-}

@@ -16,6 +16,10 @@ describe("errorMessage", () => {
     }
   });
 
+  it("does not show that an answer was no JSON", () => {
+    expect(errorMessage(new SyntaxError("Unexpected token '<'"), "Failed")).toBe("Failed");
+  });
+
   it("explains a request that never arrived", () => {
     expect(errorMessage(new TypeError("Failed to fetch"), "Failed")).toMatch(/connection/);
   });

@@ -26,8 +26,8 @@ export function Amount({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-2",
-        align === "right" && "justify-end",
+        "items-center gap-2",
+        align === "right" ? "flex justify-end" : "inline-flex",
         className,
       )}
     >

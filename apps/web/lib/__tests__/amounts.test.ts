@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toNativeUnits, fromNativeUnits, formatNativeAmount } from "../amounts";
+import { toNativeUnits, fromNativeUnits } from "../amounts";
 
 describe("toNativeUnits", () => {
   it("converts USDC (6 decimals) from string", () => {
@@ -42,14 +42,5 @@ describe("fromNativeUnits", () => {
 
   it("strips trailing zeros", () => {
     expect(fromNativeUnits(10_000_000n, 6)).toBe("10");
-  });
-});
-
-describe("formatNativeAmount", () => {
-  it("formats with symbol", () => {
-    expect(formatNativeAmount(10_000_000n, 6, "USDC")).toBe("10 USDC");
-    expect(formatNativeAmount(3_000_000_000_000_000n, 18, "ETH")).toBe(
-      "0.003 ETH",
-    );
   });
 });
