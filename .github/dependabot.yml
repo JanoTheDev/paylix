@@ -1,42 +1,68 @@
+# Security updates come at once and one by one; they are switched on in the
+# repository's settings. This file is about all other updates: once a month,
+# small ones together, a new major version in a pull request of its own.
 version: 2
 updates:
-  # npm packages across the entire pnpm workspace. Grouping minor/patch
-  # bumps keeps PR noise manageable — majors still get their own PR each
-  # so breaking changes are reviewed in isolation.
+  # The one lockfile at the root covers every workspace.
   - package-ecosystem: npm
-    directories:
-      - /
-      - /apps/web
-      - /apps/docs
-      - /packages/sdk
-      - /packages/db
-      - /packages/indexer
-      - /packages/config
-      - /packages/contracts
+    directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: "09:00"
-      timezone: Europe/Berlin
-    open-pull-requests-limit: 10
+      interval: monthly
+    # A hijacked release is mostly found within days.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
     groups:
       minor-and-patch:
-        patterns: ["*"]
-        update-types:
-          - minor
-          - patch
-    # Security-critical deps get bumped on any vuln advisory regardless of
-    # schedule — Dependabot opens those PRs immediately.
+        update-types: [minor, patch]
+      # These only work together.
+      next-and-react-major:
+        patterns: [next, eslint-config-next, react, react-dom, "@types/react", "@types/react-dom"]
+        update-types: [major]
+      wallets-major:
+        patterns: [viem, wagmi, "@reown/*", "@walletconnect/*"]
+        update-types: [major]
+      solana-major:
+        patterns: ["@solana/*", "@coral-xyz/*"]
+        update-types: [major]
 
-  # GitHub Actions used in .github/workflows/**. Grouped because a typical
-  # weekly bump touches multiple workflows at once and reviewing them one
-  # at a time is churn.
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/apps/web, /packages/indexer]
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      # A new major Postgres cannot read the old data: the operator has to move it.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: cargo
+    directory: /packages/solana-program
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      crates:
         patterns: ["*"]

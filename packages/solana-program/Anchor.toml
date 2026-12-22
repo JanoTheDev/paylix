@@ -1,6 +1,5 @@
 # Anchor workspace for the Solana side of Paylix.
-# See docs/superpowers/specs/2026-04-23-solana-integration.md for the full
-# design. Implementation scaffolded, on-chain programs not yet functional.
+# Unfinished: the on-chain programs do not work yet.
 
 [toolchain]
 anchor_version = "0.30.1"
