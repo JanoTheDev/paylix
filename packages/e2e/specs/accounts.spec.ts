@@ -89,6 +89,10 @@ async function teammate(role: "owner" | "admin" | "member"): Promise<Person> {
   return p;
 }
 
+/** As if this person signed in two hours ago. */
+const old = (p: Person) => lab.sql`UPDATE session SET created_at = now() - interval '2 hours'
+  WHERE user_id = (SELECT id FROM "user" WHERE email = ${p.email})`;
+
 const alert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ }).first();
 
 function totp(secret: string): string {
@@ -202,8 +206,10 @@ describe("accounts", () => {
     const before = await eve.request("GET", "/api/auth/get-session");
     expect(before.body.user.email).toBe(eve.email);
 
-    await eve.page.goto(`${APP_URL}/login`);
-    await picture(eve.page, "login");
+    const visitor = await person("visitor");
+    await visitor.page.goto(`${APP_URL}/login`);
+    await visitor.page.getByRole("button", { name: "Sign in" }).waitFor();
+    await picture(visitor.page, "login");
     await eve.page.goto(`${APP_URL}/forgot-password`);
     await eve.page.getByLabel("Email").fill(eve.email);
     await picture(eve.page, "forgot-password");
@@ -367,25 +373,100 @@ describe("roles", () => {
 
   test("F4 an admin moves the payout wallet, with their password when the sign-in is old", async () => {
     const admin = await teammate("admin");
-    await lab.sql`UPDATE session SET created_at = now() - interval '2 hours'
-      WHERE user_id = (SELECT id FROM "user" WHERE email = ${admin.email})`;
+    await old(admin);
     const { page } = admin;
     await page.goto(`${APP_URL}/settings`);
     await page.getByLabel("Wallet address").fill(nobody.address);
     await page.getByRole("button", { name: "Save", exact: true }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Password").fill("not my password");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Confirm" }).click();
     await dialog.getByRole("alert").waitFor();
     await picture(page, "settings-password");
     await dialog.getByLabel("Password").fill(PASSWORD);
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Confirm" }).click();
     await page.getByText("Payout settings saved").waitFor();
     const [profile] = await lab.sql`SELECT default_payout_wallet FROM merchant_profiles WHERE organization_id = ${shop.org}`;
     expect(profile.default_payout_wallet).toBe(nobody.address);
     const [entry] = await lab.sql`SELECT livemode, details FROM audit_logs
       WHERE organization_id = ${shop.org} AND action = 'payout_wallet.changed'`;
     expect(entry).toMatchObject({ livemode: true, details: { default: { to: nobody.address } } });
+  });
+
+  test("F4 an old sign-in makes nobody an admin without the password", async () => {
+    const [admin, member] = await Promise.all([teammate("admin"), teammate("member")]);
+    const { page } = admin;
+    await old(admin);
+    await page.goto(`${APP_URL}/settings`);
+    await page.getByRole("tab", { name: "Team" }).click();
+    const password = page.getByRole("dialog", { name: "Confirm it is you" });
+
+    await page.getByRole("combobox", { name: `Role of ${member.email}` }).click();
+    await page.getByRole("option", { name: "Admin" }).click();
+    await password.getByRole("button", { name: "Cancel" }).click();
+    await page.getByText("Nothing was changed").waitFor();
+    expect((await member.request("GET", "/api/settings")).body.role).toBe("member");
+
+    await page.getByRole("combobox", { name: `Role of ${member.email}` }).click();
+    await page.getByRole("option", { name: "Admin" }).click();
+    await password.getByLabel("Password").fill(PASSWORD);
+    await password.getByRole("button", { name: "Confirm" }).click();
+    await page.getByText(`${member.email} is now an admin`).waitFor();
+
+    const guest = "new-admin@people.test";
+    await page.getByRole("textbox", { name: "Email" }).fill(guest);
+    await page.getByRole("combobox", { name: "Role of the new member" }).click();
+    await page.getByRole("option", { name: "Admin" }).click();
+    await page.getByRole("button", { name: "Invite" }).click();
+    await password.getByLabel("Password").fill(PASSWORD);
+    await password.getByRole("button", { name: "Confirm" }).click();
+    await page.getByText(`Invitation sent to ${guest}`).waitFor();
+    expect(await lab.mails(guest)).toHaveLength(1);
+  });
+
+  test("a team of somebody whose address is not confirmed sends no invitations, and says so", async () => {
+    const { page } = await person("unconfirmed");
+    await page.goto(`${APP_URL}/register`);
+    await page.getByLabel("Name").fill("Call 123");
+    await page.getByLabel("Email").fill("unconfirmed@people.test");
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.waitForURL(/\/onboarding\/team/);
+    await page.getByLabel("Team name").fill("Unconfirmed");
+    await page.getByRole("button", { name: "Create team" }).click();
+    await page.waitForURL(/\/onboarding\/profile/);
+
+    // A field that was filled in before can be emptied here.
+    await page.getByLabel("Tax ID").fill("WRONG-1");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.waitForURL(/\/onboarding\/wallet/);
+    await page.goto(`${APP_URL}/onboarding/profile`);
+    await expect.poll(() => page.getByLabel("Tax ID").inputValue()).toBe("WRONG-1");
+    await page.getByLabel("Tax ID").fill("");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.waitForURL(/\/onboarding\/wallet/);
+    const [{ tax_id: taxId }] = await lab.sql`SELECT tax_id FROM merchant_profiles p
+      JOIN organization o ON o.id = p.organization_id WHERE o.name = 'Unconfirmed'`;
+    expect(taxId || null).toBeNull();
+
+    await page.goto(`${APP_URL}/onboarding/invite`);
+    await page.getByText("confirm your own address first").waitFor();
+    await picture(page, "onboarding-unconfirmed");
+    await page.goto(`${APP_URL}/settings`);
+
+    // The wallet field of a network that is off is not on screen, and does not block saving.
+    const network = page.getByRole("switch", { name: /Take payments on/ }).first();
+    if (!(await network.isChecked())) await network.click();
+    await page.getByLabel("Use a different wallet here").first().click();
+    await network.click();
+    await page.getByLabel("Wallet address").fill(nobody.address);
+    await page.getByRole("button", { name: "Save", exact: true }).first().click();
+    await page.getByText("Payout settings saved").waitFor();
+
+    await page.getByRole("tab", { name: "Team" }).click();
+    await page.getByText("confirm your own address first").waitFor();
+    expect(await page.getByRole("button", { name: "Invite" }).count()).toBe(0);
+    await picture(page, "team-unconfirmed");
   });
 
   test("ownership moves only when the server agrees, and then for good", async () => {
@@ -396,6 +477,7 @@ describe("roles", () => {
       calls++;
       return calls === 1 ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.continue();
     });
+    await old(owner);
     await page.goto(`${APP_URL}/settings`);
     await page.getByRole("tab", { name: "Team" }).click();
     await page.getByLabel("Transfer ownership").click();
@@ -406,11 +488,18 @@ describe("roles", () => {
     await dialog.getByRole("alert").waitFor();
     expect(calls).toBe(1);
     await dialog.getByRole("button", { name: "Transfer ownership" }).click();
-    await page.getByText(`${heir.email} is the owner now`).waitFor();
+    const password = page.getByRole("dialog", { name: "Confirm it is you" });
+    await password.getByLabel("Password").fill(PASSWORD);
+    await picture(page, "transfer-password");
+    await password.getByRole("button", { name: "Confirm" }).click();
+    // The page loads anew, so nothing of the owner's stays on screen.
+    await page.getByText("Only an owner or admin can change this.").first().waitFor();
     const roles = await lab.sql`SELECT u.email, m.role FROM member m JOIN "user" u ON u.id = m.user_id
       WHERE u.email IN ${lab.sql([owner.email, heir.email])}`;
     expect(Object.fromEntries(roles.map((r) => [r.email, r.role]))).toEqual({ [owner.email]: "member", [heir.email]: "owner" });
-    await page.getByLabel("Delete team").waitFor({ state: "detached" });
+    await page.goto(`${APP_URL}/api-keys`);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    expect(await page.getByRole("button", { name: /Generate/ }).count()).toBe(0);
   });
 
   test("F5 a removed member has no access from that moment on", async () => {
