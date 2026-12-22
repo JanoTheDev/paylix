@@ -35,7 +35,7 @@ interface Shapes {
 const customerFilter = z.string().describe("Your own id for the customer.");
 const metadataFilter = z
   .record(z.string(), z.string())
-  .describe("metadata[key]=value; every pair has to match.");
+  .describe("metadata[key]=value; every pair has to match. At most 10, each key once.");
 const wrap = <T extends z.ZodType>(key: string, schema: T) =>
   z.object({ [key]: schema });
 
@@ -292,7 +292,7 @@ export function buildOpenApi() {
         IdempotencyKey: {
           name: "Idempotency-Key",
           in: "header",
-          description: "The same key and request give the first answer again.",
+          description: "The same key and request give the first successful answer again. Errors are not kept.",
           schema: { type: "string", maxLength: 255 },
         },
       },

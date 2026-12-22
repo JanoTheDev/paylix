@@ -160,11 +160,11 @@ it as its last argument:
 await paylix.createCheckout(params, { idempotencyKey: `order-${order.id}` })
 ```
 
-Within 24 hours the same key with the same request returns the first answer, also
-when that was an error such as `tx_not_found`. To try again after such an answer,
-use a new key. The
-same key with another request is refused (`idempotency_key_reused`). An answer
-that held a secret (`createWebhook`, `rotateWebhookSecret`) is not kept, so a repeat of it is refused too.
+Within 24 hours the same key with the same request returns the first successful
+answer. After an error nothing is kept, so you can send it again with the same key.
+The same key with another request is refused (`idempotency_key_reused`). An answer
+that held a secret (`createWebhook`, `rotateWebhookSecret`) is not kept either, and
+a repeat of it is refused.
 
 ## Lists
 

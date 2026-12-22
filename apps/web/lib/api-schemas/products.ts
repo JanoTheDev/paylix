@@ -41,8 +41,8 @@ const optionalFields = {
   trialDays: z.number().int().min(0).max(365).nullish(),
   trialMinutes: z.number().int().min(0).max(60 * 24).nullish(),
   allowQuantity: z.boolean().optional(),
-  minQuantity: z.number().int().min(1).optional(),
-  maxQuantity: z.number().int().min(1).nullish(),
+  minQuantity: z.number().int().min(1).max(1_000_000).optional(),
+  maxQuantity: z.number().int().min(1).max(1_000_000).nullish(),
 };
 
 export const createProductSchema = z
