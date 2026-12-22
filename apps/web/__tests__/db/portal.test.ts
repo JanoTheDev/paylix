@@ -332,6 +332,7 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       );
       const response = await call(relay.POST, {
         params: { id: checkout.id },
+        headers: { "x-checkout-key": checkout.clientSecret },
         body: {
           buyer: buyer.address,
           deadline: deadline.toString(),
@@ -383,8 +384,9 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       });
       // No mail that welcomes them to a trial.
       expect(next.trialStartedEmailSentAt).not.toBeNull();
+      // The answer does not wait for the block.
+      await vi.waitFor(async () => expect((await read(sub.id)).status).toBe("cancelled"), 10_000);
       expect(chain.subs.get(sub.onChainId!)!.status).toBe(3);
-      expect((await read(sub.id)).status).toBe("cancelled");
 
       const [event] = (await events("subscription.changed")).filter((e) => e.subscriptionId === next.id);
       expect(event).toMatchObject({

@@ -1,9 +1,12 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { customers, subscriptions } from "@paylix/db/schema";
+import { checkoutSessions, customers, subscriptions } from "@paylix/db/schema";
+import { decodeFunctionData, type Hex, parseTransaction } from "viem";
+import { SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { orgScope } from "@/lib/org-scope";
 
+/** Whether this buyer has the plan, or a payment for it on its way. */
 export async function checkExistingSubscription(args: {
   organizationId: string;
   /**
@@ -30,6 +33,24 @@ export async function checkExistingSubscription(args: {
     intent,
     reader = db,
   } = args;
+
+  // Before the subscriptions: a payment that is recorded in between moves from
+  // here to there, and must be seen in one of them.
+  const sent = await reader
+    .select({ raw: checkoutSessions.relayRawTx, customerId: checkoutSessions.customerId })
+    .from(checkoutSessions)
+    .where(
+      and(
+        orgScope(checkoutSessions, { organizationId, livemode }),
+        eq(checkoutSessions.productId, productId),
+        eq(checkoutSessions.type, "subscription"),
+        eq(checkoutSessions.status, "relaying"),
+      ),
+    );
+  const isTheirs = (checkout: (typeof sent)[number]) =>
+    (customerIdentifier !== null && checkout.customerId === customerIdentifier) ||
+    buyerOf(checkout.raw) === buyerWallet.toLowerCase();
+  if (sent.some(isTheirs)) return { exists: true };
 
   const normalizedBuyerEmail = buyerEmail ? normalizeEmail(buyerEmail) : null;
 
@@ -101,4 +122,17 @@ export async function checkExistingSubscription(args: {
     .limit(1);
 
   return { exists: existing.length > 0 };
+}
+
+/** The wallet that pays in a stored transaction. */
+function buyerOf(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const { data } = parseTransaction(raw as Hex);
+    const { args } = decodeFunctionData({ abi: SUBSCRIPTION_MANAGER_ABI, data: data! });
+    return (args![0] as { buyer: Hex }).buyer.toLowerCase();
+  } catch {
+    // Signed by an older release: it cannot be told whose it is.
+    return null;
+  }
 }

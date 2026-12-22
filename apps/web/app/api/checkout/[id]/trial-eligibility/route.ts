@@ -10,7 +10,8 @@ import { normalizeEmail } from "@/lib/email-normalize";
 import { checkWalletActivity } from "@/lib/wallet-activity";
 import { resolveDeploymentForMode } from "@/lib/deployment";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
-import { clientIpKey } from "../../../_shared/client-ip";
+import { limitVisitor } from "../../../_shared/client-ip";
+import { isUuid } from "../../../_shared/pagination";
 
 /**
  * Whether the buyer at this checkout can still take the free trial.
@@ -35,8 +36,8 @@ export async function GET(
   const url = new URL(request.url);
   const buyer = url.searchParams.get("buyer");
 
-  const ip = clientIpKey(request);
-  const ipLimit = await checkRateLimitAsync(`trial-eligibility:${ip}`, 20, 60_000);
+  if (!isUuid(id)) return notFound();
+  const ipLimit = await limitVisitor("trial-eligibility", request, 20);
   if (!ipLimit.ok) {
     return rateLimited(ipLimit.retryAfterMs);
   }
@@ -73,12 +74,7 @@ export async function GET(
     .innerJoin(products, eq(checkoutSessions.productId, products.id))
     .where(eq(checkoutSessions.id, id));
 
-  if (!session) {
-    return NextResponse.json(
-      { error: { code: "session_not_found" } },
-      { status: 404 },
-    );
-  }
+  if (!session) return notFound();
 
   // Only the email already stored on the session counts. Anything in the
   // query string is ignored.
@@ -144,6 +140,10 @@ function schemeOf(networkKey: string, tokenSymbol: string): string | null {
   } catch {
     return null;
   }
+}
+
+function notFound() {
+  return NextResponse.json({ error: { code: "session_not_found" } }, { status: 404 });
 }
 
 function rateLimited(retryAfterMs: number | undefined) {

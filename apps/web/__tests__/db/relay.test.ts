@@ -26,7 +26,7 @@ import {
   webhooks,
 } from "@paylix/db/schema";
 import { startNode } from "./relay-node";
-import { call, db, makeCustomer, makeProduct, makeTeam, TEST_DB, type Team } from "./setup";
+import { call, db, makeCustomer, makePayment, makeProduct, makeTeam, TEST_DB, type Team } from "./setup";
 
 const node = await startNode();
 const VAULT = "0x0000000000000000000000000000000000000789" as const;
@@ -49,6 +49,8 @@ const typed = await import("@/lib/typed-data");
 const { clearContractVersionCache } = await import("@/lib/contract-version");
 const { clearPlatformFeeCache } = await import("@/app/api/_shared/platform-fee");
 const { __clearAllBuckets } = await import("@/lib/rate-limit");
+
+const { termsOf } = await import("@/app/api/checkout/[id]/relay/terms");
 
 type Session = typeof checkoutSessions.$inferSelect;
 let team: Team;
@@ -134,14 +136,15 @@ const trialEnd = (days = 14) => new Date(Date.now() + days * DAY * 1000);
 const signTrial = (session: Session, buyer: Buyer, change = {}) =>
   sign(session, buyer, { deadline: typed.trialDeadline(trialEnd()), ...change });
 
-async function relay(session: { id: string }, body: unknown) {
+/** Sends as the page does, with the key of the buyer's link. */
+async function relay(session: Session, body: unknown, headers: Record<string, string> = {}) {
   __clearAllBuckets();
   // Every buyer has an address of their own, as behind the proxy.
   const ip = `10.0.${randomInt(256)}.${randomInt(256)}`;
   const response = await call(POST, {
     params: { id: session.id },
     body,
-    headers: { "x-forwarded-for": ip },
+    headers: { "x-forwarded-for": ip, "x-checkout-key": session.clientSecret, ...headers },
   });
   const text = await response.text();
   // Whatever happens, the RPC address with its key stays inside.
@@ -177,6 +180,31 @@ async function makeCoupon(values: Partial<typeof coupons.$inferInsert> = {}) {
       type: "percent",
       percentOff: 10,
       duration: "forever",
+      ...values,
+    })
+    .returning();
+  return row;
+}
+
+/** A subscription the buyer already has. */
+async function makeOld(
+  productId: string,
+  customerId: string,
+  buyer: Buyer,
+  values: Partial<typeof subscriptions.$inferInsert> = {},
+) {
+  const [row] = await db
+    .insert(subscriptions)
+    .values({
+      productId,
+      organizationId: team.id,
+      livemode: false,
+      customerId,
+      subscriberAddress: buyer.address,
+      contractAddress: MANAGER,
+      networkKey: "base-sepolia",
+      tokenSymbol: "USDC",
+      status: "active",
       ...values,
     })
     .returning();
@@ -509,7 +537,7 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     const withCoupon = (id: string) =>
       makeSession({ appliedCouponId: id, amount: 9_000_000n, discountAmount: 1_000_000n, discountCents: 100 });
 
-    it("holds the limit with 20 buyers at once and tells the merchant", async () => {
+    it("holds the limit with 20 buyers at once and announces nothing yet", async () => {
       const [hook] = await db
         .insert(webhooks)
         .values({
@@ -531,7 +559,39 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
         .select()
         .from(webhookDeliveries)
         .where(eq(webhookDeliveries.webhookId, hook.id));
-      expect(events).toHaveLength(3);
+      // They can still fail; the indexer tells it when they are confirmed.
+      expect(events).toHaveLength(0);
+    });
+
+    it("gets a payment recorded that keeps the coupon of the subscription it replaces", async () => {
+      const { takeLimits } = await import("../../../../packages/indexer/src/limits");
+      const buyer = newBuyer();
+      const customer = await makeCustomer(team, { walletAddress: buyer.address });
+      for (const values of [{ firstTimeCustomerOnly: true }, { isActive: false }]) {
+        const coupon = await makeCoupon({ ...values, redemptionCount: 1 });
+        const { id: productId } = await makeProduct(team, PLAN);
+        await makePayment(team, productId, customer.id);
+        const old = await makeOld(productId, customer.id, buyer, {
+          status: "past_due",
+          appliedCouponId: coupon.id,
+        });
+        const session = await makePlan({
+          productId,
+          customerId: customer.customerId,
+          appliedCouponId: coupon.id,
+          amount: 9_000_000n,
+          replacesSubscriptionId: old.id,
+        });
+        expect((await pay(session, buyer)).status).toBe(200);
+        const sent = await reload(session);
+        for (const status of ["relaying", "viewed"] as const) {
+          const problem = await db.transaction((tx) =>
+            takeLimits(tx, { ...sent, status }, buyer.address),
+          );
+          expect(problem).toBeNull();
+        }
+        expect(await uses(coupon.id)).toBe(1);
+      }
     });
 
     it("gives the use back once when the payment fails", async () => {
@@ -661,6 +721,82 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       expect(answer).toMatchObject({ status: 200, portalToken: null, customerUuid: null });
     });
 
+    it("opens the portal of a customer without a wallet to the holder of the link", async () => {
+      const known = await makeCustomer(team, { walletAddress: null });
+      const session = await makePlan({ customerId: known.customerId }, TRIAL);
+      const answer = await relay(session, await signTrial(session, newBuyer()));
+      expect(answer).toMatchObject({ status: 200, customerUuid: known.id });
+      expect(answer.portalToken).toBeTruthy();
+    });
+
+    it("gives a public checkout nothing of the customer it names", async () => {
+      const customerId = `user_${randomUUID()}`;
+      const old = await makePlan({ customerId, status: "expired" }, TRIAL);
+      const stranger = newBuyer();
+      const named = async () => {
+        const [row] = await db.select().from(customers).where(eq(customers.customerId, customerId));
+        return row;
+      };
+      // The second time with a wallet that is already known.
+      for (const walletAddress of [null, stranger.address]) {
+        const { id: productId } = await makeProduct(team, TRIAL);
+        const session = await makePlan({ productId, customerId, restartedFrom: old.id });
+        const answer = await relay(session, await signTrial(session, stranger));
+        expect(answer).toMatchObject({ status: 200, portalToken: null, customerUuid: null });
+        expect((await named()).walletAddress).toBe(walletAddress);
+        await db
+          .update(customers)
+          .set({ walletAddress: stranger.address })
+          .where(eq(customers.customerId, customerId));
+      }
+      await db.update(customers).set({ walletAddress: null }).where(eq(customers.customerId, customerId));
+      const own = await makePlan({ customerId }, TRIAL);
+      const real = await relay(own, await signTrial(own, newBuyer()));
+      expect(real.portalToken).toBeTruthy();
+    });
+
+    it("makes a deleted customer a customer again", async () => {
+      const buyer = newBuyer();
+      const gone = await makeCustomer(team, {
+        customerId: `anon_${buyer.address}`,
+        walletAddress: buyer.address,
+        deletedAt: new Date(),
+      });
+      const session = await makePlan({}, TRIAL);
+      const answer = await relay(session, await signTrial(session, buyer));
+      expect(answer).toMatchObject({ status: 200, customerUuid: gone.id });
+      const [row] = await db.select().from(customers).where(eq(customers.id, gone.id));
+      expect(row.deletedAt).toBeNull();
+    });
+
+    it("needs the key of the link, also for a change of plan", async () => {
+      const owner = newBuyer();
+      const customer = await makeCustomer(team, { walletAddress: owner.address });
+      const { id: productId } = await makeProduct(team, PLAN);
+      const values = { onChainId: "77", nextChargeDate: trialEnd(20) };
+      const old = await makeOld(productId, customer.id, owner, values);
+      const change = await makePlan({
+        productId,
+        customerId: customer.customerId,
+        replacesSubscriptionId: old.id,
+      });
+      for (const session of [change, await makePlan({}, TRIAL)]) {
+        const body = await signTrial(session, newBuyer(), { deadline: typed.trialDeadline(trialEnd(20)) });
+        const answer = await relay(session, body, { "x-checkout-key": "wrong" });
+        expect(answer).toMatchObject({ status: 401, code: "checkout_token_required" });
+      }
+      const [after] = await db.select().from(subscriptions).where(eq(subscriptions.id, old.id));
+      expect(after).toMatchObject({ status: "active", cancelRequestedAt: null });
+    });
+
+    it("is refused for a coin whose approval cannot wait", async () => {
+      const deployment = { networkKey: "ethereum" } as Parameters<typeof termsOf>[3];
+      const session = await makePlan({ networkKey: "ethereum", tokenSymbol: "USDT" }, TRIAL);
+      const input = { networkKey: "ethereum", tokenSymbol: "USDT" } as Parameters<typeof termsOf>[2];
+      const product = { billingInterval: "monthly", trialDays: 14, trialMinutes: null, coupon: null };
+      expect(() => termsOf(session, product, input, deployment, true)).toThrow(/Free trials are not/);
+    });
+
     it("never turns a refused trial into a charge without a new press", async () => {
       const email = `${randomUUID()}@shop.test`;
       const { id: productId } = await makeProduct(team, TRIAL);
@@ -720,6 +856,26 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     });
   });
 
+  it("keeps an unexpected error to itself", async () => {
+    const session = await makeSession();
+    const spy = vi.spyOn(db, "update").mockImplementationOnce(() => {
+      throw new Error("at https://rpc.test/secret-rpc-key");
+    });
+    // `relay` looks for the key in the answer.
+    expect(await pay(session)).toMatchObject({ status: 500, code: "internal_error" });
+    spy.mockRestore();
+  });
+
+  it("logs a refused payment without its signatures", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    node.refuse = "Token not accepted";
+    await pay(await makeSession());
+    const lines = log.mock.calls.flat().map(String).join(" ");
+    log.mockRestore();
+    expect(lines).toContain("Token not accepted");
+    expect(lines).not.toMatch(/1{64}|2{64}/);
+  });
+
   it("logs a failed query without its values", async () => {
     const failed = await db
       .select()
@@ -741,6 +897,8 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     expect(await ask(await makePlan())).toEqual({ eligible: false, productHasTrial: false });
     const other = await makePlan({ networkKey: "ethereum", tokenSymbol: "USDT" }, TRIAL);
     expect(await ask(other)).toMatchObject({ eligible: false, reason: "token_not_supported" });
+    const path = `/api/x?buyer=${newBuyer().address}`;
+    expect((await call(GET, { params: { id: "nope" }, path })).status).toBe(404);
   });
 
   it("stops one visitor after ten tries a minute", async () => {
@@ -755,6 +913,26 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     expect(Number(tries[10].headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
+  it("does not count visitors together when it cannot tell them apart", async () => {
+    process.env.TRUSTED_PROXY_HOPS = "0";
+    try {
+      __clearAllBuckets();
+      for (let i = 0; i < 12; i++) {
+        await call(POST, { params: { id: (await makeSession()).id }, body: {} });
+      }
+      const session = await makeSession();
+      const answer = await call(POST, { params: { id: session.id }, body: await sign(session, newBuyer()) });
+      expect(answer.status).toBe(200);
+      const tries = [];
+      for (let i = 0; i < 31; i++) {
+        tries.push((await call(POST, { params: { id: session.id }, body: {} })).status);
+      }
+      expect(tries.at(-1)).toBe(429);
+    } finally {
+      delete process.env.TRUSTED_PROXY_HOPS;
+    }
+  });
+
   it("stops a team that used up its gas for the day, before anything is sent", async () => {
     process.env.RELAYER_DAILY_LIMIT_PER_TEAM = "2";
     try {
@@ -766,6 +944,17 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       }
       const answers = [];
       __clearAllBuckets();
+      // A checkout that is refused sends nothing and uses up nothing.
+      const coupon = await makeCoupon({ organizationId: own.id, isActive: false });
+      const spoiled = await makeSession({ organizationId: own.id, productId, appliedCouponId: coupon.id });
+      for (let i = 0; i < 3; i++) {
+        const refused = await call(POST, {
+          params: { id: spoiled.id },
+          body: await sign(spoiled, newBuyer()),
+          headers: { "x-forwarded-for": `10.8.7.${i}` },
+        });
+        expect(refused.status).toBe(409);
+      }
       for (const [i, session] of sessions.entries()) {
         const response = await call(POST, {
           params: { id: session.id },
@@ -780,6 +969,28 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     } finally {
       delete process.env.RELAYER_DAILY_LIMIT_PER_TEAM;
     }
+  });
+
+  it("sells a plan once to a buyer with two checkouts", async () => {
+    const { id: productId } = await makeProduct(team, PLAN);
+    const buyer = newBuyer();
+    const two = [await makePlan({ productId }), await makePlan({ productId })];
+    const answers = await Promise.all(two.map((s) => pay(s, buyer)));
+    expect(answers.map((a) => a.code ?? "sent").sort()).toEqual(["duplicate_subscription", "sent"]);
+    expect(node.attempts).toBe(1);
+    // Another buyer is not held up, but another wallet of the same customer is.
+    const shared = { productId, customerId: `user_${randomUUID()}` };
+    expect((await pay(await makePlan(shared))).status).toBe(200);
+    expect((await pay(await makePlan(shared))).code).toBe("duplicate_subscription");
+  });
+
+  it("starts no trial next to a paid checkout that is on its way", async () => {
+    const { id: productId } = await makeProduct(team, TRIAL);
+    const buyer = newBuyer();
+    const paid = await makePlan({ productId });
+    expect((await pay(paid, buyer, { acceptPaid: true })).status).toBe(200);
+    const trial = await makePlan({ productId });
+    expect((await relay(trial, await signTrial(trial, buyer))).code).toBe("trial_unavailable");
   });
 
   it("lets a past_due customer buy again, but not an active one", async () => {

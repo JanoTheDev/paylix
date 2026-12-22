@@ -19,7 +19,7 @@ import { baseUnitsPerCentFor, nativeUnitsToCentsSaturating } from "../../../_sha
 import type { Tx } from "../edit-session";
 import { checkExistingSubscription } from "./dedup";
 import { RelayError } from "./errors";
-import { completeTrialSession, holdLock } from "./store";
+import { completeTrialSession, holdPlan } from "./store";
 import type { ProductTerms, Terms } from "./terms";
 import type { ValidatedRelayInput } from "./validation";
 
@@ -99,10 +99,7 @@ export async function startTrial(start: TrialStart) {
   const started = await db.transaction(async (tx) => {
     if (!change) {
       // One trial per buyer, also when two checkouts start one at the same time.
-      await holdLock(
-        tx,
-        `trial:${session.organizationId}:${session.livemode}:${session.productId}`,
-      );
+      await holdPlan(tx, session);
       const earlier = await checkExistingSubscription({
         organizationId: session.organizationId,
         livemode: session.livemode,
@@ -116,7 +113,7 @@ export async function startTrial(start: TrialStart) {
       if (earlier.exists) throw trialUnavailable();
     }
 
-    const { customer, isBuyer } = await findOrCreateCustomer(tx, session, buyer, start.email);
+    const { customer, mayOpen } = await findOrCreateCustomer(tx, session, buyer, start.email);
     const [subscription] = await tx
       .insert(subscriptions)
       .values({
@@ -149,7 +146,7 @@ export async function startTrial(start: TrialStart) {
 
     const result = {
       subscriptionId: subscription.id,
-      customerUuid: isBuyer ? customer.id : null,
+      customerUuid: mayOpen ? customer.id : null,
     };
     if (change) {
       const refused = await takeOver(tx, change, subscription, customer);
@@ -248,15 +245,16 @@ function taxOf(session: CheckoutSession) {
 }
 
 /**
- * `isBuyer` is false when the record belonged to somebody before and the wallet
- * that signed is not known to be theirs: that visitor gets no portal access.
+ * `mayOpen` says whether the buyer gets into the portal of this customer. Not
+ * when the record has another wallet, and never when a public checkout names a
+ * customer: anybody can open one, and the id is no secret.
  */
 async function findOrCreateCustomer(
   tx: Tx,
   session: CheckoutSession,
   buyer: Hex,
   email: string | null,
-): Promise<{ customer: Customer; isBuyer: boolean }> {
+): Promise<{ customer: Customer; mayOpen: boolean }> {
   const key = {
     organizationId: session.organizationId,
     livemode: session.livemode,
@@ -272,17 +270,19 @@ async function findOrCreateCustomer(
     taxId: session.buyerTaxId,
   };
   const isPublic = !!(session.paymentLinkId || session.restartedFrom);
+  const namedByAnybody = isPublic && !!session.customerId;
   const [created] = await tx
     .insert(customers)
     .values({
       ...key,
       ...details,
-      // Mails to this address will carry the customer's portal link.
-      email: session.customerId && isPublic ? null : email,
+      // Mails to this address will carry the customer's portal link, and the
+      // wallet counts as theirs from then on.
+      ...(namedByAnybody && { email: null, walletAddress: null }),
     })
     .onConflictDoNothing()
     .returning();
-  if (created) return { customer: created, isBuyer: true };
+  if (created) return { customer: created, mayOpen: !namedByAnybody };
 
   const [existing] = await tx
     .select()
@@ -295,28 +295,27 @@ async function findOrCreateCustomer(
       ),
     )
     .for("update");
-  const isBuyer =
-    existing.deletedAt === null &&
-    existing.walletAddress?.toLowerCase() === buyer.toLowerCase();
+  const sameWallet = existing.walletAddress?.toLowerCase() === buyer.toLowerCase();
+  const mayOpen = !namedByAnybody && (sameWallet || !existing.walletAddress);
 
   // Anybody can open a public link or a restart, so those never touch the
   // record of a customer whose wallet they have not shown.
-  if (!isBuyer && isPublic) {
-    return { customer: existing, isBuyer };
-  }
+  if (isPublic && !sameWallet && !mayOpen) return { customer: existing, mayOpen };
   // The wallet proves who pays, not who typed the address in an open checkout.
   const emailIsTheirs = !!session.customerId && !isPublic;
-  const missing = Object.fromEntries(
+  const missing: Partial<typeof customers.$inferInsert> = Object.fromEntries(
     Object.entries(details).filter(
       ([field, value]) =>
         value && !existing[field as keyof typeof details] && (field !== "email" || emailIsTheirs),
     ),
   );
-  if (Object.keys(missing).length === 0) return { customer: existing, isBuyer };
+  // A deleted customer who subscribes again is a customer again.
+  if (existing.deletedAt) missing.deletedAt = null;
+  if (Object.keys(missing).length === 0) return { customer: existing, mayOpen };
   const [customer] = await tx
     .update(customers)
     .set(missing)
     .where(eq(customers.id, existing.id))
     .returning();
-  return { customer, isBuyer };
+  return { customer, mayOpen };
 }

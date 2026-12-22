@@ -26,11 +26,12 @@ import {
   releaseOldCharge,
   withoutKeptCoupon,
 } from "@/lib/subscription-change";
-import { clientIpKey } from "../../../_shared/client-ip";
+import { checkoutProof } from "../../../_shared/checkout-token";
+import { limitVisitor } from "../../../_shared/client-ip";
 import { readJsonBody } from "../../../_shared/http";
+import { isUuid } from "../../../_shared/pagination";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { checkPaymentOnChain, checkTrialOnChain, paymentCall, permitCall } from "./chain";
-import { checkExistingSubscription } from "./dedup";
 import { RelayError, unavailable, unreachable } from "./errors";
 import { acquireRelayLock, releaseRelayLock } from "./lock";
 import { replaceRelay, storeRelay } from "./store";
@@ -45,15 +46,14 @@ import {
   type ValidationError,
 } from "./validation";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Takes the buyer's signatures and either starts a free trial or sends the
  * payment, paying the gas for it. Answers as soon as the network has the
  * transaction; the indexer completes the checkout once it is confirmed.
  *
- * Reachable by anybody with the checkout id. What protects it is that the
- * signatures are checked against the stored checkout before anything happens.
+ * Anybody with the checkout id can pay it: the signatures are checked against
+ * the stored checkout before anything happens. What moves no money now (a trial,
+ * a change of plan) needs the key of the buyer's link as well.
  */
 export async function POST(
   request: Request,
@@ -61,7 +61,9 @@ export async function POST(
 ) {
   const { id } = await params;
   try {
-    await limit(`relay:${clientIpKey(request)}`, 10);
+    if (!isUuid(id)) throw refused({ code: "session_not_found" }, 404);
+    requireRoom(await limitVisitor("relay", request, 10));
+    await limit(`relay-checkout:${id}`, 30);
     const body = await readJsonBody(request);
     if (!body.ok) return body.response;
     const parsed = parseRelayBody(body.data as Parameters<typeof parseRelayBody>[0]);
@@ -77,7 +79,7 @@ export async function POST(
       );
     }
     try {
-      return NextResponse.json(await relay(id, lock, parsed.value));
+      return NextResponse.json(await relay(request, id, lock, parsed.value));
     } finally {
       // Does nothing once the payment is stored: that ends the lock itself.
       await releaseRelayLock(db, id, lock).catch((err) =>
@@ -94,7 +96,7 @@ export async function POST(
 }
 
 /** Handles one checkout while this request holds its lock. */
-async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
+async function relay(request: Request, id: string, lock: Date, input: ValidatedRelayInput) {
   // Read under the lock: from here on nobody can change the checkout.
   const { session, product } = await loadCheckout(id);
   const open = validateSessionForRelay(session);
@@ -110,6 +112,13 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
     : trialLength > 0 && !input.acceptPaid
       ? new Date(Date.now() + trialLength * 1000)
       : null;
+  if ((change || trialEndsAt) && !checkoutProof(request, session)) {
+    throw new RelayError(
+      "checkout_token_required",
+      "Open the checkout link you were given again.",
+      401,
+    );
+  }
 
   const terms = termsOf(session, product, input, deployment, trialEndsAt !== null);
   const deadline = trialEndsAt
@@ -136,7 +145,12 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
       change,
     });
     await approveNow(session, terms, input, deployment);
-    if (change) await finishChange(change);
+    // Not waited for: it takes a block, and the keeper finishes what fails here.
+    if (change) {
+      void finishChange(change).catch((err) =>
+        console.error("[relay] old subscription not ended yet:", safeMessage(err)),
+      );
+    }
     return started;
   }
 
@@ -144,10 +158,8 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
   const [gas] = await Promise.all([
     checkPaymentOnChain(terms, input, data, deployment),
     requireNotBlocked(session, input.buyer),
-    terms.isSubscription ? requireNoSubscription(session, input.buyer) : null,
   ]);
   if (change) await limitChanges(change.old.customerId);
-  await requireGasAllowance(session);
   const held = change && (await holdOldCharge(change, input.deadline));
   if (change && !held) {
     throw new RelayError(
@@ -203,11 +215,12 @@ async function send(
       { to: terms.contract, ...call },
       async (signed) => {
         const previous = stored;
-        await db.transaction((tx) =>
-          previous
-            ? replaceRelay(tx, session.id, previous.hash, signed)
-            : storeRelay(tx, session, lock, buyer, signed),
-        );
+        await db.transaction(async (tx) => {
+          if (previous) return replaceRelay(tx, session.id, previous.hash, signed);
+          await storeRelay(tx, session, lock, buyer, signed);
+          // Last, so that a refused checkout uses up nothing.
+          await requireGasAllowance(session);
+        });
         stored = signed;
       },
     );
@@ -224,12 +237,10 @@ async function send(
 
 /** One checkout, one transaction: looks up the one before allowing another. */
 async function requireNothingSent(id: string): Promise<void> {
-  const [session] = UUID.test(id)
-    ? await db
-        .select({ txHash: checkoutSessions.relayTxHash, status: checkoutSessions.status })
-        .from(checkoutSessions)
-        .where(eq(checkoutSessions.id, id))
-    : [];
+  const [session] = await db
+    .select({ txHash: checkoutSessions.relayTxHash })
+    .from(checkoutSessions)
+    .where(eq(checkoutSessions.id, id));
   if (!session) throw refused({ code: "session_not_found" }, 404);
   if (!session.txHash) return;
 
@@ -283,25 +294,6 @@ async function requireNotBlocked(session: CheckoutSession, buyer: Hex): Promise<
   if (hit) throw new RelayError("blocked", BLOCKLIST_MESSAGE, 403);
 }
 
-async function requireNoSubscription(session: CheckoutSession, buyer: Hex): Promise<void> {
-  const { exists } = await checkExistingSubscription({
-    organizationId: session.organizationId,
-    livemode: session.livemode,
-    productId: session.productId,
-    buyerWallet: buyer,
-    customerIdentifier: session.customerId,
-    buyerEmail: null,
-    intent: "subscription",
-  });
-  if (exists) {
-    throw new RelayError(
-      "duplicate_subscription",
-      "This customer already has an active or trialing subscription for this product.",
-      409,
-    );
-  }
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The operator pays the gas, so one team cannot spend all of it. */
@@ -319,7 +311,10 @@ async function requireGasAllowance(session: CheckoutSession): Promise<void> {
 const limitChanges = (customerId: string) => limit(`relay-change:${customerId}`, 5, DAY_MS);
 
 async function limit(key: string, max: number, windowMs = 60_000): Promise<void> {
-  const { ok, retryAfterMs } = await checkRateLimitAsync(key, max, windowMs);
+  requireRoom(await checkRateLimitAsync(key, max, windowMs));
+}
+
+function requireRoom({ ok, retryAfterMs }: { ok: boolean; retryAfterMs?: number }): void {
   if (ok) return;
   const seconds = Math.ceil((retryAfterMs ?? 0) / 1000);
   throw new RelayError("rate_limited", `Too many requests. Retry in ${seconds}s`, 429, {
