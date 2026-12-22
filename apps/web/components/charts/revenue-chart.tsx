@@ -9,19 +9,22 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { chartCardClass, chartTheme, chartTitleClass } from "./theme";
+import type { RevenueDay } from "@/lib/analytics";
+import { formatAmount, formatDate } from "@/lib/format";
+import { chartCardClass, chartTheme, chartTitleClass, shortDay } from "./theme";
 
 interface RevenueChartProps {
-  data: Array<{ date: string; total: number }>;
+  data: RevenueDay[];
 }
 
 export function RevenueChart({ data }: RevenueChartProps) {
+  const empty = data.every((d) => d.cents === 0);
   return (
     <div className={chartCardClass}>
-      <h3 className={chartTitleClass}>Revenue (30 days)</h3>
-      {data.length === 0 ? (
+      <h2 className={chartTitleClass}>Revenue ({data.length} days)</h2>
+      {empty ? (
         <p className="py-16 text-center text-sm text-foreground-muted">
-          No revenue in the last 30 days.
+          No revenue in the last {data.length} days.
         </p>
       ) : (
         <ResponsiveContainer width="100%" height={240}>
@@ -29,38 +32,27 @@ export function RevenueChart({ data }: RevenueChartProps) {
             <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.gridStroke} />
             <XAxis
               dataKey="date"
-              tickFormatter={(d) =>
-                new Date(d + "T00:00:00").toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })
-              }
+              tickFormatter={shortDay}
               tick={chartTheme.tick}
               axisLine={chartTheme.axisLine}
               tickLine={false}
               interval="preserveStartEnd"
             />
             <YAxis
-              tickFormatter={(v) => `$${v}`}
+              tickFormatter={(v) => `$${Math.round(Number(v) / 100).toLocaleString("en-US")}`}
               tick={chartTheme.tick}
               axisLine={false}
               tickLine={false}
-              width={50}
+              width={56}
             />
             <Tooltip
               contentStyle={chartTheme.tooltipContent}
               labelStyle={chartTheme.tooltipLabel}
-              formatter={(value) => [`$${Number(value).toFixed(2)}`, "Revenue"]}
-              labelFormatter={(d) =>
-                new Date(d + "T00:00:00").toLocaleDateString("en-US", {
-                  month: "long",
-                  day: "numeric",
-                  year: "numeric",
-                })
-              }
+              formatter={(value) => [formatAmount(Number(value)), "Revenue"]}
+              labelFormatter={(d) => formatDate(String(d))}
             />
             <Bar
-              dataKey="total"
+              dataKey="cents"
               fill={chartTheme.series.primary}
               radius={[4, 4, 0, 0]}
             />

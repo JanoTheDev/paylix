@@ -1,3 +1,5 @@
+import { formatDate } from "@/lib/format";
+
 /**
  * Shared recharts styling, sourced from the design tokens in
  * `app/globals.css` rather than repeated hex literals (DESIGN.md §2).
@@ -40,3 +42,8 @@ export const chartTheme = {
 export const chartCardClass = "rounded-lg border border-border bg-surface-1 p-4";
 
 export const chartTitleClass = "mb-4 text-sm font-medium text-foreground";
+
+/** "2026-01-05" as "Jan 5" on the axis. */
+export function shortDay(day: string): string {
+  return formatDate(day).replace(/, \d+$/, "");
+}

@@ -9,19 +9,22 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { chartCardClass, chartTheme, chartTitleClass } from "./theme";
+import type { SubscriptionDay } from "@/lib/analytics";
+import { formatDate } from "@/lib/format";
+import { chartCardClass, chartTheme, chartTitleClass, shortDay } from "./theme";
 
 interface SubscriptionsChartProps {
-  data: Array<{ date: string; cumulative: number }>;
+  data: SubscriptionDay[];
 }
 
 export function SubscriptionsChart({ data }: SubscriptionsChartProps) {
+  const empty = data.every((d) => d.active === 0);
   return (
     <div className={chartCardClass}>
-      <h3 className={chartTitleClass}>Subscriptions (30 days)</h3>
-      {data.length === 0 ? (
+      <h2 className={chartTitleClass}>Active subscriptions ({data.length} days)</h2>
+      {empty ? (
         <p className="py-16 text-center text-sm text-foreground-muted">
-          No subscriptions in the last 30 days.
+          No subscriptions in the last {data.length} days.
         </p>
       ) : (
         <ResponsiveContainer width="100%" height={240}>
@@ -29,12 +32,7 @@ export function SubscriptionsChart({ data }: SubscriptionsChartProps) {
             <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.gridStroke} />
             <XAxis
               dataKey="date"
-              tickFormatter={(d) =>
-                new Date(d + "T00:00:00").toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })
-              }
+              tickFormatter={shortDay}
               tick={chartTheme.tick}
               axisLine={chartTheme.axisLine}
               tickLine={false}
@@ -50,17 +48,12 @@ export function SubscriptionsChart({ data }: SubscriptionsChartProps) {
             <Tooltip
               contentStyle={chartTheme.tooltipContent}
               labelStyle={chartTheme.tooltipLabel}
-              labelFormatter={(d) =>
-                new Date(d + "T00:00:00").toLocaleDateString("en-US", {
-                  month: "long",
-                  day: "numeric",
-                  year: "numeric",
-                })
-              }
+              labelFormatter={(d) => formatDate(String(d))}
             />
             <Line
               type="monotone"
-              dataKey="cumulative"
+              dataKey="active"
+              name="Active"
               stroke={chartTheme.series.primary}
               strokeWidth={2}
               dot={false}

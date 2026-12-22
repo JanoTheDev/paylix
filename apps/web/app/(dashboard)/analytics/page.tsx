@@ -1,150 +1,91 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
-import {
-  PageShell,
-  PageHeader,
-  MetricGrid,
-  MetricCard,
-  ErrorState,
-  LoadingState,
-  EmptyState,
-} from "@/components/paykit";
+import Link from "next/link";
+import { MrrChart, RevenueChart, SubscriptionsChart } from "@/components/charts";
+import { MetricCard, MetricGrid, PageHeader, PageShell } from "@/components/paykit";
 import { Button } from "@/components/ui/button";
-import { RevenueChart } from "@/components/charts/revenue-chart";
-import { MrrChart } from "@/components/charts/mrr-chart";
-import { FailedRateChart } from "@/components/charts/failed-rate-chart";
-import { SubscriptionsChart } from "@/components/charts/subscriptions-chart";
+import {
+  churn,
+  payingCustomers,
+  RANGES,
+  readRange,
+  revenueByDay,
+  subscriptionsByDay,
+} from "@/lib/analytics";
 import { formatAmount } from "@/lib/format";
+import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
 
-type Range = 7 | 30 | 90;
+const percent = (share: number | null) =>
+  share === null ? "—" : `${(share * 100).toFixed(1)}%`;
 
-interface AnalyticsPayload {
-  range: number;
-  start: string;
-  end: string;
-  revenueByDay: Array<{ date: string; value: number }>;
-  mrrByDay: Array<{ date: string; value: number }>;
-  activeSubsByDay: Array<{ date: string; value: number }>;
-  failedRateByDay: Array<{
-    date: string;
-    value: { rate: number; failed: number; attempted: number };
-  }>;
-  arpuCents: number;
-}
-
-export default function AnalyticsPage() {
-  const [range, setRange] = useState<Range>(30);
-  const [data, setData] = useState<AnalyticsPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const fetchData = useCallback(async (r: Range) => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await fetch(`/api/analytics?range=${r}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error("Request failed");
-      setData(await res.json());
-    } catch {
-      setLoadError("We couldn't load your analytics.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData(range);
-  }, [fetchData, range]);
-
-  const retry = useCallback(() => fetchData(range), [fetchData, range]);
-
-  const latestMrr = data?.mrrByDay[data.mrrByDay.length - 1]?.value ?? 0;
-  const windowRevenue =
-    data?.revenueByDay.reduce((acc, b) => acc + b.value, 0) ?? 0;
-  const latestActive =
-    data?.activeSubsByDay[data.activeSubsByDay.length - 1]?.value ?? 0;
-  const latestFailedRate =
-    data?.failedRateByDay[data.failedRateByDay.length - 1]?.value ?? {
-      rate: 0,
-      failed: 0,
-      attempted: 0,
-    };
-
-  const rangeButtons: Range[] = [7, 30, 90];
+export default async function AnalyticsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string | string[] }>;
+}) {
+  const [ctx, query] = await Promise.all([getActiveOrgOrRedirect(), searchParams]);
+  const range = readRange(String(query.range));
+  const [revenue, subscriptions, lost, customers] = await Promise.all([
+    revenueByDay(ctx, range),
+    subscriptionsByDay(ctx, range),
+    churn(ctx, range),
+    payingCustomers(ctx, range),
+  ]);
+  const revenueCents = revenue.reduce((sum, d) => sum + d.cents, 0);
+  const today = subscriptions[subscriptions.length - 1];
 
   return (
     <PageShell>
       <PageHeader
         title="Analytics"
-        description="Revenue, MRR, subscriber counts, and failed-charge rate."
+        description="Revenue is after refunds. MRR is what running subscriptions pay per 30 days, without tax. Days are UTC."
         action={
-          <div className="flex gap-1 rounded-md border border-border bg-surface-1 p-1">
-            {rangeButtons.map((r) => (
-              <Button
-                key={r}
-                variant={range === r ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setRange(r)}
-              >
-                {r}d
+          <nav
+            aria-label="Time range"
+            className="flex gap-1 rounded-md border border-border bg-surface-1 p-1"
+          >
+            {RANGES.map((days) => (
+              <Button key={days} asChild size="sm" variant={range === days ? "default" : "ghost"}>
+                <Link
+                  href={`/analytics?range=${days}`}
+                  aria-current={range === days ? "true" : undefined}
+                >
+                  {days} days
+                </Link>
               </Button>
             ))}
-          </div>
+          </nav>
         }
       />
 
       <MetricGrid>
-        <MetricCard label="MRR" value={formatAmount(latestMrr)} hint="latest day" />
+        <MetricCard label="MRR" value={formatAmount(today.mrrCents)} hint="today" />
+        <MetricCard label={`Revenue (${range} days)`} value={formatAmount(revenueCents)} />
         <MetricCard
-          label={`Revenue (${range}d)`}
-          value={formatAmount(windowRevenue)}
+          label="Paying subscriptions"
+          value={today.active.toLocaleString("en-US")}
+          hint="today, past due included"
         />
         <MetricCard
-          label="Active subscribers"
-          value={latestActive.toLocaleString()}
+          label="Revenue per customer"
+          value={customers > 0 ? formatAmount(Math.round(revenueCents / customers)) : "—"}
+          hint={`${customers.toLocaleString("en-US")} paid in ${range} days`}
         />
         <MetricCard
-          label="ARPU"
-          value={formatAmount(data?.arpuCents ?? 0)}
-          hint={`${range}d window`}
+          label={`Customer churn (${range} days)`}
+          value={percent(lost.customers)}
+          hint="paid at the start, pay nothing now"
         />
         <MetricCard
-          label="Failed rate"
-          value={`${(latestFailedRate.rate * 100).toFixed(1)}%`}
-          hint={`${latestFailedRate.failed} / ${latestFailedRate.attempted}`}
+          label={`Revenue churn (${range} days)`}
+          value={percent(lost.revenue)}
+          hint="MRR lost from those customers"
         />
       </MetricGrid>
 
-      {loading && !data ? (
-        <LoadingState variant="card" />
-      ) : loadError && !data ? (
-        <ErrorState description={loadError} onRetry={retry} />
-      ) : data ? (
-        <div className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <MrrChart data={data.mrrByDay} />
-          <RevenueChart
-            data={data.revenueByDay.map((b) => ({
-              date: b.date,
-              total: b.value / 100,
-            }))}
-          />
-          <SubscriptionsChart
-            data={data.activeSubsByDay.map((b) => ({
-              date: b.date,
-              cumulative: b.value,
-            }))}
-          />
-          <FailedRateChart data={data.failedRateByDay} />
-        </div>
-      ) : (
-        <EmptyState
-          title="No analytics yet"
-          description="Once payments and subscriptions start landing, your charts will appear here."
-        />
-      )}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <MrrChart data={subscriptions} />
+        <RevenueChart data={revenue} />
+        <SubscriptionsChart data={subscriptions} />
+      </div>
     </PageShell>
   );
 }

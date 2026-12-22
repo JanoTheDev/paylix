@@ -9,18 +9,20 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { chartCardClass, chartTheme, chartTitleClass } from "./theme";
+import type { SubscriptionDay } from "@/lib/analytics";
+import { formatAmount, formatDate } from "@/lib/format";
+import { chartCardClass, chartTheme, chartTitleClass, shortDay } from "./theme";
 
 interface MrrChartProps {
-  /** `value` is integer cents — formatted only at the render edge. */
-  data: Array<{ date: string; value: number }>;
+  data: SubscriptionDay[];
 }
 
 export function MrrChart({ data }: MrrChartProps) {
+  const empty = data.every((d) => d.mrrCents === 0);
   return (
     <div className={chartCardClass}>
-      <h3 className={chartTitleClass}>MRR</h3>
-      {data.length === 0 ? (
+      <h2 className={chartTitleClass}>MRR ({data.length} days)</h2>
+      {empty ? (
         <p className="py-16 text-center text-sm text-foreground-muted">
           No recurring revenue yet.
         </p>
@@ -30,19 +32,14 @@ export function MrrChart({ data }: MrrChartProps) {
             <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.gridStroke} />
             <XAxis
               dataKey="date"
-              tickFormatter={(d) =>
-                new Date(d + "T00:00:00").toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })
-              }
+              tickFormatter={shortDay}
               tick={chartTheme.tick}
               axisLine={chartTheme.axisLine}
               tickLine={false}
               interval="preserveStartEnd"
             />
             <YAxis
-              tickFormatter={(v) => `$${(Number(v) / 100).toFixed(0)}`}
+              tickFormatter={(v) => `$${Math.round(Number(v) / 100).toLocaleString("en-US")}`}
               tick={chartTheme.tick}
               axisLine={false}
               tickLine={false}
@@ -51,14 +48,12 @@ export function MrrChart({ data }: MrrChartProps) {
             <Tooltip
               contentStyle={chartTheme.tooltipContent}
               labelStyle={chartTheme.tooltipLabel}
-              formatter={(value) => [
-                `$${(Number(value) / 100).toFixed(2)}`,
-                "MRR",
-              ]}
+              labelFormatter={(d) => formatDate(String(d))}
+              formatter={(value) => [formatAmount(Number(value)), "MRR"]}
             />
             <Area
               type="monotone"
-              dataKey="value"
+              dataKey="mrrCents"
               stroke={chartTheme.series.primary}
               fill={chartTheme.series.primary}
               fillOpacity={0.15}
