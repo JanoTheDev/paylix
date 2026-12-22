@@ -26,8 +26,19 @@ const PROBLEMS: Record<string, string> = {
   permit_expired: "Your signature has expired.",
   nonce_drift: "Something else you signed has replaced the signature for this payment.",
 };
-/** More money in the wallet solves these; the others need a new signature. */
+/** More money in the wallet solves these; the others above need a new signature. */
 const MONEY_HELPS = ["insufficient_funds", "insufficient_balance"];
+
+function whatToDo(problem: string, price: string | null): string {
+  if (MONEY_HELPS.includes(problem) && price) {
+    return `Add at least ${price} to the wallet and press “Pay now”, or sign again, also with another wallet.`;
+  }
+  return mustSign(problem)
+    ? "Sign again to keep the subscription, also with another wallet."
+    : "Press “Pay now” to try again, or sign again, also with another wallet.";
+}
+
+const mustSign = (problem: string) => problem in PROBLEMS && !MONEY_HELPS.includes(problem);
 
 interface CardProps {
   sub: PortalSubscription;
@@ -129,24 +140,24 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
         <Notice tone="warning" title="Your last payment failed">
           <p>
             {PROBLEMS[sub.problem ?? ""] ?? "The payment could not be taken."}{" "}
-            {MONEY_HELPS.includes(sub.problem ?? "") && sub.price
-              ? `Add at least ${sub.price} to the wallet and press “Pay now”, or sign again, also with another wallet.`
-              : "Sign again to keep the subscription, also with another wallet."}
+            {whatToDo(sub.problem ?? "", sub.price)}
           </p>
           {!cancelOnly && (
             <div className="mt-3 flex flex-wrap gap-2">
+              {!mustSign(sub.problem ?? "") && (
+                <Button
+                  size="sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run("pay", () => post("pay-now", "The payment is taken in the next minutes."))
+                  }
+                >
+                  {busy === "pay" ? "Checking…" : "Pay now"}
+                </Button>
+              )}
               <Button
                 size="sm"
-                disabled={busy !== null}
-                onClick={() =>
-                  run("pay", () => post("pay-now", "The payment is taken in the next minutes."))
-                }
-              >
-                {busy === "pay" ? "Checking…" : "Pay now"}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
+                variant={mustSign(sub.problem ?? "") ? "default" : "outline"}
                 disabled={busy !== null}
                 onClick={() => run("fix", () => toCheckout())}
               >

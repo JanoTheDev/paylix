@@ -65,11 +65,11 @@ export function History({ history, customerId, onChanged }: HistoryProps) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Date</TableHead>
+                  <TableHead className="hidden sm:table-cell">Date</TableHead>
                   <TableHead>Product</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Transaction</TableHead>
+                  <TableHead className="hidden sm:table-cell">Status</TableHead>
+                  <TableHead className="hidden sm:table-cell">Transaction</TableHead>
                   <TableHead>
                     <span className="sr-only">Refund</span>
                   </TableHead>
@@ -78,8 +78,18 @@ export function History({ history, customerId, onChanged }: HistoryProps) {
               <TableBody>
                 {payments.map((p) => (
                   <TableRow key={p.id}>
-                    <TableCell className="text-foreground-muted">{formatDate(p.createdAt)}</TableCell>
-                    <TableCell>{p.productName}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-foreground-muted">
+                      {formatDate(p.createdAt)}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      {p.productName}
+                      {/* A phone has no room for these as columns. */}
+                      <span className="mt-1 flex flex-col items-start gap-1 text-xs text-foreground-muted sm:hidden">
+                        {formatDate(p.createdAt)}
+                        <StatusBadge {...({ kind: "payment", status: p.status } as StatusKind)} />
+                        {p.txHash && <HashText hash={p.txHash} networkKey={p.networkKey} />}
+                      </span>
+                    </TableCell>
                     <TableCell className="text-right font-mono tabular-nums">
                       {money(p.amount, p.token)}
                       {p.refundedCents > 0 && (
@@ -88,10 +98,10 @@ export function History({ history, customerId, onChanged }: HistoryProps) {
                         </span>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden sm:table-cell">
                       <StatusBadge {...({ kind: "payment", status: p.status } as StatusKind)} />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden sm:table-cell">
                       {p.txHash ? <HashText hash={p.txHash} networkKey={p.networkKey} /> : "—"}
                     </TableCell>
                     <TableCell className="text-right">
@@ -147,7 +157,7 @@ export function History({ history, customerId, onChanged }: HistoryProps) {
               <TableHeader>
                 <TableRow>
                   <TableHead>Number</TableHead>
-                  <TableHead>Date</TableHead>
+                  <TableHead className="hidden sm:table-cell">Date</TableHead>
                   <TableHead className="text-right">Total</TableHead>
                   <TableHead className="text-right">Download</TableHead>
                 </TableRow>
@@ -159,8 +169,11 @@ export function History({ history, customerId, onChanged }: HistoryProps) {
                       <a href={`/i/${invoice.hostedToken}`} className={LINK}>
                         {invoice.number}
                       </a>
+                      <span className="block text-xs text-foreground-muted sm:hidden">
+                        {formatDate(invoice.issuedAt)}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-foreground-muted">
+                    <TableCell className="hidden sm:table-cell text-foreground-muted">
                       {formatDate(invoice.issuedAt)}
                     </TableCell>
                     <TableCell className="text-right font-mono tabular-nums">
