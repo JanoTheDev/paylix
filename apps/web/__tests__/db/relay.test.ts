@@ -1039,11 +1039,11 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     const [{ id: a }, { id: b }] = [await makeProduct(team, PLAN), await makeProduct(team, PLAN)];
     const old = await makeOld(a, customer.id, buyer, { nextChargeDate: trialEnd(20) });
     const other = await makeOld(b, customer.id, buyer);
-    const change = async (productId: string) => {
+    const change = async (productId: string, from = old) => {
       const session = await makePlan({
         productId,
         customerId: customer.customerId,
-        replacesSubscriptionId: old.id,
+        replacesSubscriptionId: from.id,
       });
       return relay(session, await signTrial(session, buyer, { deadline: typed.trialDeadline(trialEnd(20)) }));
     };
@@ -1053,6 +1053,37 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     }
     // The same plan again, as for a new wallet.
     expect((await change(a)).trial).toBe(true);
+    // Nothing is charged any more for one that is being cancelled.
+    await db
+      .update(subscriptions)
+      .set({ status: "active", cancelRequestedAt: new Date() })
+      .where(eq(subscriptions.id, other.id));
+    const { id: c } = await makeProduct(team, PLAN);
+    const third = await makeOld(c, customer.id, buyer, { nextChargeDate: trialEnd(20) });
+    expect((await change(b, third)).trial).toBe(true);
+  });
+
+  it("signs a plan again for a customer who has it twice", async () => {
+    const buyer = newBuyer();
+    const customer = await makeCustomer(team, { walletAddress: buyer.address });
+    const { id: productId } = await makeProduct(team, PLAN);
+    const values = { nextChargeDate: trialEnd(20) };
+    const running = await makeOld(productId, customer.id, buyer, values);
+    const unpaid = await makeOld(productId, customer.id, buyer, { ...values, status: "past_due" });
+    const { id: otherPlan } = await makeProduct(team, PLAN);
+    const elsewhere = await makeOld(otherPlan, customer.id, buyer, { ...values, status: "past_due" });
+    const change = (old: { id: string }) =>
+      makePlan({ productId, customerId: customer.customerId, replacesSubscriptionId: old.id });
+
+    // From another plan it would be one more, also when it is paid now.
+    expect((await pay(await change(elsewhere), buyer)).code).toBe("duplicate_subscription");
+    const again = await change(running);
+    const body = await signTrial(again, buyer, { deadline: typed.trialDeadline(trialEnd(20)) });
+    expect((await relay(again, body)).trial).toBe(true);
+    expect((await pay(await change(unpaid), buyer)).status).toBe(200);
+    // Not while a payment for the plan is on its way.
+    const third = await makeOld(productId, customer.id, buyer, { ...values, status: "past_due" });
+    expect((await pay(await change(third), buyer)).code).toBe("duplicate_subscription");
   });
 
   it("lets a past_due customer buy again, but not an active one", async () => {

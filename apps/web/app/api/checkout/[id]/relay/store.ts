@@ -7,6 +7,7 @@ import {
   paymentLinks,
   paymentRequests,
   payments,
+  subscriptions,
   type CheckoutSession,
 } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
@@ -108,13 +109,26 @@ export async function requireNoSubscription(
     reader: tx,
   });
   if (paid) throw beingPaid();
-  if (exists) {
+  // Signing the same plan again adds no subscription, also for who has it twice.
+  if (exists && !(await replacesSamePlan(tx, session))) {
     throw new RelayError(
       "duplicate_subscription",
       "This customer already has an active or trialing subscription for this product.",
       409,
     );
   }
+}
+
+async function replacesSamePlan(
+  tx: Tx,
+  { replacesSubscriptionId, productId }: CheckoutSession,
+): Promise<boolean> {
+  if (!replacesSubscriptionId) return false;
+  const [old] = await tx
+    .select({ productId: subscriptions.productId })
+    .from(subscriptions)
+    .where(eq(subscriptions.id, replacesSubscriptionId));
+  return old?.productId === productId;
 }
 
 /** A bill is paid once, for what it says now, however many checkouts are open for it. */
