@@ -52,6 +52,7 @@ vi.mock("../chain-subscription", () => ({
     if (state.chain.error) throw state.chain.error;
     return state.chain;
   },
+  findRoute: () => undefined,
 }));
 vi.mock("../operator-alert", () => ({
   alertOperator: async (event: string, data: Record<string, unknown>) => {

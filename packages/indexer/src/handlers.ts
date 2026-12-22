@@ -16,7 +16,8 @@ import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { toCents } from "./amounts";
 import { recordAudit } from "./audit";
-import { readChainSubscription } from "./chain-subscription";
+import { getAccess } from "./billing";
+import { findRoute, readChainSubscription } from "./chain-subscription";
 import { config } from "./config";
 import { sendSubscriptionEmail } from "./emails/send-subscription-email";
 import { sendTrialEmail } from "./emails/send-trial-email";
@@ -580,6 +581,15 @@ async function onSubscriptionPastDue(event: ChainEvent<"SubscriptionPastDue">): 
     event.args.subscriptionId,
   );
   if (chain.status !== "past_due") return DONE;
+  // Newer contracts say so of a held subscription too, which owes nothing while
+  // our next charge is still ahead.
+  if ((known.nextChargeDate?.getTime() ?? 0) > Date.now()) {
+    const route = findRoute(event.networkKey, event.contract);
+    const access = route && (await getAccess(route));
+    // Not readable right now: the event is read again.
+    if (access === null) throw new Error(`The contract ${event.contract} does not answer`);
+    if (access && !access.isOld) return DONE;
+  }
 
   await db.transaction(async (tx) => {
     // The keeper does the same after its own charge. Whoever changes the row
