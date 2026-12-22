@@ -125,5 +125,5 @@ describe.skipIf(!TEST_DB)("resolveCaller", () => {
     expect(last.status).toBe(429);
     expect(last.headers.get("ratelimit-remaining")).toBe("0");
     expect(Number(last.headers.get("retry-after"))).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });

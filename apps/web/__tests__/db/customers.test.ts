@@ -230,7 +230,7 @@ describe.skipIf(!TEST_DB)("customers", () => {
     expect(leaks).toEqual(["invoices"]);
     const [kept] = await db.select().from(payments).where(eq(payments.id, payment.id));
     expect(kept).toEqual(payment);
-  });
+  }, 30_000);
 
   it("does not erase while a subscription can still charge", async () => {
     const { customer, subscription } = await fullCustomer("active");

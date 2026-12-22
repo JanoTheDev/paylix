@@ -1,10 +1,22 @@
 // First: it sets the database address before anything opens a connection.
 import { call, db, makeProduct, makeTeam, signIn, TEST_DB, type Team } from "./setup";
-import { auditLogs, products } from "@paylix/db/schema";
+import { auditLogs, merchantPayoutWallets, merchantProfiles, products } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as checkout } from "@/app/api/checkout/route";
 import { GET as read, PATCH as update } from "@/app/api/products/[id]/route";
 import { POST as create } from "@/app/api/products/route";
+
+// A checkout reads these two from the chain.
+vi.mock("@/lib/accepted-tokens", () => ({ isTokenAccepted: async () => true }));
+vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
+  ...(await original<object>()),
+  getPlatformFeeBps: async () => 50n,
+}));
+process.env.BASE_SEPOLIA_RPC_URL = "http://127.0.0.1:1";
+process.env.BASE_SEPOLIA_PAYMENT_VAULT = `0x${"11".repeat(20)}`;
+process.env.BASE_SEPOLIA_SUBSCRIPTION_MANAGER = `0x${"22".repeat(20)}`;
+process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS = `0x${"33".repeat(20)}`;
 
 const usdc = (amount = "10000000") => ({
   networkKey: "base-sepolia",
@@ -53,6 +65,26 @@ describe.skipIf(!TEST_DB)("products", () => {
     expect(await code(await post({ minQuantity: 5, maxQuantity: 2 }))).toEqual([400, "validation_failed"]);
     // Checked against what is stored, not only what is sent.
     expect(await code(await patch(id, { maxQuantity: 1 }))).toEqual([400, "validation_failed"]);
+  });
+
+  it("can be bought in the quantity it allows", async () => {
+    const { id } = await (await post({ allowQuantity: true, maxQuantity: 3 })).json();
+    const buy = (quantity: number) =>
+      call(checkout, {
+        key: team.key,
+        body: { productId: id, quantity, networkKey: "base-sepolia", tokenSymbol: "USDC" },
+      });
+    await db.insert(merchantProfiles).values({
+      organizationId: team.id,
+      country: "NL",
+      defaultPayoutWallet: `0x${"ab".repeat(20)}`,
+    });
+    await db
+      .insert(merchantPayoutWallets)
+      .values({ organizationId: team.id, networkKey: "base-sepolia", walletAddress: null });
+    const bought = await buy(3);
+    expect([bought.status, (await bought.json()).error]).toEqual([201, undefined]);
+    expect((await buy(4)).status).toBe(400);
   });
 
   it("does not become a subscription without an interval", async () => {
