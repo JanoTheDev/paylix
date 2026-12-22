@@ -19,6 +19,7 @@ import {
   coupons,
   customers,
   paymentLinks,
+  products,
   subscriptions,
   webhookDeliveries,
   webhooks,
@@ -384,6 +385,21 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
         expect((await pay(await makeSession(values))).code).toBe(code);
       }
       expect((await relay({ id: "nope" }, await sign(await makeSession(), newBuyer()))).status).toBe(404);
+      expect(node.attempts).toBe(0);
+    });
+
+    it("waits for a product change that is being saved, and judges by the new plan", async () => {
+      const session = await makePlan();
+      const product = eq(products.id, session.productId);
+      let paying!: ReturnType<typeof pay>;
+      await db.transaction(async (tx) => {
+        await tx.update(products).set({ billingInterval: "yearly" }).where(product);
+        paying = pay(session);
+        await new Promise((r) => setTimeout(r, 1500));
+      });
+      // Signed for a month: sending it would be a payment the indexer refuses.
+      expect(await paying).toMatchObject({ status: 400, code: "invalid_signature" });
+      expect(await reload(session)).toMatchObject({ relayTxHash: null, relayInFlightAt: null });
       expect(node.attempts).toBe(0);
     });
 
