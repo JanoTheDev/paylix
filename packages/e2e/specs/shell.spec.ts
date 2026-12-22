@@ -139,6 +139,10 @@ describe("the dashboard frame", () => {
     await page.getByText("Beans of the first").first().waitFor();
     await page.getByRole("dialog").waitFor({ state: "detached" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    await page.goto(`${APP_URL}/customers`);
+    const create = await page.getByRole("button", { name: "New customer" }).boundingBox();
+    expect(create && create.x + create.width).toBeLessThanOrEqual(390);
   });
 
   test("a customer opens by keyboard, takes typed metadata, and a failed delete says so", async () => {
