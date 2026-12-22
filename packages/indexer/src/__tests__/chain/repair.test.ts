@@ -95,20 +95,26 @@ describe.skipIf(!canRun)("repair against a real chain", () => {
     expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
   });
 
-  it("ends by itself with the right exit code when run from the command line", async () => {
+  it.each([
+    { name: "repair", args: ["src/repair-subscriptions.ts"], says: "0 failed." },
+    { name: "ops", args: ["src/ops.ts", "rescan", "--network", "base-sepolia"], says: "Nothing was changed" },
+  ])("$name ends by itself with the right exit code when run from the command line", async ({ name, args, says }) => {
     // Several at once, so that several connections are open at the end.
     const buyer = await lab.makeBuyer();
     for (let i = 0; i < 10; i++) await lab.subscribe(buyer);
+    const blockNumber = await lab.chain.getBlockNumber({ cacheTime: 0 });
+    await lab.chain.mine({ blocks: 20 }); // confirms it
+    const range = name === "ops" ? ["--from", `${blockNumber - 20n}`, "--to", `${blockNumber}`] : [];
     const run = () =>
       new Promise<{ code: number | null; output: string }>((done) => {
-        const tool = spawn(process.execPath, ["--import", "tsx", "src/repair-subscriptions.ts"]);
+        const tool = spawn(process.execPath, ["--import", "tsx", ...args, ...range]);
         let output = "";
         tool.stdout.on("data", (part) => (output += part));
         tool.stderr.on("data", (part) => (output += part));
         tool.on("close", (code) => done({ code, output }));
       });
     const good = await run();
-    expect(good.output).toContain("0 failed.");
+    expect(good.output).toContain(says);
     expect(good.code, good.output).toBe(0);
   });
 

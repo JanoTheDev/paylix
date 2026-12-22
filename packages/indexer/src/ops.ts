@@ -185,12 +185,14 @@ export async function main(argv: string[]): Promise<void> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2)).then(
+  main(process.argv.slice(2))
     // Audit rows are written beside the event; give them a moment.
-    () => setTimeout(() => process.exit(0), 1_000),
-    (err) => {
+    .then(() => new Promise((resolve) => setTimeout(resolve, 1_000)))
+    .catch((err) => {
       console.error(errorText(err));
-      process.exit(1);
-    },
-  );
+      process.exitCode = 1;
+    })
+    // Not process.exit(): on Windows Node dies with a wrong exit code when
+    // connections are still closing. Without the database it ends by itself.
+    .finally(() => db.$client.end());
 }
