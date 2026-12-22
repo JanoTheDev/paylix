@@ -22,6 +22,7 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
   beforeEach(async () => {
     mails.length = 0;
     vi.restoreAllMocks();
+    lab.gateway.lies = false;
     await lab.db.update(lab.schema.subscriptions).set({ status: "expired" });
   });
 
@@ -165,12 +166,47 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
     expect(mails).toEqual([{ kind: "trial-conversion-failed", subscriptionId: trial.id, reason: "permit_expired" }]);
   });
 
-  it("says that a signature belongs to another contract", async () => {
+  it("lets a trial wait whose contract is missing in the settings, and says so", async () => {
+    const { getKeeperProblems } = await import("../../billing");
     const trial = await lab.startTrial(await lab.makeBuyer(), { days: 1 });
-    await lab.change(trial.id, { contractAddress: "0x00000000000000000000000000000000000000aa" });
+    const contractAddress = "0x00000000000000000000000000000000000000aa";
+    await lab.change(trial.id, { contractAddress });
     await lab.travel(DAY);
     await tick();
-    expect((await lab.reload(trial.id)).trialConversionLastError).toBe("intent_schema_outdated");
+    expect(await lab.reload(trial.id)).toMatchObject({ status: "trialing", trialConversionAttempts: 0 });
+    expect(getKeeperProblems()[`base-sepolia ${contractAddress}`]).toContain("not in the settings");
+    await lab.change(trial.id, { contractAddress: lab.managerAddress });
+    await tick();
+    expect((await lab.reload(trial.id)).trialConversionTxHash).not.toBeNull();
+    expect(getKeeperProblems()).toEqual({});
+  });
+
+  it("cannot be cancelled when the charge went out behind an error answer", async () => {
+    const trial = await lab.startTrial(await lab.makeBuyer(), { days: 1 });
+    await lab.travel(DAY);
+    const before = await created();
+    lab.gateway.lies = true;
+    await tick();
+    lab.gateway.lies = false;
+    expect(await created()).toBe(before + 1n);
+    expect((await lab.reload(trial.id)).trialConversionSubmittedAt).not.toBeNull();
+  });
+
+  it("reaches a trial behind many that fail on our side", async () => {
+    const buyer = await lab.makeBuyer();
+    const broken = [];
+    for (let i = 0; i < 25; i++) broken.push(await lab.startTrial(buyer, { days: 1 }));
+    const good = await lab.startTrial(await lab.makeBuyer(), { days: 2 });
+    await lab.travel(2 * DAY);
+    const chainReads = await import("../../chain-subscription");
+    const look = chainReads.readBalance;
+    vi.spyOn(chainReads, "readBalance").mockImplementation(async (route, token, owner) => {
+      if (owner === buyer.address) throw new Error("our fault");
+      return look(route, token, owner);
+    });
+    await tick();
+    expect((await lab.reload(good.id)).trialConversionTxHash).not.toBeNull();
+    expect((await lab.reload(broken[0].id)).status).toBe("trialing");
   });
 
   it("looks a stored transaction up before it calls anything failed", async () => {

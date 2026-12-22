@@ -1,24 +1,24 @@
 import { encodeFunctionData } from "viem";
-import { and, eq, gt, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
+import type { PrivateKeyAccount } from "viem/accounts";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, type SQL } from "drizzle-orm";
 import { createDb } from "@paylix/db/client";
 import { subscriptions, type Subscription } from "@paylix/db/schema";
 import { getToken, resolveTokenAddress, type NetworkKey } from "@paylix/config/networks";
-import { config, deployments, parsePositiveIntEnv } from "./config";
-import { emitSubscriptionEvent, getAccess } from "./billing";
-import { findRoute, readBalance } from "./chain-subscription";
+import { config, deployments } from "./config";
+import { emitSubscriptionEvent, getAccess, report } from "./billing";
+import { findRoute, getRoutes, readBalance, type Route } from "./chain-subscription";
 import { errorText } from "./error-text";
 import { hasEvent, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI } from "./subscription-abi";
 import { RETRY_SCHEDULE_HOURS } from "./dunning";
-import { lookUpTx, NotSentError, RECEIPT_TIMEOUT_MS, sendTx, waitForTx } from "./send-tx";
+import { claim, drain, ofContract, ours, release } from "./keeper";
+import { lookUpTx, NotSentError, RECEIPT_TIMEOUT_MS, sendTx, stuckTx, waitForTx } from "./send-tx";
 import { classifyTrialConversionError, type TrialConversionError } from "./trial-error-classifier";
 import { sendTrialEmail } from "./emails/send-trial-email";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
-const LEASE_MS = 5 * MINUTE_MS;
 const SENT_LEASE_MS = RECEIPT_TIMEOUT_MS + MINUTE_MS;
 const OUR_FAULT_WAIT_MS = 5 * MINUTE_MS;
-const BATCH_SIZE = parsePositiveIntEnv("KEEPER_BATCH_SIZE", 20);
 
 /** A later try can still succeed. The others need a new signature. */
 const RETRYABLE: TrialConversionError[] = ["insufficient_balance", "unknown"];
@@ -88,45 +88,58 @@ function toConvert() {
   );
 }
 
-const ours = (sub: Subscription) =>
-  and(
-    eq(subscriptions.id, sub.id),
-    // biome-ignore lint/style/noNonNullAssertion: a claimed row has a lease
-    eq(subscriptions.chargeLeaseUntil, sub.chargeLeaseUntil!),
-  );
-
-async function release(
-  sub: Subscription,
-  waitMs: number,
-  patch: Partial<typeof subscriptions.$inferInsert> = {},
-) {
-  await db
-    .update(subscriptions)
-    .set({ ...patch, chargeLeaseUntil: new Date(Date.now() + waitMs) })
-    .where(ours(sub));
-}
-
-/** Turns trials that are over into paid subscriptions. */
+/** Turns trials that are over into paid subscriptions. A contract in trouble holds up no other. */
 export async function runTrialConverterTick(): Promise<{ scanned: number }> {
-  const rows = await db
-    .select({ id: subscriptions.id })
-    .from(subscriptions)
-    .where(toConvert())
-    .orderBy(subscriptions.trialEndsAt)
-    .limit(BATCH_SIZE);
-  await Promise.all(rows.map(({ id }) => convertRow(id)));
-  return { scanned: rows.length };
+  let scanned = 0;
+  await reportUnknownContracts();
+  await Promise.all(
+    getRoutes().map(async (route) => {
+      try {
+        const access = await getAccess(route);
+        // getAccess has said what is wrong.
+        const relayer = access?.relayer;
+        if (!relayer) return;
+        const due = () => and(ofContract(route), toConvert());
+        await drain(
+          due,
+          async ({ id }) => {
+            scanned++;
+            await convertRow(route, relayer, id, due());
+          },
+          subscriptions.trialEndsAt,
+        );
+      } catch (err) {
+        console.error(`[TrialConverter] Run on ${route.deployment.networkKey} failed:`, errorText(err));
+      }
+    }),
+  );
+  return { scanned };
 }
 
-async function convertRow(id: string) {
-  let sub: Subscription | undefined;
+let unknownContracts: string[] = [];
+/** Trials of a contract that is not in the settings wait: that is ours to repair. */
+async function reportUnknownContracts() {
+  const { networkKey, contractAddress } = subscriptions;
+  const rows = await db.selectDistinct({ networkKey, contractAddress }).from(subscriptions).where(toConvert());
+  const now = rows
+    .filter((row) => !findRoute(row.networkKey, row.contractAddress))
+    .map((row) => `${row.networkKey} ${row.contractAddress}`);
+  for (const key of now) {
+    report(
+      key,
+      "Trials of this contract are over and wait, because it is not in the settings. " +
+        "Add it to the retired subscription managers of its network.",
+    );
+  }
+  for (const key of unknownContracts) if (!now.includes(key)) report(key, null);
+  unknownContracts = now;
+}
+
+async function convertRow(route: Route, relayer: PrivateKeyAccount, id: string, due: SQL | undefined) {
+  let sub: Subscription | null = null;
   try {
-    [sub] = await db
-      .update(subscriptions)
-      .set({ chargeLeaseUntil: new Date(Date.now() + LEASE_MS) })
-      .where(and(eq(subscriptions.id, id), toConvert()))
-      .returning();
-    if (sub) await convert(sub);
+    sub = await claim(id, due);
+    if (sub) await convert(route, relayer, sub);
   } catch (err) {
     console.error(`[TrialConverter] ${id} failed on our side, trying again later:`, errorText(err));
     if (sub) await release(sub, OUR_FAULT_WAIT_MS).catch(() => {});
@@ -138,19 +151,14 @@ async function convertRow(id: string) {
  * payment twice. What must not happen is that we call a trial failed whose
  * payment did land: the hash is stored first and always looked up first.
  */
-async function convert(sub: Subscription) {
+async function convert(route: Route, relayer: PrivateKeyAccount, sub: Subscription) {
   const compatibility = checkIntentCompatibility(sub);
   if (!compatibility.replayable) {
     console.error(`[TrialConverter] ${sub.id} needs a new signature: ${compatibility.detail}`);
     return fail(sub, "intent_schema_outdated");
   }
-  // biome-ignore lint/style/noNonNullAssertion: checkIntentCompatibility looked at both
-  const route = findRoute(sub.networkKey, sub.contractAddress)!;
-  // biome-ignore lint/style/noNonNullAssertion: as above
+  // biome-ignore lint/style/noNonNullAssertion: checkIntentCompatibility looked at it
   const { permit, intent, priceSnapshot } = sub.pendingPermitSignature!;
-  const access = await getAccess(route);
-  // getAccess has said what is wrong.
-  if (!access?.relayer) return release(sub, OUR_FAULT_WAIT_MS);
 
   const sentHash = sub.trialConversionTxHash as `0x${string}` | null;
   const sent = sentHash ? await lookUpTx(route, sentHash) : null;
@@ -195,7 +203,7 @@ async function convert(sub: Subscription) {
       ...call,
       address: route.manager,
       abi: [...SUBSCRIPTION_MANAGER_ABI, ...TOKEN_ERRORS_ABI],
-      account: access.relayer.address,
+      account: relayer.address,
     } as Parameters<typeof route.client.simulateContract>[0]);
   } catch (err) {
     const category = classifyTrialConversionError(err);
@@ -216,11 +224,11 @@ async function convert(sub: Subscription) {
     hash = await sendTx({
       db,
       route,
-      account: access.relayer,
+      account: relayer,
       data: encodeFunctionData({ abi: SUBSCRIPTION_MANAGER_ABI, ...call } as Parameters<
         typeof encodeFunctionData
       >[0]),
-      replace: sent?.state === "pending" ? sent.tx : undefined,
+      replace: stuckTx(sent, relayer),
       // From here on a cancel is refused, and the listener finds the row.
       store: async (newHash) => {
         const [row] = await db
