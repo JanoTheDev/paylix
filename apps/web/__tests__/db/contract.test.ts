@@ -45,7 +45,6 @@ const METHODS = Object.entries(SDK_METHODS).map(([name, method]) => ({
  */
 const NOT_YET: ReadonlySet<Method["group"]> = new Set([
   "checkout",
-  "subscriptions",
   "payment-links",
   "payment-requests",
   "coupons",
