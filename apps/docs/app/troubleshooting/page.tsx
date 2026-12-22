@@ -18,9 +18,9 @@ export default function Page() {
           ["404 `not_found` for an id you can see", "It belongs to the other mode or another team.", "Use the key of the same mode."],
           ["`payout_wallet_error`", "There is no payout wallet for this network.", "Set one under **Settings, Payments**."],
           ["`network_unavailable`", "The price or link is on a network this server does not have.", "Use the network of the server: see [chains](/supported-chains)."],
-          ["`invalid_price`", "The amount is not a whole number in the smallest unit, or is out of range.", "See [prices](/products#prices)."],
+          ["`invalid_price`", "The amount is not a whole number in the smallest unit or is out of range, there are two prices for one token, or the product has a trial and the token cannot be used for one.", "See [prices](/products#prices) and [free trials](/free-trials)."],
           ["`invalid_response` in the SDK", "The address answers with something that is not Paylix.", "Check `backendUrl`: no path and no `/api`."],
-          ["429 `rate_limited`", "Too many requests.", "Wait for `Retry-After`: see [rate limits](/rate-limits)."],
+          ["429 `rate_limited`", "Too many requests.", "Wait for `Retry-After`, or a minute when it is not there: see [rate limits](/rate-limits)."],
         ]}
       />
       <SectionHeading>At the checkout</SectionHeading>
@@ -63,7 +63,7 @@ export default function Page() {
       <SectionHeading>Ask for help</SectionHeading>
       <List
         items={[
-          "Note the `requestId` of the error, or the header `x-request-id` of the answer. The operator finds the request in the log with it.",
+          "Note the `requestId` of the error, or the header `x-request-id` of the answer. For a 5xx the operator finds the request in the log with it. Other errors are not logged there: send the `code` and the message.",
           "Open an [issue on GitHub](https://github.com/JanoTheDev/paylix/issues) for a bug. Leave out keys, secrets and customer data.",
           "Report a security hole in private, as [SECURITY.md](https://github.com/JanoTheDev/paylix/blob/master/SECURITY.md) says.",
         ]}

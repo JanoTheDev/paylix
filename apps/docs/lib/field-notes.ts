@@ -47,6 +47,7 @@ export const FIELD_NOTES: Record<string, string> = {
   "applyCouponToCheckout.amount": "The new total in the token's smallest unit.",
   "applyCouponToCheckout.subtotalAmount": "The price before the discount, in the token's smallest unit.",
   "giftSubscription.expiresAt": "Leave out for a gift without an end.",
+  "scheduleSubscriptionCancellation.when": "`period_end`, which the SDK sends. **Without it the subscription is cancelled at once, on chain.**",
   "getPayment.amount": "In cents: 1000 is 10.00.",
   "verifyPayment.amount": "In cents: 1000 is 10.00.",
   "listPayments.amount": "In cents: 1000 is 10.00.",

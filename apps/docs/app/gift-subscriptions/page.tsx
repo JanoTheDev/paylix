@@ -15,7 +15,7 @@ export default function Page() {
         items={[
           "The customer must exist. Use your own id or the one from Paylix.",
           "The product must be a subscription. Nothing is on chain and nothing is ever charged.",
-          "Without `expiresAt` the gift has no end. You can cancel it like any other.",
+          "Without `expiresAt` the gift has no end. You can cancel it at once; it has no paid period to wait for and cannot be paused.",
           "Customers on the [blocklist](/blocklist) are refused with `blocked`.",
         ]}
       />

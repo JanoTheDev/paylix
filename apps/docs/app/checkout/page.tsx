@@ -28,8 +28,9 @@ export default function Page() {
       />
       <SectionHeading>What a buyer sees</SectionHeading>
       <P>
-        They connect a wallet and sign two messages: one lets the contract take exactly this amount, the other names
-        you, the amount and the order. Neither is a transaction, so they pay no gas. Paylix sends the payment. **Payment
+        They connect a wallet and sign two messages: one lets the contract take the money, the other names
+        you, the amount and the order. The contract takes no more than that amount. For a
+        [subscription](/subscriptions#what-the-customer-agrees-to) the wallet shows a larger number. Neither is a transaction, so they pay no gas. Paylix sends the payment. **Payment
         seen** appears after a few seconds; the order is complete when the network has confirmed it.
       </P>
       <Callout variant="warning" title="Seen is not paid">
@@ -60,7 +61,7 @@ export default function Page() {
       <SectionHeading>Metadata</SectionHeading>
       <P>
         Text values you add come back on the payment or subscription and in its events. Put your order id there. Keep
-        personal data out of it.
+        personal data and internal notes out of it: whoever has the link of the checkout can read it.
       </P>
     </>
   );

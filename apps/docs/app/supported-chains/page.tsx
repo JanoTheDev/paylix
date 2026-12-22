@@ -39,11 +39,11 @@ export default function Page() {
       <SectionHeading>How buyers sign</SectionHeading>
       <P>The checkout picks the right way for the token. You need this only when reading code or a failed payment.</P>
       <Table
-        head={["Signature", "Tokens", "One-time", "Subscriptions"]}
+        head={["Signature", "Tokens", "One-time", "Subscriptions", "Trials, plan changes, once and repeating coupons"]}
         rows={[
-          ["EIP-2612 permit", "USDC, PYUSD", "Yes", "Yes"],
-          ["Permit2", "USDT, WETH, WBTC, DAI outside Ethereum", "Yes", "Yes"],
-          ["DAI permit", "DAI on Ethereum", "Yes", "No"],
+          ["EIP-2612 permit", "USDC, PYUSD", "Yes", "Yes", "Yes"],
+          ["Permit2", "USDT, WETH, WBTC, DAI outside Ethereum", "Yes", "Yes", "No"],
+          ["DAI permit", "DAI on Ethereum", "Yes", "No", "No"],
         ]}
       />
       <P>

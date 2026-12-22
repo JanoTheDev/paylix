@@ -29,8 +29,8 @@ export default function Page() {
       </P>
       <SectionHeading>Two ids</SectionHeading>
       <P>
-        A customer has your `customerId` and a UUID from Paylix, `id`. Every call takes either of them. Events carry
-        yours.
+        A customer has your `customerId` and a UUID from Paylix, `id`. Use yours: events carry it, and a new checkout
+        knows only yours. Calls about one customer and the filters of lists take either.
       </P>
       <SectionHeading>Create one beforehand</SectionHeading>
       <P>
@@ -43,7 +43,7 @@ export default function Page() {
       <List
         items={[
           "**Delete** takes the customer out of lists and the portal. Payments and invoices stay. When they pay again they are back.",
-          "**Erase**, with `erase` set to true, also removes the personal data and cannot be undone. It is refused while a subscription can still charge. Issued invoices stay as they are, because the law asks for them.",
+          "**Erase**, with `erase` set to true, also removes the personal data and cannot be undone. It is refused while a subscription can still charge. What stays, because you have to show your books: issued invoices, payments and ended subscriptions with their wallet addresses and your metadata, past events with your `customerId`, and your blocklist.",
           "Neither stops a subscription. The answer lists the ones that go on.",
         ]}
       />

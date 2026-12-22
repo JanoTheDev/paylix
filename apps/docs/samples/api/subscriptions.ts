@@ -17,10 +17,9 @@ console.log(subscription.status, subscription.nextChargeDate);
 // #endregion
 
 // #region listSubscriptions
-const active = await paylix.listSubscriptions({
-  customerId: "user_123",
-  status: "active",
-});
+const subscriptions = await paylix.listSubscriptions({ customerId: "user_123" });
+// "trialing" is a free trial, or a customer who has paid and is changing plan or wallet.
+const hasAccess = subscriptions.some((s) => ["active", "trialing"].includes(s.status));
 // #endregion
 
 // #region giftSubscription
@@ -88,4 +87,4 @@ const { nextChargeDate } = await paylix.compCharge(subscriptionId);
 await paylix.rescheduleSubscription(subscriptionId, "2027-02-01T12:00:00.000Z");
 // #endregion
 
-export { active, cancelAt, checkoutId, checkoutUrl, nextChargeDate, planChange, trialEndsAt, walletChange };
+export { hasAccess, cancelAt, checkoutId, checkoutUrl, nextChargeDate, planChange, trialEndsAt, walletChange };

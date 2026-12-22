@@ -26,6 +26,11 @@ export default function Page() {
         period. The contract holds everybody to it: it refuses a higher amount, a charge that comes too early and
         another receiver. The money stays in their wallet until each charge.
       </P>
+      <Callout title="Why the wallet shows a much larger number">
+        The approval in the token is for 1,000 periods, so that the customer does not have to sign again every month. For a
+        plan of 10 USDC the wallet shows 10,000 USDC, and more when they have other subscriptions. Paylix can still take
+        only the signed amount per period.
+      </Callout>
       <SectionHeading>Renewals</SectionHeading>
       <List
         items={[
@@ -39,11 +44,11 @@ export default function Page() {
       <Table
         head={["Status", "Meaning", "Give access?"]}
         rows={[
-          ["`trialing`", "In a [free trial](/free-trials). Nothing was charged.", "Yes"],
+          ["`trialing`", "In a [free trial](/free-trials), or [changed plan or wallet](/plan-changes) and paid until the first charge of the new one.", "Yes"],
           ["`active`", "Paid.", "Yes"],
           ["`paused`", "On hold, not charged.", "Your choice"],
           ["`past_due`", "A renewal failed and is tried again: see [failed payments](/failed-payments).", "Your choice"],
-          ["`trial_conversion_failed`", "The trial ended and the first charge failed.", "No"],
+          ["`trial_conversion_failed`", "The first charge failed, after a trial or after a change of plan or wallet.", "No"],
           ["`cancelled`", "Over. It is never charged again.", "No"],
           ["`expired`", "Reached its end.", "No"],
         ]}

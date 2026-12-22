@@ -14,6 +14,10 @@ export default function Page() {
         Set `trialDays` on a subscription product, or `trialMinutes` to try it out. The checkout then says when the first
         charge comes and how much it is, before the customer signs.
       </P>
+      <P>
+        A trial needs a token with an [EIP-2612 permit](/supported-chains#how-buyers-sign), such as USDC: only such a
+        signature can wait until the trial ends. A price in another token is refused with `invalid_price`.
+      </P>
       <SectionHeading>From start to first charge</SectionHeading>
       <Table
         head={["Moment", "What happens", "Event"]}
