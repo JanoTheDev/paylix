@@ -561,10 +561,13 @@ describe("screens", () => {
     await page.getByRole("option", { name: "USDC" }).click();
     await page.getByLabel("Price 1 amount").fill("10");
     await page.getByRole("button", { name: "Create product" }).click();
-    await alert(page).waitFor();
+    // Not any alert: Next has one of its own that reads out the page's title.
+    const retry = page.getByRole("button", { name: "Create a checkout link" });
+    await retry.waitFor();
+    await page.locator('p[role="alert"]').waitFor();
     await picture(page, "guide-no-link");
     await page.unroute("**/api/checkout-links");
-    await page.getByRole("button", { name: "Create a checkout link" }).click();
+    await retry.click();
     await page.getByText(/\/checkout\//).waitFor();
     expect(await lab.sql`SELECT 1 FROM products WHERE organization_id = ${fresh.org}`).toHaveLength(1);
     await menu("Products");
