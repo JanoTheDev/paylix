@@ -87,14 +87,23 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
         await switchChainAsync({ chainId: token.chainId });
       }
       setStep("Checking your balance…");
-      const balance = await client.readContract({
-        address: token.address,
-        abi: erc20Abi,
-        functionName: "balanceOf",
-        args: [address],
-      });
+      const [balance, forFees] = await Promise.all([
+        client.readContract({
+          address: token.address,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [address],
+        }),
+        client.getBalance({ address }),
+      ]);
       if (balance < value) {
         on.onError(`Your wallet holds too little ${token.symbol} on ${token.networkName}.`);
+        return;
+      }
+      if (forFees === 0n) {
+        on.onError(
+          `Your wallet needs some ${client.chain.nativeCurrency.symbol} on ${token.networkName} to pay the network fee of the transfer. Nothing was sent.`,
+        );
         return;
       }
       if (!on.onStart()) {
