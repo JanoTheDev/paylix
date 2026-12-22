@@ -108,6 +108,49 @@ const US_STATE_BPS: Record<string, { rateBps: number; label: string }> = {
   DC: { rateBps: 600, label: "DC sales tax 6%" },
 };
 
+/** EU VAT number formats, without the country prefix. */
+const EU_VAT_ID: Record<string, RegExp> = {
+  AT: /^U\d{8}$/,
+  BE: /^[01]\d{9}$/,
+  BG: /^\d{9,10}$/,
+  CY: /^\d{8}[A-Z]$/,
+  CZ: /^\d{8,10}$/,
+  DE: /^\d{9}$/,
+  DK: /^\d{8}$/,
+  EE: /^\d{9}$/,
+  ES: /^[A-Z0-9]\d{7}[A-Z0-9]$/,
+  FI: /^\d{8}$/,
+  FR: /^[A-Z0-9]{2}\d{9}$/,
+  GR: /^\d{9}$/,
+  HR: /^\d{11}$/,
+  HU: /^\d{8}$/,
+  IE: /^(\d{7}[A-W][A-I]?|\d[A-Z+*]\d{5}[A-W])$/,
+  IT: /^\d{11}$/,
+  LT: /^(\d{9}|\d{12})$/,
+  LU: /^\d{8}$/,
+  LV: /^\d{11}$/,
+  MT: /^\d{8}$/,
+  NL: /^\d{9}B\d{2}$/,
+  PL: /^\d{10}$/,
+  PT: /^\d{9}$/,
+  RO: /^\d{2,10}$/,
+  SE: /^\d{12}$/,
+  SI: /^\d{8}$/,
+  SK: /^\d{10}$/,
+};
+
+/**
+ * Is this a well-formed VAT number of that EU country, prefix included?
+ * shortcut: format only, ask the EU's VIES service when merchants need proof.
+ */
+export function isEuVatId(country: string, taxId: string | null): boolean {
+  const format = EU_VAT_ID[country];
+  if (!format || !taxId) return false;
+  const prefix = country === "GR" ? "EL" : country;
+  const compact = taxId.toUpperCase().replace(/[\s.-]/g, "");
+  return compact.startsWith(prefix) && format.test(compact.slice(2));
+}
+
 export interface ResolveTaxInput {
   country: string | null | undefined;
   state?: string | null;
