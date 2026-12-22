@@ -1,10 +1,10 @@
+import { coupons } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { coupons } from "@paylix/db/schema";
+import { apiError } from "@/lib/api-error";
 import { couponFitsToken, priceFor, quoteCurrency } from "@/lib/checkout-sessions";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
-import { apiError } from "@/lib/api-error";
-import { clientIpKey } from "../../../_shared/client-ip";
+import { limitVisitor } from "../../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../../_shared/http";
 import { editAnswer, editSession, failed, moneyOf, openForEdit } from "../edit-session";
 
@@ -12,6 +12,9 @@ const pickCurrencySchema = z.object({
   networkKey: z.string().trim().min(1).max(64),
   tokenSymbol: z.string().trim().min(1).max(32),
 });
+
+const tooMany = () =>
+  apiError("rate_limited", "Too many requests. Please wait a minute.", 429);
 
 /**
  * Fixes the currency of a session, or changes it while nothing is being paid.
@@ -23,14 +26,8 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const limit = await checkRateLimitAsync(
-    `pick-currency:${clientIpKey(request)}`,
-    30,
-    60_000,
-  );
-  if (!limit.ok) {
-    return apiError("rate_limited", "Too many requests. Please wait a minute.", 429);
-  }
+  const limit = await limitVisitor("pick-currency", request, 30);
+  if (!limit.ok) return tooMany();
 
   const rawBody = await readJsonBody(request);
   if (!rawBody.ok) return rawBody.response;
@@ -40,6 +37,8 @@ export async function POST(
   const opened = await openForEdit(request, id);
   if (!opened.ok) return opened.response;
   const { product, proof } = opened;
+  const sessionLimit = await checkRateLimitAsync(`pick-currency-session:${id}`, 20, 60_000);
+  if (!sessionLimit.ok) return tooMany();
 
   // Asks the chain, so it happens before the row is locked.
   const quoted = await quoteCurrency(product, parsed.data);

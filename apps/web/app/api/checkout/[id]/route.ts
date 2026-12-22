@@ -1,14 +1,15 @@
-import { eq } from "drizzle-orm";
-import { NextResponse } from "next/server";
-import { z } from "zod";
 import {
+  type CheckoutSession,
   checkoutSessions,
   coupons,
   customers,
   payments,
   products,
-  type CheckoutSession,
+  subscriptions,
 } from "@paylix/db/schema";
+import { and, eq, ne } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
 import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import { priceFor } from "@/lib/checkout-sessions";
@@ -19,7 +20,7 @@ import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { settleRelay } from "@/lib/relayer";
 import { resolveCaller } from "@/lib/require-active-org";
 import { checkoutProof, withCheckoutCookie } from "../../_shared/checkout-token";
-import { clientIpKey } from "../../_shared/client-ip";
+import { limitVisitor } from "../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../_shared/http";
 import {
   editAnswer,
@@ -72,6 +73,43 @@ function portalTokenFor(customerUuid: string): string | null {
 }
 
 /**
+ * May the holder of the checkout's key see the customer who paid? The key does
+ * not say who paid: anybody can open a payment link, keep the key and pass the
+ * checkout on. So either the merchant named the customer in a checkout of their
+ * own, or this checkout made the record and there is nothing else in it.
+ */
+async function mayOpenCustomer(session: CheckoutSession, customerUuid: string): Promise<boolean> {
+  if (session.customerId) return !session.paymentLinkId && !session.restartedFrom;
+  const [[customer], [payment], [subscription]] = await Promise.all([
+    db
+      .select({ createdAt: customers.createdAt })
+      .from(customers)
+      .where(eq(customers.id, customerUuid)),
+    db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.customerId, customerUuid),
+          session.paymentId ? ne(payments.id, session.paymentId) : undefined,
+        ),
+      )
+      .limit(1),
+    db
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.customerId, customerUuid),
+          session.subscriptionId ? ne(subscriptions.id, session.subscriptionId) : undefined,
+        ),
+      )
+      .limit(1),
+  ]);
+  return !!customer && customer.createdAt >= session.createdAt && !payment && !subscription;
+}
+
+/**
  * Has the payment been included in a block? "Seen" is for the screen only; the
  * session completes when the indexer has confirmed it. Asking also sends a
  * payment again that the network lost, and frees the session when it failed.
@@ -99,12 +137,8 @@ export async function GET(
   if (caller && !caller.ok) return caller.response;
 
   if (!caller) {
-    const ip = clientIpKey(request);
-    // "unknown" is every visitor of a server without a trusted proxy.
-    if (ip !== "unknown") {
-      const limit = await checkRateLimitAsync(`checkout-get:${ip}`, 600, 60_000);
-      if (!limit.ok) return rateLimited(limit.retryAfterMs);
-    }
+    const limit = await limitVisitor("checkout-get", request, 600);
+    if (!limit.ok) return rateLimited(limit.retryAfterMs);
   }
 
   const [row] = await db
@@ -134,17 +168,16 @@ export async function GET(
   // What the merchant attached is for the merchant and for the buyer's own link.
   const proof = caller ? null : checkoutProof(request, session);
   const trusted = !!caller || proof !== null;
-  // A public link or a restart may name a customer the visitor is not.
-  const provesCustomer =
-    !session.customerId || (!session.paymentLinkId && !session.restartedFrom);
+  // Anybody who knows the old id can restart a checkout and gets a key for it.
+  const seesMerchantData = !!caller || (proof !== null && !session.restartedFrom);
+  const ownCustomer =
+    proof && customerUuid && (await mayOpenCustomer(session, customerUuid)) ? customerUuid : null;
   const portalToken =
-    proof &&
-    provesCustomer &&
-    customerUuid &&
+    ownCustomer &&
     session.status === "completed" &&
     session.completedAt &&
     Date.now() - session.completedAt.getTime() < PORTAL_LINK_MS
-      ? portalTokenFor(customerUuid)
+      ? portalTokenFor(ownCustomer)
       : null;
 
   const response = NextResponse.json({
@@ -157,16 +190,16 @@ export async function GET(
     tokenSymbol: session.tokenSymbol,
     type: session.type,
     merchantWallet: session.merchantWallet,
-    customerId: trusted ? session.customerId : null,
+    customerId: seesMerchantData ? session.customerId : null,
     successUrl: session.successUrl,
     cancelUrl: session.cancelUrl,
-    metadata: trusted ? (session.metadata ?? {}) : {},
+    metadata: seesMerchantData ? (session.metadata ?? {}) : {},
     expiresAt: session.expiresAt,
     productId: session.productId,
     paymentId: session.paymentId,
     subscriptionId: trusted ? session.subscriptionId : null,
     ...product,
-    customerUuid: trusted ? customerUuid : null,
+    customerUuid: caller ? customerUuid : ownCustomer,
     livemode: session.livemode,
     // The buyer signs this ceiling; the page refuses to go on without it.
     maxFeeBps: session.maxFeeBps,
@@ -184,11 +217,7 @@ export async function PATCH(
   const { id } = await params;
 
   // One limit against going through ids, one against rewriting a session.
-  const ipLimit = await checkRateLimitAsync(
-    `checkout-patch:${clientIpKey(request)}`,
-    60,
-    60_000,
-  );
+  const ipLimit = await limitVisitor("checkout-patch", request, 60);
   if (!ipLimit.ok) return rateLimited(ipLimit.retryAfterMs);
 
   const rawBody = await readJsonBody(request);

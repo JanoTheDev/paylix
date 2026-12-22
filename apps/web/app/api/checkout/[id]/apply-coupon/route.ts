@@ -8,8 +8,9 @@ import {
 } from "@/lib/checkout-sessions";
 import { canonicalCouponCode } from "@/lib/coupon-math";
 import { withIdempotency } from "@/lib/idempotency";
-import { checkRateLimitAsync } from "@/lib/rate-limit";
-import { clientIpKey } from "../../../_shared/client-ip";
+import { checkRateLimitAsync, type RateLimitResult } from "@/lib/rate-limit";
+import { readBodyText } from "@/lib/request-body";
+import { limitVisitor } from "../../../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../../../_shared/http";
 import { editAnswer, editSession, moneyOf, openForEdit, withHeaders } from "../edit-session";
 
@@ -18,8 +19,7 @@ const applySchema = z.object({ code: z.string().trim().min(2).max(40) });
 /** The same words for an unknown and an unusable code, so nobody can go fishing. */
 const COUPON_REJECTED = "That coupon code isn't valid for this checkout.";
 
-async function guardRate(key: string) {
-  const limit = await checkRateLimitAsync(key, 10, 60_000);
+function refuseOver(limit: Pick<RateLimitResult, "ok" | "retryAfterMs">) {
   if (limit.ok) return null;
   return apiError(
     "rate_limited",
@@ -32,16 +32,18 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: Context) {
   const { id } = await params;
-  const limited = await guardRate(`coupon:${clientIpKey(request)}`);
+  const limited = refuseOver(await limitVisitor("coupon", request, 10));
   if (limited) return limited;
   const opened = await openForEdit(request, id);
   if (!opened.ok) return opened.response;
   const { session, product, proof } = opened;
-  const sessionLimited = await guardRate(`coupon-session:${id}`);
+  const sessionLimited = refuseOver(
+    await checkRateLimitAsync(`coupon-session:${id}`, 10, 60_000),
+  );
   if (sessionLimited) return sessionLimited;
 
   const scope = { organizationId: session.organizationId, livemode: session.livemode };
-  const response = await withIdempotency(request, scope, async (rawBody) => {
+  const apply = async (rawBody: string): Promise<Response> => {
     const body = parseJsonBody(rawBody);
     if (!body.ok) return body.response;
     const parsed = parseWith(applySchema, body.data);
@@ -108,17 +110,26 @@ export async function POST(request: Request, { params }: Context) {
       id,
       proof,
     );
-  });
+  };
+  // The keys of a team are its own: a buyer could use up the shop's next one.
+  // Applying a code twice changes nothing, so a buyer needs none.
+  if (proof) {
+    const body = await readBodyText(request);
+    return body.ok ? apply(body.text) : body.response;
+  }
+  const response = await withIdempotency(request, scope, apply);
   return withHeaders(response, opened.rateLimitHeaders);
 }
 
 export async function DELETE(request: Request, { params }: Context): Promise<Response> {
   const { id } = await params;
-  const limited = await guardRate(`coupon:${clientIpKey(request)}`);
+  const limited = refuseOver(await limitVisitor("coupon", request, 10));
   if (limited) return limited;
   const opened = await openForEdit(request, id);
   if (!opened.ok) return opened.response;
-  const sessionLimited = await guardRate(`coupon-session:${id}`);
+  const sessionLimited = refuseOver(
+    await checkRateLimitAsync(`coupon-session:${id}`, 10, 60_000),
+  );
   if (sessionLimited) return sessionLimited;
 
   const edited = await editSession(id, async (current, tx) => {

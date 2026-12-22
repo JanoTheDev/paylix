@@ -1,15 +1,15 @@
-import type { ReactNode } from "react";
+import { paymentLinks } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
+import { Ban, Clock } from "lucide-react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { Ban, Clock } from "lucide-react";
-import { paymentLinks } from "@paylix/db/schema";
-import { getClientIp } from "@/lib/client-ip";
+import type { ReactNode } from "react";
+import { limitVisitor } from "@/app/api/_shared/client-ip";
 import { isUuid } from "@/app/api/_shared/pagination";
 import {
+  type CheckoutFailure,
   checkoutPath,
   createCheckoutSession,
-  type CheckoutFailure,
 } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
@@ -94,9 +94,12 @@ function ProblemCard({ problem }: { problem: CheckoutFailure }) {
 export default async function PayPage({ params }: PayPageProps) {
   const { linkId } = await params;
 
-  const ip = getClientIp(new Request("http://pay", { headers: await headers() }));
-  const limit = await checkRateLimitAsync(`pay:${ip}`, 60, 60_000);
-  if (!limit.ok) {
+  const visitor = new Request("http://pay", { headers: await headers() });
+  const limits = [
+    await limitVisitor("pay", visitor, 60),
+    ...(isUuid(linkId) ? [await checkRateLimitAsync(`pay-link:${linkId}`, 600, 60_000)] : []),
+  ];
+  if (limits.some((limit) => !limit.ok)) {
     return (
       <ExpiredCard
         title="Too many requests"
