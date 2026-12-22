@@ -122,14 +122,12 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, IntentN
     /// @notice Relayer cancels so far, by UTC day (`block.timestamp / 1 days`).
     mapping(uint256 day => uint256 count) public relayerCancels;
 
-    /// @dev New in the discount release. Appended at the end so existing
-    /// storage slots are untouched — a redeploy gets the same layout for
-    /// everything that was there before.
+    /// @dev Set by createSubscriptionWithPermitDiscount only.
     mapping(uint256 => SubscriptionDiscount) public subscriptionDiscounts;
 
     /// @dev Per-subscription ordered list of fallback payer addresses. When
     /// the primary subscriber runs out of USDC balance/allowance,
-    /// _tryProcessPayment walks this list and pulls from the first
+    /// _selectPayer walks this list and pulls from the first
     /// wallet that can cover the charge.
     // slither-disable-next-line uninitialized-state
     mapping(uint256 => address[]) public subscriptionBackups;
@@ -141,7 +139,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, IntentN
 
     /// @dev Subscriptions created via createSubscriptionWithPermit2. The
     /// buyer pre-granted Permit2 allowance; chargeSubscription dispatches
-    /// to `_chargePermit2` for these instead of the ERC20-allowance path.
+    /// to `_settleViaPermit2` for these instead of the ERC20-allowance path.
     mapping(uint256 => bool) public isPermit2Subscription;
 
     /// @dev Fee ceiling (bps) the subscriber signed at creation. Every charge
@@ -170,6 +168,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, IntentN
     event SubscriptionPastDue(uint256 indexed subscriptionId, address indexed subscriber, address indexed merchant);
     /// @dev A charge of a past-due subscription went through.
     event SubscriptionReactivated(uint256 indexed subscriptionId);
+    /// @dev The relayer stopped the merchant from charging, see holdSubscription.
+    event SubscriptionHeld(uint256 indexed subscriptionId);
     event SubscriptionCancelled(uint256 indexed subscriptionId);
     event SubscriptionWalletUpdateRequested(uint256 indexed subscriptionId, address indexed oldSubscriber, address indexed newSubscriber);
     event SubscriptionWalletUpdated(uint256 indexed subscriptionId, address indexed oldSubscriber, address indexed newSubscriber);
@@ -826,6 +826,19 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, IntentN
         require(merchant != address(0), "Invalid merchant");
         require(subscriptions[subscriptionId].merchant == merchant, "Not the merchant");
         _cancel(subscriptionId);
+    }
+
+    /// @notice Relayer-only: makes an active subscription past due, so that its
+    ///         merchant can no longer charge it. For a subscriber who asked to
+    ///         cancel while the daily limit is used up; the cancel follows later.
+    /// @dev Has no limit because it ends nothing: relayer and keeper can still
+    /// charge when a payment is due, and that makes it active again.
+    function holdSubscription(uint256 subscriptionId) external nonReentrant {
+        require(msg.sender == relayer, "Only relayer");
+        Subscription storage sub = subscriptions[subscriptionId];
+        require(sub.status == Status.Active, "Not active");
+        sub.status = Status.PastDue;
+        emit SubscriptionHeld(subscriptionId);
     }
 
     /// @dev The contract cannot see whether a relayed cancel was asked for, so

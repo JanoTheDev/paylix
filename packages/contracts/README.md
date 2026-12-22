@@ -26,11 +26,11 @@ Recurring USDC billing with keeper-driven charges.
 - Charge failures split two ways. **Pre-checkable** ones — no balance, no/expired allowance — are detected by view calls before any transfer, so `chargeSubscription` flips the subscription to `PastDue` and returns normally. **Token-level** ones the views cannot see — a blacklisted subscriber (USDC on Base implements blacklisting), a paused token — revert the whole transaction, leaving the subscription `Active` with an unchanged `nextChargeDate`. That is the price of making partial charges impossible; **the keeper must escalate a reverting charge to dunning rather than retrying it forever**. No funds are at risk in either case, and cancellation works in both.
 - **`PastDue` recovers.** The relayer or the keeper can charge again; a charge that goes through emits `SubscriptionReactivated` followed by `PaymentReceived`, takes one payment and makes the subscription `Active`. A retry that fails again changes nothing and emits nothing. The subscriber and the merchant cannot charge a past-due subscription. How often to retry, and when to give up and cancel, is decided off-chain.
 - Subscribers can request wallet updates (two-step: request → accept by new wallet). The new wallet must already hold an allowance, and Permit2-backed subscriptions can neither be migrated nor have backup payers. Both work while the subscription is past due.
-- Relayer-scoped cancel helpers for gasless cancellation on behalf of subscribers or merchants, at most `relayerCancelLimit` per UTC day (100 after deployment, `setRelayerCancelLimit` changes it, 0 stops them). The contract cannot see whether a relayed cancel was asked for, so the limit is what bounds a stolen relayer key. Subscribers and merchants can always cancel themselves. `gaslessPaused` does not stop cancels.
+- Relayer-scoped cancel helpers for gasless cancellation on behalf of subscribers or merchants, at most `relayerCancelLimit` per UTC day (100 after deployment, `setRelayerCancelLimit` changes it, 0 stops them). The contract cannot see whether a relayed cancel was asked for, so the limit is what bounds a stolen relayer key. Subscribers and merchants can always cancel themselves. `gaslessPaused` does not stop cancels. When the limit is used up, the relayer can call `holdSubscription`: the subscription becomes `PastDue`, so the merchant cannot charge somebody who asked to leave, and the cancel follows the next day. A hold ends nothing; the next charge by relayer or keeper undoes it.
 - Per-subscription fee ceiling: the `maxFeeBps` the subscriber signed is stored at creation and clamps `platformFee` on every future charge.
 - **Backup payers** — a subscription can list up to `MAX_BACKUP_PAYERS` fallback wallets. Adding one needs *two* signatures: the primary's `BackupPayerAuth` and the backup wallet's own `BackupPayerConsent` (binding subscription id + subscriber + token + a per-charge `maxAmount` + nonce + deadline). A backup can remove itself at any time, and migrating the subscription to a new wallet clears the whole backup list — consent named the *old* subscriber.
 
-  > **`maxAmount` is a cap per charge, not in total.** A backup wallet can pay every cycle for as long as the subscription runs, at most once per interval. Size the ERC-20 allowance you grant accordingly, and prefer a `maxAmount` close to the subscription amount.
+  > **`maxAmount` is a cap per charge, not in total.** A backup wallet can pay every cycle for as long as the subscription runs, normally once per interval. A charge made just before the next date is followed by the next one on that date, so two can come close together. Size the ERC-20 allowance you grant accordingly, and prefer a `maxAmount` close to the subscription amount.
 - `Status.None` is the enum zero value, so an id that was never issued can never read back as active.
 
 ### MockUSDC
@@ -42,7 +42,7 @@ ERC-20 + ERC-2612 permit token for testnet. 6 decimals, owner-only minting.
 | Role | Can | Cannot |
 |------|-----|--------|
 | Owner (multisig) | Set the fee (max 10%), fee wallet, accepted tokens, relayer, keeper and cancel limit; pause; sweep stray tokens | Take money from a buyer, or raise the fee of a running subscription above what its subscriber signed |
-| Relayer | Submit intents buyers signed, add backup payers both sides signed, charge due subscriptions, cancel up to the daily limit | Change any signed term |
+| Relayer | Submit intents buyers signed, add backup payers both sides signed, charge due subscriptions, cancel up to the daily limit, hold a subscription | Change any signed term |
 | Keeper | Charge due and past-due subscriptions | Anything else |
 
 Relayer and keeper may be the same address, but two keys are better: the process that renews subscriptions then does not hold the key that can cancel them.
@@ -51,7 +51,7 @@ Relayer and keeper may be the same address, but two keys are better: the process
 
 Buyers sign EIP-712 intents. Domain: name `Paylix PaymentVault` or `Paylix SubscriptionManager`, version `1`. `version()` is something else: the version of the contract interface, now `"2"`.
 
-Intent nonces are **unordered**: any `uint256` the buyer has not used on that contract. Two checkouts, or a trial that converts in two weeks and a purchase in between, no longer void each other. Take a random 256-bit number, or call `getIntentNonce(buyer)`, which returns a fresh value per block. `intentNonceUsed(buyer, nonce)` tells whether an intent was settled.
+Intent nonces are **unordered**: any `uint256` the buyer has not used on that contract. Two checkouts, or a trial that converts in two weeks and a purchase in between, no longer void each other. Take a random 256-bit number, or call `getIntentNonce(buyer)`, which returns a fresh value per block. Two intents signed from it within one block carry the same nonce, and only one of them can settle: use random numbers when signing several. `intentNonceUsed(buyer, nonce)` tells whether an intent was settled.
 
 The nonce is sent at the end of the `intentSignature` argument, which is always 97 bytes:
 
@@ -142,7 +142,7 @@ forge script script/DeployMainnet.s.sol --rpc-url $BASE_RPC_URL --broadcast
 
 The contracts are not upgradeable. A new deployment starts empty, and subscriptions **cannot be moved**: each one lives, with its allowance and its signed fee ceiling, in the `SubscriptionManager` that created it. The old one therefore keeps charging until its last subscription has ended. In this order:
 
-1. Deploy both contracts, let the multisig call `acceptOwnership()` on both, and check `version()`, `relayer()`, `keeper()`, `acceptedTokens(...)`, `platformFee()` and `platformWallet()`.
+1. Deploy both contracts, let the multisig call `acceptOwnership()` on both, and check on the chain (the checks in the script run before anything is sent) `owner()` (the multisig), `pendingOwner()` (zero), `version()`, `relayer()`, `keeper()`, `acceptedTokens(...)`, `platformFee()` and `platformWallet()`.
 2. Let open checkouts expire. An intent is signed for one contract address, so one signed for the old contract cannot be settled on the new one. A trial that has not converted yet was signed for the old contract too: wait for its conversion, or ask the buyer to sign again.
 3. In the configuration of the web app and the indexer, set `<NETWORK>_PAYMENT_VAULT` and `<NETWORK>_SUBSCRIPTION_MANAGER` to the new addresses and add the old manager to `<NETWORK>_RETIRED_SUBSCRIPTION_MANAGERS` (comma-separated). Without that last line nobody renews the existing subscriptions. Restart both.
 4. Contracts of version 1 have no keeper role: only their relayer can renew. As long as one of them has subscribers, use the key of its relayer for both the relayer and the keeper.
@@ -187,12 +187,13 @@ Both contracts: `PaymentReceived` (different fields per contract), `AcceptedToke
 | `SubscriptionDiscountConsumed` | A discounted charge |
 | `SubscriptionPastDue` | A charge could not be paid. Only on the change from active |
 | `SubscriptionReactivated` | A past-due subscription was charged. Comes before `PaymentReceived` |
+| `SubscriptionHeld` | The relayer made it past due after a cancel request over the daily limit |
 | `SubscriptionCancelled` | Cancelled by anyone |
 | `SubscriptionWalletUpdateRequested`, `SubscriptionWalletUpdated` | Wallet migration |
 | `SubscriptionBackupPayerAdded`, `SubscriptionBackupPayerRemoved` | Backup payers |
 | `KeeperUpdated`, `RelayerCancelLimitUpdated` | Owner changes |
 
-New in version 2: `SubscriptionReactivated`, `KeeperUpdated`, `RelayerCancelLimitUpdated`. All others are unchanged.
+New in version 2: `SubscriptionReactivated`, `SubscriptionHeld`, `KeeperUpdated`, `RelayerCancelLimitUpdated`. All others are unchanged.
 
 ### ABIs
 

@@ -66,6 +66,8 @@ contract SubscriptionManagerRecoveryTest is Test {
         subs.cancelSubscriptionByRelayerForSubscriber(id, subscriber);
         vm.expectRevert("Only relayer");
         subs.cancelSubscriptionByRelayerForMerchant(id, merchant);
+        vm.expectRevert("Only relayer");
+        subs.holdSubscription(id);
         vm.expectRevert("Not authorized");
         subs.cancelSubscription(id);
         vm.stopPrank();
@@ -247,6 +249,65 @@ contract SubscriptionManagerRecoveryTest is Test {
         vm.warp(block.timestamp + 1 days);
         vm.prank(relayer);
         subs.cancelSubscriptionByRelayerForSubscriber(ids[4], subscriber);
+    }
+
+    /// A merchant uses up the limit, so that a customer's cancel cannot land,
+    /// and then tries to charge that customer.
+    function test_used_up_limit_does_not_let_the_merchant_charge_a_leaving_customer() public {
+        vm.prank(owner);
+        subs.setRelayerCancelLimit(1);
+        uint256 bait = _create();
+        uint256 id = _create();
+        vm.warp(block.timestamp + MONTHLY);
+        vm.startPrank(relayer);
+        subs.cancelSubscriptionByRelayerForMerchant(bait, merchant);
+        vm.expectRevert("Relayer cancel limit");
+        subs.cancelSubscriptionByRelayerForSubscriber(id, subscriber);
+        vm.expectEmit(true, true, true, true);
+        emit SubscriptionManager.SubscriptionHeld(id);
+        subs.holdSubscription(id);
+        vm.stopPrank();
+
+        vm.prank(merchant);
+        vm.expectRevert("Not active");
+        subs.chargeSubscription(id);
+        assertEq(_charged(id), AMOUNT);
+
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(relayer);
+        subs.cancelSubscriptionByRelayerForSubscriber(id, subscriber);
+        assertEq(uint8(_status(id)), uint8(SubscriptionManager.Status.Cancelled));
+    }
+
+    /// A stolen relayer key can hold every subscription and ends none.
+    function test_hold_is_undone_by_the_next_charge_and_collects_nothing_early() public {
+        uint256 id = _create();
+        vm.prank(relayer);
+        subs.holdSubscription(id);
+        vm.prank(keeper);
+        vm.expectRevert("Not due yet");
+        subs.chargeSubscription(id);
+
+        vm.warp(block.timestamp + MONTHLY);
+        _charge(keeper, id);
+        assertEq(uint8(_status(id)), uint8(SubscriptionManager.Status.Active));
+        assertEq(_charged(id), 2 * AMOUNT);
+    }
+
+    function test_hold_needs_the_relayer_and_an_active_subscription() public {
+        uint256 id = _create();
+        vm.prank(merchant);
+        vm.expectRevert("Only relayer");
+        subs.holdSubscription(id);
+
+        vm.prank(subscriber);
+        subs.cancelSubscription(id);
+        vm.startPrank(relayer);
+        vm.expectRevert("Not active");
+        subs.holdSubscription(id);
+        vm.expectRevert("Not active");
+        subs.holdSubscription(id + 1);
+        vm.stopPrank();
     }
 
     function test_owner_can_stop_relayer_cancels() public {

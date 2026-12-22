@@ -821,6 +821,19 @@
   },
   {
     "type": "function",
+    "name": "holdSubscription",
+    "inputs": [
+      {
+        "name": "subscriptionId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "intentNonceUsed",
     "inputs": [
       {
@@ -1714,6 +1727,19 @@
         "name": "remaining",
         "type": "uint256",
         "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "SubscriptionHeld",
+    "inputs": [
+      {
+        "name": "subscriptionId",
+        "type": "uint256",
+        "indexed": true,
         "internalType": "uint256"
       }
     ],

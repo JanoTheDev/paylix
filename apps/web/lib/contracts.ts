@@ -461,6 +461,15 @@ export const SUBSCRIPTION_MANAGER_ABI = [
     outputs: [],
   },
   {
+    // For when "Relayer cancel limit" refuses a cancel: the merchant can no
+    // longer charge, and the cancel is sent again later.
+    name: "holdSubscription",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "subscriptionId", type: "uint256" }],
+    outputs: [],
+  },
+  {
     name: "cancelSubscriptionByRelayerForMerchant",
     type: "function",
     stateMutability: "nonpayable",
