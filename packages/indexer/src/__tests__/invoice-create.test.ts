@@ -14,14 +14,12 @@ const profile = {
   logoUrl: null,
   invoicePrefix: "ACME-",
   invoiceFooter: "Thanks",
-  invoiceSequence: 41,
 };
 
 const product = {
   id: "prod_1",
   name: "Pro Plan",
   taxRateBps: 2000,
-  taxLabel: "VAT 20%",
   reverseChargeEligible: true,
 };
 
@@ -34,74 +32,102 @@ const customer = {
   taxId: null,
 };
 
+// 120.00 paid, 20.00 of it tax: the buyer signed the sum.
 const payment = {
   id: "pay_1",
-  amount: 10000, // cents — $100
+  amount: 12000,
+  taxCents: 2000,
+  taxRateBps: 2000 as number | null,
+  taxLabel: "VAT 20%" as string | null,
+  token: "USDC",
+  quantity: 1,
 };
+const untaxed = { ...payment, amount: 10000, taxCents: 0, taxRateBps: null, taxLabel: null };
+const base = { profile, product, customer, payment, discountCents: 0, sequence: 42 };
 
 describe("buildInvoice", () => {
-  it("applies tax when customer has no tax ID", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
-    expect(result.invoice.subtotalCents).toBe(10000);
-    expect(result.invoice.taxCents).toBe(2000);
-    expect(result.invoice.totalCents).toBe(12000);
-    expect(result.invoice.taxLabel).toBe("VAT 20%");
-    expect(result.invoice.taxRateBps).toBe(2000);
-    expect(result.invoice.reverseCharge).toBe(false);
-  });
-
-  it("applies reverse charge when eligible + customer has EU tax ID", () => {
-    const result = buildInvoice({
-      profile,
-      product,
-      customer: { ...customer, country: "DE", taxId: "DE999999999" },
-      payment,
+  it("shows the tax inside the amount paid and never adds to it", () => {
+    const { invoice } = buildInvoice(base);
+    expect(invoice).toMatchObject({
+      subtotalCents: 10000,
+      taxCents: 2000,
+      totalCents: 12000,
+      taxLabel: "VAT 20%",
+      taxRateBps: 2000,
+      reverseCharge: false,
+      currency: "USDC",
     });
-    expect(result.invoice.subtotalCents).toBe(10000);
-    expect(result.invoice.taxCents).toBe(0);
-    expect(result.invoice.totalCents).toBe(10000);
-    expect(result.invoice.taxLabel).toBe("Reverse charge — recipient liable");
-    expect(result.invoice.reverseCharge).toBe(true);
   });
 
-  it("does not reverse-charge when product not eligible", () => {
-    const result = buildInvoice({
-      profile,
+  it("names the token that was paid", () => {
+    const { invoice } = buildInvoice({ ...base, payment: { ...payment, token: "EURC" } });
+    expect(invoice.currency).toBe("EURC");
+  });
+
+  it("notes the reverse charge for an EU company that paid no tax", () => {
+    const { invoice } = buildInvoice({
+      ...base,
+      customer: { ...customer, country: "DE", taxId: "DE999999999" },
+      payment: untaxed,
+    });
+    expect(invoice).toMatchObject({
+      taxCents: 0,
+      totalCents: 10000,
+      taxLabel: "Reverse charge — recipient liable",
+      reverseCharge: true,
+    });
+  });
+
+  it("does not claim a reverse charge when tax was paid", () => {
+    const { invoice } = buildInvoice({
+      ...base,
+      customer: { ...customer, country: "DE", taxId: "DE999999999" },
+    });
+    expect(invoice).toMatchObject({ taxCents: 2000, reverseCharge: false, taxLabel: "VAT 20%" });
+  });
+
+  it("does not reverse-charge when the product is not eligible", () => {
+    const { invoice } = buildInvoice({
+      ...base,
       product: { ...product, reverseChargeEligible: false },
       customer: { ...customer, country: "DE", taxId: "DE999999999" },
-      payment,
+      payment: untaxed,
     });
-    expect(result.invoice.taxCents).toBe(2000);
-    expect(result.invoice.reverseCharge).toBe(false);
+    expect(invoice).toMatchObject({ reverseCharge: false, taxLabel: null, taxRateBps: null });
   });
 
-  it("emits no tax when product has no rate", () => {
-    const result = buildInvoice({
-      profile,
-      product: { ...product, taxRateBps: null, taxLabel: null },
-      customer,
-      payment,
-    });
-    expect(result.invoice.taxCents).toBe(0);
-    expect(result.invoice.totalCents).toBe(10000);
-    expect(result.invoice.taxLabel).toBeNull();
-    expect(result.invoice.taxRateBps).toBeNull();
+  it("uses the number it is given", () => {
+    expect(buildInvoice(base).invoice.number).toBe("ACME-000042");
   });
 
-  it("formats invoice number using prefix and next sequence", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
-    expect(result.invoice.number).toBe("ACME-000042");
-    expect(result.nextSequence).toBe(42);
+  it("shows quantity and discount, and the lines add up to the subtotal", () => {
+    const { invoice, lineItems } = buildInvoice({
+      ...base,
+      payment: { ...untaxed, amount: 2500, quantity: 3 },
+      discountCents: 500,
+    });
+    expect(lineItems).toEqual([
+      { description: "Pro Plan", quantity: 3, unitAmountCents: 1000, amountCents: 3000 },
+      { description: "Discount", quantity: 1, unitAmountCents: -500, amountCents: -500 },
+    ]);
+    expect(lineItems.reduce((sum, line) => sum + line.amountCents, 0)).toBe(invoice.subtotalCents);
+  });
+
+  it("does not round a unit price it cannot show", () => {
+    const { lineItems } = buildInvoice({ ...base, payment: { ...untaxed, amount: 1000, quantity: 3 } });
+    expect(lineItems).toEqual([
+      { description: "Pro Plan × 3", quantity: 1, unitAmountCents: 1000, amountCents: 1000 },
+    ]);
   });
 
   it("generates a 32+ char unguessable hosted token", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
+    const result = buildInvoice(base);
     expect(result.invoice.hostedToken.length).toBeGreaterThanOrEqual(30);
     expect(/^[A-Za-z0-9_-]+$/.test(result.invoice.hostedToken)).toBe(true);
   });
 
   it("creates one line item matching the payment amount", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
+    const result = buildInvoice(base);
     expect(result.lineItems).toHaveLength(1);
     expect(result.lineItems[0].description).toBe("Pro Plan");
     expect(result.lineItems[0].quantity).toBe(1);
@@ -110,13 +136,13 @@ describe("buildInvoice", () => {
   });
 
   it("snapshots customer name from first + last", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
+    const result = buildInvoice(base);
     expect(result.invoice.customerName).toBe("Jane Doe");
     expect(result.invoice.customerEmail).toBe("jane@buyer.test");
   });
 
   it("snapshots all merchant fields", () => {
-    const result = buildInvoice({ profile, product, customer, payment });
+    const result = buildInvoice(base);
     expect(result.invoice.merchantLegalName).toBe("Acme Ltd");
     expect(result.invoice.merchantAddressLine1).toBe("1 Main St");
     expect(result.invoice.merchantCity).toBe("London");

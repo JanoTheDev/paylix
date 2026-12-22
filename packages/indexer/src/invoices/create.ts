@@ -19,14 +19,12 @@ export interface ProfileInput {
   logoUrl: string | null;
   invoicePrefix: string;
   invoiceFooter: string | null;
-  invoiceSequence: number;
 }
 
 export interface ProductInput {
   id: string;
   name: string;
   taxRateBps: number | null;
-  taxLabel: string | null;
   reverseChargeEligible: boolean;
 }
 
@@ -41,7 +39,14 @@ export interface CustomerInput {
 
 export interface PaymentInput {
   id: string;
-  amount: number; // cents
+  /** Cents, all of them what was really paid. */
+  amount: number;
+  /** Tax contained in `amount`. */
+  taxCents: number;
+  taxRateBps: number | null;
+  taxLabel: string | null;
+  token: string;
+  quantity: number;
 }
 
 export interface BuildInvoiceArgs {
@@ -49,6 +54,10 @@ export interface BuildInvoiceArgs {
   product: ProductInput;
   customer: CustomerInput;
   payment: PaymentInput;
+  /** Coupon discount already taken off `payment.amount`. */
+  discountCents: number;
+  /** The number of this invoice, counted by the caller. */
+  sequence: number;
 }
 
 export interface BuiltInvoice {
@@ -76,7 +85,7 @@ export interface BuiltInvoice {
     customerTaxId: string | null;
     customerAddress: string | null;
 
-    currency: "USDC";
+    currency: string;
     subtotalCents: number;
     taxCents: number;
     totalCents: number;
@@ -90,7 +99,6 @@ export interface BuiltInvoice {
     unitAmountCents: number;
     amountCents: number;
   }[];
-  nextSequence: number;
 }
 
 function formatNumber(prefix: string, sequence: number): string {
@@ -103,35 +111,42 @@ function computeCustomerName(c: CustomerInput): string | null {
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
+/**
+ * Never computes a tax: the checkout did, the buyer signed the sum, and the
+ * invoice repeats it. The total is always what was paid.
+ */
 export function buildInvoice(args: BuildInvoiceArgs): BuiltInvoice {
-  const { profile, product, customer, payment } = args;
+  const { profile, product, customer, payment, discountCents, sequence } = args;
 
-  const subtotalCents = payment.amount;
-  const nextSequence = profile.invoiceSequence + 1;
+  const { taxCents } = payment;
+  const subtotalCents = payment.amount - taxCents;
 
-  const reverseChargeEligible =
+  const reverseCharge =
+    taxCents === 0 &&
     product.reverseChargeEligible &&
     !!customer.taxId &&
     !!customer.country &&
     EU_COUNTRIES.has(customer.country.toUpperCase());
 
-  let taxCents = 0;
-  let taxLabel: string | null = null;
-  let taxRateBps: number | null = null;
-  let reverseCharge = false;
-
-  if (reverseChargeEligible) {
-    taxCents = 0;
-    taxLabel = "Reverse charge — recipient liable";
-    taxRateBps = product.taxRateBps;
-    reverseCharge = true;
-  } else if (product.taxRateBps && product.taxRateBps > 0) {
-    taxCents = Math.round((subtotalCents * product.taxRateBps) / 10_000);
-    taxLabel = product.taxLabel;
-    taxRateBps = product.taxRateBps;
+  // Whole cents only: three for 10.00 has no unit price to show.
+  const grossCents = subtotalCents + discountCents;
+  const splits = grossCents % payment.quantity === 0;
+  const lineItems = [
+    {
+      description: splits ? product.name : `${product.name} × ${payment.quantity}`,
+      quantity: splits ? payment.quantity : 1,
+      unitAmountCents: splits ? grossCents / payment.quantity : grossCents,
+      amountCents: grossCents,
+    },
+  ];
+  if (discountCents > 0) {
+    lineItems.push({
+      description: "Discount",
+      quantity: 1,
+      unitAmountCents: -discountCents,
+      amountCents: -discountCents,
+    });
   }
-
-  const totalCents = subtotalCents + taxCents;
 
   return {
     invoice: {
@@ -139,7 +154,7 @@ export function buildInvoice(args: BuildInvoiceArgs): BuiltInvoice {
       paymentId: payment.id,
       customerId: customer.id,
       hostedToken: generateHostedToken(),
-      number: formatNumber(profile.invoicePrefix, nextSequence),
+      number: formatNumber(profile.invoicePrefix, sequence),
 
       merchantLegalName: profile.legalName,
       merchantAddressLine1: profile.addressLine1,
@@ -158,22 +173,14 @@ export function buildInvoice(args: BuildInvoiceArgs): BuiltInvoice {
       customerTaxId: customer.taxId,
       customerAddress: null,
 
-      currency: "USDC",
+      currency: payment.token,
       subtotalCents,
       taxCents,
-      totalCents,
-      taxLabel,
-      taxRateBps,
+      totalCents: payment.amount,
+      taxLabel: reverseCharge ? "Reverse charge — recipient liable" : payment.taxLabel,
+      taxRateBps: reverseCharge ? product.taxRateBps : payment.taxRateBps,
       reverseCharge,
     },
-    lineItems: [
-      {
-        description: product.name,
-        quantity: 1,
-        unitAmountCents: subtotalCents,
-        amountCents: subtotalCents,
-      },
-    ],
-    nextSequence,
+    lineItems,
   };
 }

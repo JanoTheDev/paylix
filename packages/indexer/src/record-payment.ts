@@ -8,12 +8,48 @@ import {
   payments,
   products,
 } from "@paylix/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { normalizeEmailOrNull } from "./email-normalize";
+import type { ChainEvent } from "./events";
 import { buildInvoice } from "./invoices/create";
 
 export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Customer = typeof customers.$inferSelect;
+
+/**
+ * The recorded payment of this event, if there is one. A row without a log
+ * index is older than that column and stands for its whole transaction. The same
+ * transaction in another block was mined again after a reorganisation, with new
+ * log positions.
+ */
+export async function findRecordedPayment(
+  tx: Pick<Database, "select">,
+  event: Pick<ChainEvent, "networkKey" | "txHash" | "blockNumber">,
+  logIndex: number | null,
+) {
+  const block = event.blockNumber === null ? null : Number(event.blockNumber);
+  const rows = await tx
+    .select({
+      id: payments.id,
+      fee: payments.fee,
+      logIndex: payments.logIndex,
+      blockNumber: payments.blockNumber,
+    })
+    .from(payments)
+    .where(and(eq(payments.chain, event.networkKey), eq(payments.txHash, event.txHash)));
+  return rows.find(
+    (row) =>
+      row.logIndex === null ||
+      row.logIndex === logIndex ||
+      (block !== null && row.blockNumber !== null && row.blockNumber !== block),
+  );
+}
+
+/** The tax inside `amountCents`, when a full charge of `fullCents` holds `taxCents`. */
+export function taxShare(amountCents: number, fullCents: number, taxCents: number): number {
+  if (taxCents <= 0 || fullCents <= 0) return 0;
+  return amountCents === fullCents ? taxCents : Math.round((amountCents * taxCents) / fullCents);
+}
 
 /** Finds the session's customer, fills in what is still empty, or creates them. */
 export async function upsertSessionCustomer(
@@ -23,16 +59,18 @@ export async function upsertSessionCustomer(
   livemode: boolean,
 ): Promise<Customer> {
   const customerIdentifier = session.customerId || `anon_${wallet}`;
-  const [customer] = await tx
-    .select()
-    .from(customers)
-    .where(
-      and(
-        eq(customers.organizationId, session.organizationId),
-        eq(customers.customerId, customerIdentifier),
-        eq(customers.livemode, livemode),
-      ),
-    );
+  const find = () =>
+    tx
+      .select()
+      .from(customers)
+      .where(
+        and(
+          eq(customers.organizationId, session.organizationId),
+          eq(customers.customerId, customerIdentifier),
+          eq(customers.livemode, livemode),
+        ),
+      );
+  let [customer] = await find();
 
   const details = {
     walletAddress: wallet,
@@ -53,8 +91,11 @@ export async function upsertSessionCustomer(
         ...details,
         livemode,
       })
+      .onConflictDoNothing()
       .returning();
-    return created;
+    if (created) return created;
+    // Another payment of the same customer was a moment faster.
+    [customer] = await find();
   }
 
   const patch = Object.fromEntries(
@@ -79,11 +120,19 @@ export async function upsertSessionCustomer(
 export async function recordPaymentWithInvoice(
   tx: Tx,
   customer: Customer,
-  values: Omit<typeof payments.$inferInsert, "customerId" | "status">,
+  values: Omit<typeof payments.$inferInsert, "customerId" | "status" | "subtotalCents"> & {
+    taxCents: number;
+  },
+  discountCents = 0,
 ) {
   const [payment] = await tx
     .insert(payments)
-    .values({ ...values, customerId: customer.id, status: "confirmed" })
+    .values({
+      ...values,
+      customerId: customer.id,
+      status: "confirmed",
+      subtotalCents: values.amount - values.taxCents,
+    })
     .returning();
 
   const [product] = await tx
@@ -93,24 +142,27 @@ export async function recordPaymentWithInvoice(
     .limit(1);
   if (!product) throw new Error(`Product ${values.productId} not found`);
 
-  // A blank profile, so there is always a row to count invoices on.
-  await tx
-    .insert(merchantProfiles)
-    .values({ organizationId: values.organizationId })
-    .onConflictDoNothing({ target: merchantProfiles.organizationId });
+  // Counting up in one statement holds the row until this transaction ends, so
+  // two payments at once cannot get the same number, and a failed one leaves no
+  // gap. Test invoices have a counter of their own.
+  const counter = values.livemode ? "invoiceSequence" : "testInvoiceCounter";
   const [profile] = await tx
-    .select()
-    .from(merchantProfiles)
-    .where(eq(merchantProfiles.organizationId, values.organizationId))
-    .limit(1);
-  if (!profile) throw new Error("merchant_profiles row missing after upsert");
+    .insert(merchantProfiles)
+    .values({ organizationId: values.organizationId, [counter]: 1 })
+    .onConflictDoUpdate({
+      target: merchantProfiles.organizationId,
+      set: { [counter]: sql`${merchantProfiles[counter]} + 1` },
+    })
+    .returning();
 
-  const built = buildInvoice({ profile, product, customer, payment });
-
-  await tx
-    .update(merchantProfiles)
-    .set({ invoiceSequence: built.nextSequence })
-    .where(eq(merchantProfiles.organizationId, values.organizationId));
+  const built = buildInvoice({
+    profile,
+    product,
+    customer,
+    payment,
+    discountCents,
+    sequence: profile[counter],
+  });
 
   // Without a filled-in profile the invoice still exists, so numbers stay
   // sequential, but it is not mailed.
