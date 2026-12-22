@@ -100,7 +100,7 @@ every(10_000, [heartbeat]);
 every(keeperIntervalMs, [() => runKeeper(isChainCaughtUp), sweepLongPastDue]);
 // Beside the keeper, which a stuck network can hold for minutes.
 every(keeperIntervalMs, [
-  runTrialConverterTick,
+  () => runTrialConverterTick(isChainCaughtUp),
   runTrialReminderTick,
   runTrialStartedEmailTick,
   runCheckoutRecoveryTick,

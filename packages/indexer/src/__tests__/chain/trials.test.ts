@@ -52,6 +52,16 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
     });
   });
 
+  it("charges nothing while events may still be waiting to be read", async () => {
+    await lab.startTrial(await lab.makeBuyer(), { days: 1 });
+    await lab.travel(DAY);
+    const before = await created();
+    await trials.runTrialConverterTick(() => false);
+    expect(await created()).toBe(before);
+    await trials.runTrialConverterTick(() => true);
+    expect(await created()).toBe(before + 1n);
+  });
+
   it.each([
     ["once", 1],
     ["repeating", 3],

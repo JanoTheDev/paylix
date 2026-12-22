@@ -88,8 +88,13 @@ function toConvert() {
   );
 }
 
-/** Turns trials that are over into paid subscriptions. A contract in trouble holds up no other. */
-export async function runTrialConverterTick(): Promise<{ scanned: number }> {
+/**
+ * Turns trials that are over into paid subscriptions. A contract in trouble holds up no other.
+ * `isCaughtUp` answers whether the listener has read a network up to its head.
+ */
+export async function runTrialConverterTick(
+  isCaughtUp: (networkKey: string) => boolean = () => true,
+): Promise<{ scanned: number }> {
   let scanned = 0;
   await reportUnknownContracts();
   await Promise.all(
@@ -99,6 +104,8 @@ export async function runTrialConverterTick(): Promise<{ scanned: number }> {
         // getAccess has said what is wrong.
         const relayer = access?.relayer;
         if (!relayer) return;
+        // The buyer may have bought the plan again in what is not read yet.
+        if (!isCaughtUp(route.deployment.networkKey)) return;
         const due = () => and(ofContract(route), toConvert());
         await drain(
           due,
