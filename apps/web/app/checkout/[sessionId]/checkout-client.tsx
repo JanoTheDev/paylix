@@ -38,7 +38,8 @@ function withAnswer(checkout: Checkout, body: Record<string, unknown>): Checkout
           durationInCycles: (body.durationInCycles as number | null) ?? null,
         }
       : checkout.coupon;
-  return { ...checkout, state, token, coupon };
+  const bill = "bill" in body ? (body.bill as Checkout["bill"]) : checkout.bill;
+  return { ...checkout, state, token, coupon, bill };
 }
 
 export function CheckoutClient({

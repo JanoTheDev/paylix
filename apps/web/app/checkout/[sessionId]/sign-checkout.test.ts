@@ -75,6 +75,7 @@ function checkout(change: {
     txHash: null,
     trialEndsAt: null,
     change: null,
+    bill: null,
     takesCoupon: true,
     fields: [],
     buyer: { firstName: "", lastName: "", email: "", phone: "", country: "", taxId: "" },

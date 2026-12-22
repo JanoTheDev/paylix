@@ -108,4 +108,14 @@ describe("the order on the checkout page", () => {
     expect(html).toContain('href="/checkout/restart/c1"');
     expect(html).toContain('href="https://shop.example/cart"');
   });
+
+  it.each([
+    ["paid", "This bill is already paid"],
+    ["void", "This bill was withdrawn"],
+  ] as const)("offers nothing to pay on a bill that is %s", (bill, title) => {
+    const html = renderToStaticMarkup(<ExpiredCard checkout={checkout({ bill })} />);
+    expect(html).toContain(title);
+    expect(html).toContain("There is nothing to pay.");
+    expect(html).not.toContain("/checkout/restart/");
+  });
 });

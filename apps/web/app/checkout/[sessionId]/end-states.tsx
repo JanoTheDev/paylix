@@ -88,6 +88,23 @@ export function CompletedCard({
 }
 
 export function ExpiredCard({ checkout }: { checkout: Checkout }) {
+  if (checkout.bill) {
+    const paid = checkout.bill === "paid";
+    return (
+      <StateCard
+        icon={
+          paid ? (
+            <CheckCircle2 size={40} strokeWidth={1.5} className="text-success" />
+          ) : (
+            <Clock size={40} strokeWidth={1.5} className="text-warning" />
+          )
+        }
+        title={paid ? "This bill is already paid" : "This bill was withdrawn"}
+      >
+        There is nothing to pay.
+      </StateCard>
+    );
+  }
   return (
     <StateCard
       icon={<Clock size={40} strokeWidth={1.5} className="text-warning" />}

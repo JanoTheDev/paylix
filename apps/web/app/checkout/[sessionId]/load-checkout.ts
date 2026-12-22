@@ -1,6 +1,12 @@
 import { cache } from "react";
 import { eq } from "drizzle-orm";
-import { checkoutSessions, coupons, products, subscriptions } from "@paylix/db/schema";
+import {
+  checkoutSessions,
+  coupons,
+  paymentRequests,
+  products,
+  subscriptions,
+} from "@paylix/db/schema";
 import { getToken, resolveTokenAddress, type NetworkKey } from "@paylix/config/networks";
 import { hasExpired } from "@/app/api/checkout/[id]/edit-session";
 import { trialSeconds } from "@/app/api/checkout/[id]/relay/trial";
@@ -23,11 +29,13 @@ export const findCheckout = cache(async (id: string) => {
       product: products,
       coupon: { duration: coupons.duration, durationInCycles: coupons.durationInCycles },
       subscription: { status: subscriptions.status, trialEndsAt: subscriptions.trialEndsAt },
+      bill: paymentRequests.status,
     })
     .from(checkoutSessions)
     .innerJoin(products, eq(checkoutSessions.productId, products.id))
     .leftJoin(coupons, eq(coupons.id, checkoutSessions.appliedCouponId))
     .leftJoin(subscriptions, eq(subscriptions.id, checkoutSessions.subscriptionId))
+    .leftJoin(paymentRequests, eq(paymentRequests.id, checkoutSessions.paymentRequestId))
     .where(eq(checkoutSessions.id, id));
   return row ?? null;
 });
@@ -122,7 +130,9 @@ const webUrl = (url: string | null) => (url && isHttpUrl(url) ? url : null);
  */
 export async function describeCheckout(row: Row, key: string | undefined): Promise<Checkout | null> {
   const { session, product, coupon, subscription } = row;
-  const expired = hasExpired(session);
+  const bill =
+    row.bill !== "open" && !["relaying", "completed"].includes(session.status) ? row.bill : null;
+  const expired = hasExpired(session) || bill !== null;
   const open = !expired && session.status !== "completed";
   const deployment = deploymentOf(row);
   const token =
@@ -140,6 +150,8 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
   if (open && !payable) return null;
 
   const mine = key === session.clientSecret;
+  // The link of a bill gets forwarded, and the page shows no contact details for it.
+  const contact = mine && !session.paymentRequestId;
   const mayChoose = open && deployment !== null && session.status !== "relaying";
   return {
     id: session.id,
@@ -187,15 +199,16 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
         ? (subscription.trialEndsAt?.toISOString() ?? null)
         : null,
     change: await changeOf(row),
+    bill,
     takesCoupon: !session.paymentRequestId,
     fields: fieldsOf(row),
     buyer: {
-      firstName: (mine && session.buyerFirstName) || "",
-      lastName: (mine && session.buyerLastName) || "",
-      email: (mine && session.buyerEmail) || "",
-      phone: (mine && session.buyerPhone) || "",
+      firstName: (contact && session.buyerFirstName) || "",
+      lastName: (contact && session.buyerLastName) || "",
+      email: (contact && session.buyerEmail) || "",
+      phone: (contact && session.buyerPhone) || "",
       country: (mine && session.buyerCountry) || "",
-      taxId: (mine && session.buyerTaxId) || "",
+      taxId: (contact && session.buyerTaxId) || "",
     },
   };
 }

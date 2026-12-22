@@ -92,6 +92,8 @@ export interface Checkout {
     /** Why the old subscription cannot be replaced any more. */
     refused: string | null;
   } | null;
+  /** Set when the bill behind this checkout needs no payment any more. */
+  bill: "paid" | "void" | null;
   /** A bill is paid to the cent, so it takes no discount code. */
   takesCoupon: boolean;
   fields: BuyerField[];
