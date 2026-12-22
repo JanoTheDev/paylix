@@ -254,24 +254,82 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         );
     }
 
-    /// @dev Verifies the buyer signed an EIP-712 SubscriptionIntent and
-    /// consumes the nonce. Reverts on bad signature, expired deadline, or a
-    /// platform fee above the ceiling the buyer signed.
+    /// @dev Verifies the buyer signed exactly these terms and burns the nonce.
+    /// Reverts on a bad signature, an expired deadline, or a platform fee above
+    /// the ceiling the buyer signed.
     function _consumeSubscriptionIntent(
         SubIntentParams memory p,
         bytes calldata intentSignature
     ) internal {
-        // Deadline enforcement lives here, not only at the call sites, so a
-        // future entry point cannot forget it (SC-19).
-        require(block.timestamp <= p.deadline, "Intent expired");
-        require(p.maxFeeBps <= MAX_PLATFORM_FEE_BPS, "maxFeeBps too high");
-        require(platformFee <= p.maxFeeBps, "Fee above signed max");
-        uint256 nonce = intentNonces[p.buyer];
-        bytes32 digest = _hashTypedDataV4(_hashSubIntent(p, nonce));
-        address recovered = ECDSA.recover(digest, intentSignature);
-        require(recovered != address(0), "Invalid signer");
-        require(recovered == p.buyer, "Invalid intent signature");
-        unchecked { intentNonces[p.buyer] = nonce + 1; }
+        _checkSignedTerms(p.deadline, p.maxFeeBps);
+        _consumeIntent(p.buyer, _hashSubIntent(p, intentNonces[p.buyer]), intentSignature);
+    }
+
+    /// @dev Requires that `buyer` signed `structHash`, then moves the counter on.
+    function _consumeIntent(address buyer, bytes32 structHash, bytes calldata signature) internal {
+        address recovered = ECDSA.recover(_hashTypedDataV4(structHash), signature);
+        require(recovered == buyer, "Invalid intent signature");
+        unchecked { intentNonces[buyer]++; }
+    }
+
+    /// @dev Checked wherever an intent is consumed, so an entry point cannot
+    /// forget it (SC-19).
+    function _checkSignedTerms(uint256 deadline, uint256 maxFeeBps) internal view {
+        require(block.timestamp <= deadline, "Intent expired");
+        require(maxFeeBps <= MAX_PLATFORM_FEE_BPS, "maxFeeBps too high");
+        require(platformFee <= maxFeeBps, "Fee above signed max");
+    }
+
+    function _requireGasless() internal view {
+        require(msg.sender == relayer, "Only relayer");
+        require(!gaslessPaused, "Gasless paused");
+    }
+
+    /// @dev Rules every new subscription meets, however it is created.
+    function _checkNewSubscription(SubIntentParams memory p) internal view {
+        require(acceptedTokens[p.token], "Token not accepted");
+        require(p.amount > 0, "Amount must be > 0");
+        require(p.merchant != address(0), "Invalid merchant");
+        require(p.buyer != address(0), "Invalid buyer");
+        require(p.interval > 0, "Invalid interval");
+        require(block.timestamp <= type(uint256).max - p.interval, "Interval too large");
+    }
+
+    function _storeSubscription(SubIntentParams memory p) internal returns (uint256 subId) {
+        subId = nextSubscriptionId++;
+        subscriptions[subId] = Subscription({
+            subscriber: p.buyer,
+            merchant: p.merchant,
+            token: p.token,
+            amount: p.amount,
+            interval: p.interval,
+            nextChargeDate: block.timestamp + p.interval,
+            productId: p.productId,
+            customerId: p.customerId,
+            createdAt: block.timestamp,
+            status: Status.Active,
+            totalCharged: 0
+        });
+        subscriptionMaxFeeBps[subId] = p.maxFeeBps;
+    }
+
+    /// @dev Submits an EIP-2612 permit. A failure is reported, not raised: the
+    /// permit is public, so anyone may have submitted it first, and then the
+    /// allowance is already there.
+    function _tryPermit(
+        address token,
+        address owner,
+        uint256 value,
+        uint256 deadline,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) internal returns (bool) {
+        try IERC20Permit(token).permit(owner, address(this), value, deadline, v, r, s) {
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     /// @notice Create a subscription and process the first charge immediately.
@@ -283,23 +341,23 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     /// @param customerId Off-chain customer identifier
     /// @return Subscription ID
     function createSubscription(address token, address merchant, uint256 amount, uint256 interval, bytes32 productId, bytes32 customerId) external nonReentrant whenNotPaused returns (uint256) {
-        require(acceptedTokens[token], "Token not accepted");
-        require(amount > 0, "Amount must be > 0");
-        require(merchant != address(0), "Invalid merchant");
-        require(interval > 0, "Invalid interval");
-        require(block.timestamp <= type(uint256).max - interval, "Interval too large");
-
-        uint256 subId = nextSubscriptionId++;
-        subscriptions[subId] = Subscription({
-            subscriber: msg.sender, merchant: merchant, token: token,
-            amount: amount, interval: interval, nextChargeDate: block.timestamp + interval,
-            productId: productId, customerId: customerId, createdAt: block.timestamp,
-            status: Status.Active, totalCharged: 0
+        SubIntentParams memory terms = SubIntentParams({
+            buyer: msg.sender,
+            token: token,
+            merchant: merchant,
+            amount: amount,
+            interval: interval,
+            productId: productId,
+            customerId: customerId,
+            permitValue: 0,
+            // Direct creation carries no signature, so there is no signed
+            // ceiling and the contract-wide cap applies.
+            maxFeeBps: MAX_PLATFORM_FEE_BPS,
+            flow: 0,
+            deadline: 0
         });
-        // Direct creation carries no signature, so there is no signed ceiling —
-        // the contract-wide cap applies.
-        subscriptionMaxFeeBps[subId] = MAX_PLATFORM_FEE_BPS;
-
+        _checkNewSubscription(terms);
+        uint256 subId = _storeSubscription(terms);
         _processPayment(subId);
         _emitSubscriptionCreated(subId, subscriptions[subId]);
         emit SubscriptionTermsSet(subId, 0, 0, false, MAX_PLATFORM_FEE_BPS);
@@ -332,66 +390,33 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         CreateSubPermitParams calldata p,
         bytes calldata intentSignature
     ) external nonReentrant whenNotPaused returns (uint256) {
-        require(msg.sender == relayer, "Only relayer");
-        require(!gaslessPaused, "Gasless paused");
-        require(acceptedTokens[p.token], "Token not accepted");
-        require(p.amount > 0, "Amount must be > 0");
-        require(p.merchant != address(0), "Invalid merchant");
-        require(p.buyer != address(0), "Invalid buyer");
-        require(p.interval > 0, "Invalid interval");
-        require(block.timestamp <= type(uint256).max - p.interval, "Interval too large");
-        require(p.permitValue >= p.amount, "Permit < amount");
-        require(block.timestamp <= p.deadline, "Intent expired");
-
-        // Verify the buyer signed an EIP-712 SubscriptionIntent committing
-        // to this exact merchant/amount/interval/permitValue/fee ceiling. A
-        // compromised relayer cannot swap any of these fields.
-        _consumeSubscriptionIntent(
-            SubIntentParams({
-                buyer: p.buyer,
-                token: p.token,
-                merchant: p.merchant,
-                amount: p.amount,
-                interval: p.interval,
-                productId: p.productId,
-                customerId: p.customerId,
-                permitValue: p.permitValue,
-                maxFeeBps: p.maxFeeBps,
-                flow: FLOW_EIP2612,
-                deadline: p.deadline
-            }),
-            intentSignature
-        );
-
-        // Consume the buyer's permit. permitValue is intentionally larger than
-        // amount so the manager retains long-standing allowance for recurring
-        // charges from the keeper — typically permitValue = amount * 1000.
-        try IERC20Permit(p.token).permit(
-            p.buyer, address(this), p.permitValue, p.deadline, p.v, p.r, p.s
-        ) {
-            // ok
-        } catch {
-            // If the permit is already consumed but allowance is sufficient
-            // for the first charge, proceed. _processPayment will revert
-            // cleanly if not.
-        }
-
-        uint256 subId = nextSubscriptionId++;
-        subscriptions[subId] = Subscription({
-            subscriber: p.buyer,
-            merchant: p.merchant,
+        _requireGasless();
+        SubIntentParams memory terms = SubIntentParams({
+            buyer: p.buyer,
             token: p.token,
+            merchant: p.merchant,
             amount: p.amount,
             interval: p.interval,
-            nextChargeDate: block.timestamp + p.interval,
             productId: p.productId,
             customerId: p.customerId,
-            createdAt: block.timestamp,
-            status: Status.Active,
-            totalCharged: 0
+            permitValue: p.permitValue,
+            maxFeeBps: p.maxFeeBps,
+            flow: FLOW_EIP2612,
+            deadline: p.deadline
         });
-        subscriptionMaxFeeBps[subId] = p.maxFeeBps;
+        _checkNewSubscription(terms);
+        require(p.permitValue >= p.amount, "Permit < amount");
+        // The buyer signed exactly this merchant, amount, interval, permit
+        // value and fee ceiling: a compromised relayer cannot swap any of them.
+        _consumeSubscriptionIntent(terms, intentSignature);
 
+        // permitValue is larger than amount on purpose, so later charges have an
+        // allowance. A failed permit is fine when the allowance is already
+        // there; otherwise the first charge reverts.
+        // slither-disable-next-line unused-return
+        _tryPermit(p.token, p.buyer, p.permitValue, p.deadline, p.v, p.r, p.s);
+
+        uint256 subId = _storeSubscription(terms);
         _processPayment(subId);
         _emitSubscriptionCreated(subId, subscriptions[subId]);
         emit SubscriptionTermsSet(subId, 0, 0, false, p.maxFeeBps);
@@ -448,82 +473,47 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         );
     }
 
-    function _consumeSubscriptionIntentDiscount(
-        CreateSubPermitDiscountParams calldata p,
-        bytes calldata intentSignature
-    ) internal {
-        require(block.timestamp <= p.deadline, "Intent expired");
-        require(p.maxFeeBps <= MAX_PLATFORM_FEE_BPS, "maxFeeBps too high");
-        require(platformFee <= p.maxFeeBps, "Fee above signed max");
-        uint256 nonce = intentNonces[p.buyer];
-        bytes32 digest = _hashTypedDataV4(_hashDiscountIntent(p, nonce));
-        address recovered = ECDSA.recover(digest, intentSignature);
-        require(recovered != address(0), "Invalid signer");
-        require(recovered == p.buyer, "Invalid intent signature");
-        unchecked { intentNonces[p.buyer] = nonce + 1; }
-    }
-
     /// @notice Like createSubscriptionWithPermit but stores a per-subscription
     ///         discount that applies to the first `discountCycles` charges
     ///         (the first of which is the creation charge). The buyer's
     ///         SubscriptionIntentDiscount signature commits to all fields
     ///         including discountAmount and discountCycles, so a compromised
     ///         relayer cannot swap them.
-    function _validateDiscountParams(CreateSubPermitDiscountParams calldata p) internal view {
-        require(msg.sender == relayer, "Only relayer");
-        require(!gaslessPaused, "Gasless paused");
-        require(acceptedTokens[p.token], "Token not accepted");
-        require(p.amount > 0, "Amount must be > 0");
-        require(p.merchant != address(0), "Invalid merchant");
-        require(p.buyer != address(0), "Invalid buyer");
-        require(p.interval > 0, "Invalid interval");
-        require(block.timestamp <= type(uint256).max - p.interval, "Interval too large");
-        require(p.permitValue >= p.amount, "Permit < amount");
-        require(block.timestamp <= p.deadline, "Intent expired");
-        require(p.discountAmount < p.amount, "Discount >= amount");
-        require(p.discountCycles > 0, "Zero discount cycles");
-    }
-
-    function _storeDiscountSubscription(
-        CreateSubPermitDiscountParams calldata p
-    ) internal returns (uint256 subId) {
-        subId = nextSubscriptionId++;
-        subscriptions[subId] = Subscription({
-            subscriber: p.buyer,
-            merchant: p.merchant,
-            token: p.token,
-            amount: p.amount,
-            interval: p.interval,
-            nextChargeDate: block.timestamp + p.interval,
-            productId: p.productId,
-            customerId: p.customerId,
-            createdAt: block.timestamp,
-            status: Status.Active,
-            totalCharged: 0
-        });
-        subscriptionDiscounts[subId] = SubscriptionDiscount({
-            discountAmount: p.discountAmount,
-            discountCyclesRemaining: p.discountCycles
-        });
-        subscriptionMaxFeeBps[subId] = p.maxFeeBps;
-    }
-
     function createSubscriptionWithPermitDiscount(
         CreateSubPermitDiscountParams calldata p,
         bytes calldata intentSignature
     ) external nonReentrant whenNotPaused returns (uint256) {
-        _validateDiscountParams(p);
-        _consumeSubscriptionIntentDiscount(p, intentSignature);
+        _requireGasless();
+        SubIntentParams memory terms = SubIntentParams({
+            buyer: p.buyer,
+            token: p.token,
+            merchant: p.merchant,
+            amount: p.amount,
+            interval: p.interval,
+            productId: p.productId,
+            customerId: p.customerId,
+            permitValue: p.permitValue,
+            maxFeeBps: p.maxFeeBps,
+            flow: FLOW_EIP2612,
+            deadline: p.deadline
+        });
+        _checkNewSubscription(terms);
+        require(p.permitValue >= p.amount, "Permit < amount");
+        require(p.discountAmount < p.amount, "Discount >= amount");
+        require(p.discountCycles > 0, "Zero discount cycles");
 
-        try IERC20Permit(p.token).permit(
-            p.buyer, address(this), p.permitValue, p.deadline, p.v, p.r, p.s
-        ) {
-            // ok
-        } catch {
-            // Same permissive fallback as createSubscriptionWithPermit.
-        }
+        _checkSignedTerms(p.deadline, p.maxFeeBps);
+        _consumeIntent(p.buyer, _hashDiscountIntent(p, intentNonces[p.buyer]), intentSignature);
 
-        uint256 subId = _storeDiscountSubscription(p);
+        // A failed permit is handled as in createSubscriptionWithPermit.
+        // slither-disable-next-line unused-return
+        _tryPermit(p.token, p.buyer, p.permitValue, p.deadline, p.v, p.r, p.s);
+
+        uint256 subId = _storeSubscription(terms);
+        subscriptionDiscounts[subId] = SubscriptionDiscount({
+            discountAmount: p.discountAmount,
+            discountCyclesRemaining: p.discountCycles
+        });
         _processPayment(subId);
         _emitSubscriptionCreated(subId, subscriptions[subId]);
         emit SubscriptionTermsSet(subId, p.discountAmount, p.discountCycles, false, p.maxFeeBps);
@@ -572,17 +562,26 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         bytes calldata permit2Signature,
         bytes calldata intentSignature
     ) external nonReentrant whenNotPaused returns (uint256) {
-        require(msg.sender == relayer, "Only relayer");
-        require(!gaslessPaused, "Gasless paused");
-        require(acceptedTokens[p.token], "Token not accepted");
-        require(p.amount > 0, "Amount must be > 0");
+        _requireGasless();
+        SubIntentParams memory terms = SubIntentParams({
+            buyer: p.buyer,
+            token: p.token,
+            merchant: p.merchant,
+            amount: p.amount,
+            interval: p.interval,
+            productId: p.productId,
+            customerId: p.customerId,
+            // The EIP-2612 permit value in the shared typehash; here the Permit2
+            // allowance, so the buyer still signs a concrete number.
+            permitValue: permit2Permit.details.amount,
+            maxFeeBps: p.maxFeeBps,
+            flow: FLOW_PERMIT2,
+            deadline: p.deadline
+        });
+        _checkNewSubscription(terms);
         // Permit2 transfer amounts are uint160; refuse anything that would be
         // silently truncated (SC-20).
         require(p.amount <= type(uint160).max, "Amount too large for Permit2");
-        require(p.merchant != address(0), "Invalid merchant");
-        require(p.buyer != address(0), "Invalid buyer");
-        require(p.interval > 0, "Invalid interval");
-        require(block.timestamp <= p.deadline, "Intent expired");
         require(permit2Permit.spender == address(this), "Permit2 spender mismatch");
         require(permit2Permit.details.token == p.token, "Permit2 token mismatch");
         // Without these the subscription is created and then dies on cycle 2,
@@ -593,55 +592,17 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
             uint256(permit2Permit.details.expiration) >= block.timestamp + p.interval,
             "Permit2 expiration too short"
         );
-
-        _consumeSubscriptionIntent(
-            SubIntentParams({
-                buyer: p.buyer,
-                token: p.token,
-                merchant: p.merchant,
-                amount: p.amount,
-                interval: p.interval,
-                productId: p.productId,
-                customerId: p.customerId,
-                // permitValue is part of the legacy (EIP-2612) SubscriptionIntent
-                // typehash; for Permit2 subs we reuse the allowance amount so the
-                // intent signature still binds the buyer to a concrete number.
-                permitValue: permit2Permit.details.amount,
-                maxFeeBps: p.maxFeeBps,
-                flow: FLOW_PERMIT2,
-                deadline: p.deadline
-            }),
-            intentSignature
-        );
+        _consumeSubscriptionIntent(terms, intentSignature);
 
         // Grant Permit2 allowance from buyer to this contract. Permit2 verifies
         // the signature over its own EIP-712 domain and reverts on failure.
         PERMIT2.permit(p.buyer, permit2Permit, permit2Signature);
 
-        uint256 subId = _storePermit2Subscription(p);
-        _chargePermit2(subId, p.amount);
+        uint256 subId = _storeSubscription(terms);
+        isPermit2Subscription[subId] = true;
+        _processPayment(subId);
         _emitSubscriptionCreated(subId, subscriptions[subId]);
         emit SubscriptionTermsSet(subId, 0, 0, true, p.maxFeeBps);
-        return subId;
-    }
-
-    function _storePermit2Subscription(CreateSubPermit2Params calldata p) internal returns (uint256) {
-        uint256 subId = nextSubscriptionId++;
-        subscriptions[subId] = Subscription({
-            subscriber: p.buyer,
-            merchant: p.merchant,
-            token: p.token,
-            amount: p.amount,
-            interval: p.interval,
-            nextChargeDate: block.timestamp + p.interval,
-            productId: p.productId,
-            customerId: p.customerId,
-            createdAt: block.timestamp,
-            status: Status.Active,
-            totalCharged: 0
-        });
-        isPermit2Subscription[subId] = true;
-        subscriptionMaxFeeBps[subId] = p.maxFeeBps;
         return subId;
     }
 
@@ -660,25 +621,6 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         uint256 bps = _feeBpsFor(subscriptionId);
         if (bps == 0) return 0;
         return (amount * bps) / 10000;
-    }
-
-    /// @dev Charges via Permit2.transferFrom against the allowance granted at
-    /// creation time. Splits fee identically to the ERC20-allowance path.
-    /// Reverts on failure (used for sub creation where revert is correct).
-    function _chargePermit2(uint256 subscriptionId, uint256 amount) internal {
-        Subscription storage sub = subscriptions[subscriptionId];
-        uint256 fee = _feeFor(subscriptionId, amount);
-        uint256 merchantAmount = amount - fee;
-        require(merchantAmount > 0, "Amount too small for fee");
-        require(amount <= type(uint160).max, "Amount too large for Permit2");
-
-        sub.totalCharged += amount;
-        emit PaymentReceived(subscriptionId, sub.subscriber, sub.merchant, sub.token, amount, fee, block.timestamp);
-
-        PERMIT2.transferFrom(sub.subscriber, sub.merchant, uint160(merchantAmount), sub.token);
-        if (fee > 0) {
-            PERMIT2.transferFrom(sub.subscriber, platformWallet, uint160(fee), sub.token);
-        }
     }
 
     /// @dev Can the Permit2 allowance granted at creation cover `amount` right
@@ -765,15 +707,9 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         }
 
         // ---- effects ----
-        _consumeDiscountCycle(subscriptionId);
-        sub.totalCharged += amount;
         require(sub.nextChargeDate <= type(uint256).max - sub.interval, "Interval overflow");
         sub.nextChargeDate = sub.nextChargeDate + sub.interval;
-        // PaymentReceived always reports the subscription's subscriber in the
-        // indexed slot; the funding wallet rides on SubscriptionPaymentFunded.
-        emit PaymentReceived(
-            subscriptionId, sub.subscriber, sub.merchant, sub.token, amount, fee, block.timestamp
-        );
+        _bookCharge(subscriptionId, sub, amount, fee);
         if (payer != sub.subscriber) {
             emit SubscriptionPaymentFunded(subscriptionId, payer, amount);
         }
@@ -784,6 +720,22 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         } else {
             _settleViaAllowance(sub, payer, amount - fee, fee);
         }
+    }
+
+    /// @dev State and event of one charge. PaymentReceived always reports the
+    /// subscription's subscriber in the indexed slot; the funding wallet rides on
+    /// SubscriptionPaymentFunded.
+    function _bookCharge(
+        uint256 subscriptionId,
+        Subscription storage sub,
+        uint256 amount,
+        uint256 fee
+    ) internal {
+        _consumeDiscountCycle(subscriptionId);
+        sub.totalCharged += amount;
+        emit PaymentReceived(
+            subscriptionId, sub.subscriber, sub.merchant, sub.token, amount, fee, block.timestamp
+        );
     }
 
     function _settleViaPermit2(
@@ -817,10 +769,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         _requireExists(subscriptionId);
         Subscription storage sub = subscriptions[subscriptionId];
         require(msg.sender == sub.subscriber || msg.sender == sub.merchant, "Not authorized");
-        require(sub.status == Status.Active || sub.status == Status.PastDue, "Already inactive");
-        sub.status = Status.Cancelled;
-        delete pendingWalletUpdates[subscriptionId];
-        emit SubscriptionCancelled(subscriptionId);
+        _cancel(subscriptionId);
     }
 
     /// @notice Gasless cancellation on behalf of a subscriber. Relayer-only.
@@ -830,16 +779,9 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     ) external nonReentrant {
         require(msg.sender == relayer, "Only relayer");
         _requireExists(subscriptionId);
-        Subscription storage sub = subscriptions[subscriptionId];
         require(subscriber != address(0), "Invalid subscriber");
-        require(sub.subscriber == subscriber, "Not the subscriber");
-        require(
-            sub.status == Status.Active || sub.status == Status.PastDue,
-            "Already inactive"
-        );
-        sub.status = Status.Cancelled;
-        delete pendingWalletUpdates[subscriptionId];
-        emit SubscriptionCancelled(subscriptionId);
+        require(subscriptions[subscriptionId].subscriber == subscriber, "Not the subscriber");
+        _cancel(subscriptionId);
     }
 
     /// @notice Gasless cancellation on behalf of a merchant. Relayer-only.
@@ -849,13 +791,18 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     ) external nonReentrant {
         require(msg.sender == relayer, "Only relayer");
         _requireExists(subscriptionId);
-        Subscription storage sub = subscriptions[subscriptionId];
         require(merchant != address(0), "Invalid merchant");
-        require(sub.merchant == merchant, "Not the merchant");
-        require(
-            sub.status == Status.Active || sub.status == Status.PastDue,
-            "Already inactive"
-        );
+        require(subscriptions[subscriptionId].merchant == merchant, "Not the merchant");
+        _cancel(subscriptionId);
+    }
+
+    function _isLive(Subscription storage sub) internal view returns (bool) {
+        return sub.status == Status.Active || sub.status == Status.PastDue;
+    }
+
+    function _cancel(uint256 subscriptionId) internal {
+        Subscription storage sub = subscriptions[subscriptionId];
+        require(_isLive(sub), "Already inactive");
         sub.status = Status.Cancelled;
         delete pendingWalletUpdates[subscriptionId];
         emit SubscriptionCancelled(subscriptionId);
@@ -960,9 +907,9 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         revert("Renounce disabled");
     }
 
-    // Both _processPayment and _tryProcessPayment read sub.subscriber and
-    // sub.merchant from storage. Those fields are written exactly once, at
-    // subscription creation:
+    // Charges read sub.subscriber and sub.merchant from storage. Those fields are
+    // written at creation (and the subscriber again when a new wallet accepts a
+    // migration):
     //   - createSubscription: subscriber = msg.sender (the buyer signs the tx)
     //   - createSubscriptionWithPermit: subscriber/merchant come from a buyer-
     //     signed EIP-712 SubscriptionIntent verified in _consumeSubscriptionIntent
@@ -993,35 +940,19 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         emit SubscriptionDiscountConsumed(subscriptionId, remaining);
     }
 
-    /// @dev Preview + consume in one step. Only for paths that revert on
-    ///      payment failure (subscription creation), where the whole
-    ///      transaction unwinds if the pull fails.
-    function _resolveChargeAmount(uint256 subscriptionId) internal returns (uint256) {
-        uint256 amount = _previewChargeAmount(subscriptionId);
-        _consumeDiscountCycle(subscriptionId);
-        return amount;
-    }
-
+    /// @dev The creation charge. Reverts when it cannot be paid, which unwinds
+    /// the whole creation.
     function _processPayment(uint256 subscriptionId) internal {
         Subscription storage sub = subscriptions[subscriptionId];
-        uint256 amount = _resolveChargeAmount(subscriptionId);
-        require(amount > 0, "Charge amount is zero");
-        address token = sub.token;
-        address subscriber = sub.subscriber;
-        address merchant_ = sub.merchant;
-
+        uint256 amount = _previewChargeAmount(subscriptionId);
         uint256 fee = _feeFor(subscriptionId, amount);
-        uint256 merchantAmount = amount - fee;
-        require(merchantAmount > 0, "Amount too small for fee");
+        require(amount - fee > 0, "Amount too small for fee");
 
-        sub.totalCharged += amount;
-        emit PaymentReceived(subscriptionId, subscriber, merchant_, token, amount, fee, block.timestamp);
-
-        // slither-disable-next-line arbitrary-send-erc20
-        IERC20(token).safeTransferFrom(subscriber, merchant_, merchantAmount);
-        if (fee > 0) {
-            // slither-disable-next-line arbitrary-send-erc20
-            IERC20(token).safeTransferFrom(subscriber, platformWallet, fee);
+        _bookCharge(subscriptionId, sub, amount, fee);
+        if (isPermit2Subscription[subscriptionId]) {
+            _settleViaPermit2(sub, amount - fee, fee);
+        } else {
+            _settleViaAllowance(sub, sub.subscriber, amount - fee, fee);
         }
     }
 
@@ -1111,9 +1042,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
                 )
             )
         );
-        address recovered = ECDSA.recover(digest, subscriberAuthSig);
-        require(recovered != address(0), "Invalid signer");
-        require(recovered == subscriber, "Bad subscriber auth");
+        require(ECDSA.recover(digest, subscriberAuthSig) == subscriber, "Bad subscriber auth");
         unchecked { backupAuthNonces[subscriber] = nonce + 1; }
     }
 
@@ -1140,9 +1069,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
                 )
             )
         );
-        address recovered = ECDSA.recover(digest, backupConsentSig);
-        require(recovered != address(0), "Invalid signer");
-        require(recovered == p.backup, "Bad backup consent");
+        require(ECDSA.recover(digest, backupConsentSig) == p.backup, "Bad backup consent");
         unchecked { backupConsentNonces[p.backup] = nonce + 1; }
     }
 
@@ -1156,8 +1083,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         bytes calldata subscriberAuthSig,
         bytes calldata backupConsentSig
     ) external nonReentrant whenNotPaused {
-        require(msg.sender == relayer, "Only relayer");
-        require(!gaslessPaused, "Gasless paused");
+        _requireGasless();
         require(block.timestamp <= p.authDeadline, "Auth expired");
         require(block.timestamp <= p.consentDeadline, "Consent expired");
         _requireExists(p.subscriptionId);
@@ -1200,17 +1126,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         // Submit the backup's permit. A failure is only tolerable if the wallet
         // already has standing allowance — swallowing it unconditionally is what
         // let garbage permit components through (SC-01).
-        try
-            IERC20Permit(sub.token).permit(
-                p.backup,
-                address(this),
-                p.permitValue,
-                p.permitDeadline,
-                p.v,
-                p.r,
-                p.s
-            )
-        {} catch {
+        if (!_tryPermit(sub.token, p.backup, p.permitValue, p.permitDeadline, p.v, p.r, p.s)) {
             require(
                 IERC20(sub.token).allowance(p.backup, address(this)) >= p.permitValue,
                 "Backup permit failed"
