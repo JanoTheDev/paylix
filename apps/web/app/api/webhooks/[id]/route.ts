@@ -2,57 +2,26 @@ import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { webhooks } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
-import { validateWebhookUrl } from "@/lib/url-safety";
-import { resolveActiveOrg } from "@/lib/require-active-org";
+import { validateWebhookUrl } from "@paylix/db/url-safety";
+import { updateWebhookSchema } from "@/lib/api-schemas/webhooks";
+import { PRIVILEGED_ROLES, resolveCaller } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import { recordAudit } from "@/lib/audit";
 import { apiError } from "@/lib/api-error";
 import { clientIp } from "../../_shared/client-ip";
 import { readJsonBody, parseWith } from "../../_shared/http";
-import { requireRole } from "../../_shared/roles";
-
-const VALID_EVENTS = [
-  "payment.confirmed",
-  "payment.refunded",
-  "refund.requested",
-  "refund.approved",
-  "refund.declined",
-  "subscription.created",
-  "subscription.charged",
-  "subscription.past_due",
-  "subscription.cancelled",
-  "subscription.trial_started",
-  "subscription.trial_ending",
-  "subscription.trial_converted",
-  "subscription.trial_cancelled",
-  "invoice.issued",
-  "invoice.email_sent",
-  "invoice.email_failed",
-  "coupon.redeemed",
-  "system.relayer_balance_low",
-  "system.keeper_balance_low",
-  "system.keeper_failure_rate_high",
-  "system.webhook_failure_rate_high",
-  "system.unmatched_retry_queue_deep",
-  "system.trial_conversion_failure_rate_high",
-] as const;
-
-const updateWebhookSchema = z.object({
-  url: z.string().url().optional(),
-  events: z.array(z.enum(VALID_EVENTS)).min(1).optional(),
-  isActive: z.boolean().optional(),
-});
+import { isUuid } from "../../_shared/pagination";
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await resolveActiveOrg();
+  const ctx = await resolveCaller({ allowKey: true });
   if (!ctx.ok) return ctx.response;
   const { organizationId, livemode } = ctx;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
   // Explicit projection — `.select()` returned `secret`, the HMAC key that
   // authenticates every webhook Paylix sends. The list endpoint and the
@@ -82,21 +51,22 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
-
   // Repointing an existing endpoint redirects the org's whole event stream.
-  const role = await requireRole(ctx);
-  if (!role.ok) return role.response;
+  const ctx = await resolveCaller({ allowKey: true, roles: PRIVILEGED_ROLES });
+  if (!ctx.ok) return ctx.response;
+  const { organizationId, userId, apiKeyId, livemode } = ctx;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Not found", 404);
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   const parsedBody = parseWith(updateWebhookSchema, body.data);
   if (!parsedBody.ok) return parsedBody.response;
 
   const data = parsedBody.data;
+  if (Object.keys(data).length === 0) {
+    return apiError("validation_failed", "Send at least one of url, events, isActive", 400);
+  }
 
   if (data.url) {
     const urlError = await validateWebhookUrl(data.url);
@@ -126,7 +96,9 @@ export async function PATCH(
 
   void recordAudit({
     organizationId,
+    livemode,
     userId,
+    apiKeyId,
     action: "webhook.updated",
     resourceType: "webhook",
     resourceId: id,
@@ -140,19 +112,17 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ctx = await resolveActiveOrg();
+  const ctx = await resolveCaller({ allowKey: true, roles: PRIVILEGED_ROLES });
   if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
-
-  const role = await requireRole(ctx);
-  if (!role.ok) return role.response;
+  const { organizationId, userId, apiKeyId, livemode } = ctx;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
   const [deleted] = await db
     .delete(webhooks)
     .where(and(eq(webhooks.id, id), orgScope(webhooks, { organizationId, livemode })))
-    .returning();
+    .returning({ id: webhooks.id });
 
   if (!deleted) {
     return apiError("not_found", "Not found", 404);
@@ -160,7 +130,9 @@ export async function DELETE(
 
   void recordAudit({
     organizationId,
+    livemode,
     userId,
+    apiKeyId,
     action: "webhook.deleted",
     resourceType: "webhook",
     resourceId: id,

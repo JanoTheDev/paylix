@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { isBlockedIp } from "../url-safety";
 import { formatCell, toCsvRow } from "../csv";
 import { resolveTax } from "../tax-rates";
 import { baseUnitsPerCent } from "../amounts";
@@ -7,50 +6,6 @@ import { parseApiKeyPrefix } from "../api-auth";
 import { redactAuditDetails } from "../audit";
 import { getClientIp } from "../client-ip";
 import { verifyRefund } from "../verify-refund";
-
-describe("url-safety: SSRF ranges (API-11)", () => {
-  it("blocks the cloud metadata endpoint and RFC1918 space", () => {
-    for (const ip of [
-      "169.254.169.254",
-      "127.0.0.1",
-      "10.1.2.3",
-      "172.16.0.1",
-      "172.31.255.255",
-      "192.168.1.1",
-      "0.0.0.0",
-    ]) {
-      expect(isBlockedIp(ip), ip).toBe(true);
-    }
-  });
-
-  it("blocks the ranges the old regex list was missing", () => {
-    expect(isBlockedIp("100.64.0.1")).toBe(true); // CGNAT
-    expect(isBlockedIp("192.0.0.1")).toBe(true); // IETF assignments
-    expect(isBlockedIp("198.18.0.1")).toBe(true); // benchmarking
-    expect(isBlockedIp("224.0.0.1")).toBe(true); // multicast
-    expect(isBlockedIp("255.255.255.255")).toBe(true); // broadcast
-  });
-
-  it("blocks IPv4-mapped IPv6 forms of the metadata address", () => {
-    expect(isBlockedIp("::ffff:169.254.169.254", 6)).toBe(true);
-    expect(isBlockedIp("::ffff:127.0.0.1", 6)).toBe(true);
-    expect(isBlockedIp("::1", 6)).toBe(true);
-    expect(isBlockedIp("fe80::1", 6)).toBe(true);
-    expect(isBlockedIp("fd00::1", 6)).toBe(true);
-  });
-
-  it("allows ordinary public addresses", () => {
-    expect(isBlockedIp("8.8.8.8")).toBe(false);
-    expect(isBlockedIp("172.32.0.1")).toBe(false); // just outside 172.16/12
-    expect(isBlockedIp("100.63.255.255")).toBe(false); // just outside CGNAT
-    expect(isBlockedIp("2606:4700::1111", 6)).toBe(false);
-  });
-
-  it("denies anything unparseable", () => {
-    expect(isBlockedIp("")).toBe(true);
-    expect(isBlockedIp("not-an-ip")).toBe(true);
-  });
-});
 
 describe("csv: formula injection (API-29)", () => {
   it("neutralizes formula-leading cells", () => {
