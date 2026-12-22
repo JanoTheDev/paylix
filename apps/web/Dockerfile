@@ -16,7 +16,7 @@ COPY packages/config ./packages/config
 COPY packages/db ./packages/db
 COPY packages/mailer ./packages/mailer
 
-# Next writes these into the pages, so they are fixed when the image is built.
+# Next compiles these into the app, so they are fixed when the image is built.
 # As arguments they are part of Docker's cache key: a new value builds anew.
 # All of them are public. Never pass a secret here, it would stay in the image.
 ARG NEXT_PUBLIC_NETWORK

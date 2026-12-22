@@ -166,7 +166,7 @@ curl http://127.0.0.1:3000/api/health          # {"status":"ok", ...}
 `/api/health` needs up to a minute until the indexer has read the network. If something
 stays `failing`, `docker compose logs indexer web` says why.
 
-The settings that start with `NEXT_PUBLIC_` are built into the pages. After you change
+The settings that start with `NEXT_PUBLIC_` are compiled into the app. After you change
 one, and after a change of the network above all, run the same command again, with
 `--build`. For all other settings `docker compose up -d` is enough.
 

@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      # These end up in the checkout page. A new value needs a new build.
+      # These are compiled into the app. A new value needs a new build.
       args:
         NEXT_PUBLIC_NETWORK: ${NEXT_PUBLIC_NETWORK:?set it in .env}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?set it in .env}
@@ -82,7 +82,7 @@ services:
       context: .
       dockerfile: packages/indexer/Dockerfile
     working_dir: /app/packages/db
-    command: ["node", "node_modules/drizzle-kit/bin.cjs", "migrate"]
+    command: ["node", "scripts/migrate.mjs"]
     environment:
       DATABASE_URL: *database-url
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
