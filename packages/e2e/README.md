@@ -6,7 +6,7 @@ migrations, two local chains with the real contracts and tokens with 6, 8 and
 everything listens on 127.0.0.1, and names outside this machine do not resolve in
 the web app, the indexer or the test browser.
 
-You need Docker, Node 24 and pnpm. For the specs with a browser, once:
+You need Docker, Node 24 and pnpm 9.15 or later. For the specs with a browser, once:
 
     pnpm --filter @paylix/e2e exec playwright-core install chromium-headless-shell
 
