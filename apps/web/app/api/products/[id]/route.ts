@@ -1,211 +1,149 @@
-import { db } from "@/lib/db";
+import { productPrices, products } from "@paylix/db/schema";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { products, productPrices } from "@paylix/db/schema";
-import { and, eq, sql } from "drizzle-orm";
-import { resolveActiveOrg } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
-import { recordAudit } from "@/lib/audit";
-import { z } from "zod";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
+import { updateProductSchema } from "@/lib/api-schemas/products";
+import { recordAudit } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { type Ctx, orgScope } from "@/lib/org-scope";
+import type { Caller } from "@/lib/require-active-org";
 import { clientIp } from "../../_shared/client-ip";
-import { readJsonBody, parseWith } from "../../_shared/http";
-import { productPriceSchema } from "../../_shared/price-schema";
-import {
-  NETWORKS,
-  assertValidNetworkKey,
-  assertValidTokenSymbol,
-  type NetworkKey,
-} from "@paylix/config/networks";
+import { parseWith, readJsonBody } from "../../_shared/http";
+import { isUuid } from "../../_shared/pagination";
+import { checkPrices, checkProduct, hasTrial, withPrices } from "../checks";
 
-const updateProductSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
-  description: z.string().optional(),
-  type: z.enum(["one_time", "subscription"]).optional(),
-  billingInterval: z
-    .enum(["minutely", "weekly", "biweekly", "monthly", "quarterly", "yearly"])
-    .nullish(),
-  metadata: z.record(z.string()).optional(),
-  checkoutFields: z
-    .object({
-      firstName: z.boolean().optional(),
-      lastName: z.boolean().optional(),
-      email: z.boolean().optional(),
-      phone: z.boolean().optional(),
-    })
-    .optional(),
-  prices: z.array(productPriceSchema).optional(),
-  taxRateBps: z.number().int().min(0).max(10000).nullable().optional(),
-  taxLabel: z.string().max(64).nullable().optional(),
-  reverseChargeEligible: z.boolean().optional(),
-  trialDays: z.number().int().min(0).max(365).nullish(),
-  trialMinutes: z.number().int().min(0).max(60 * 24).nullish(),
-});
+const notFound = () => apiError("not_found", "Not found", 404);
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
+/** Hidden products that carry payment requests can be neither read nor changed here. */
+const oneProduct = (id: string, scope: Ctx) =>
+  and(eq(products.id, id), orgScope(products, scope), eq(products.isInternal, false)) as SQL;
 
-  const { id } = await params;
-  const body = await readJsonBody(request);
-  if (!body.ok) return body.response;
-  const parsed = parseWith(updateProductSchema, body.data);
-  if (!parsed.ok) return parsed.response;
-
-  const data = parsed.data;
-
-  // Network/token assertions run BEFORE db.transaction so an invalid pair
-  // returns a 400 instead of throwing out of the transaction as a 500 —
-  // matching the POST route, which already wraps them in try/catch.
-  if (data.prices) {
-    for (const p of data.prices) {
-      try {
-        assertValidNetworkKey(p.networkKey);
-        assertValidTokenSymbol(
-          NETWORKS[p.networkKey as NetworkKey],
-          p.tokenSymbol,
-        );
-      } catch (err) {
-        return apiError(
-          "invalid_price",
-          err instanceof Error ? err.message : "Invalid price entry",
-        );
-      }
-    }
-  }
-
-  const updated = await db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(products)
-      .where(and(eq(products.id, id), orgScope(products, { organizationId, livemode })));
-    if (!existing) return null;
-
-    const effectiveType = data.type ?? existing.type;
-    const effectiveTrialDays =
-      data.trialDays !== undefined ? (data.trialDays ?? 0) : (existing.trialDays ?? 0);
-    const effectiveTrialMinutes =
-      data.trialMinutes !== undefined
-        ? (data.trialMinutes ?? 0)
-        : (existing.trialMinutes ?? 0);
-    const hasTrial =
-      effectiveType === "subscription" &&
-      (effectiveTrialDays > 0 || effectiveTrialMinutes > 0);
-
-    let finalCheckoutFields: typeof data.checkoutFields = data.checkoutFields;
-    if (hasTrial) {
-      const base =
-        data.checkoutFields ??
-        ((existing.checkoutFields as unknown) as typeof data.checkoutFields) ??
-        {};
-      finalCheckoutFields = { ...base, email: true };
-    }
-
-    const patch: Partial<typeof products.$inferInsert> = {
-      name: data.name,
-      description: data.description,
-      type: data.type,
-      billingInterval: data.type === "one_time" ? null : data.billingInterval,
-      metadata: data.metadata,
-      checkoutFields: finalCheckoutFields,
-      taxRateBps: data.taxRateBps,
-      taxLabel: data.taxLabel,
-      reverseChargeEligible: data.reverseChargeEligible,
-    };
-    if (data.trialDays !== undefined) {
-      patch.trialDays = data.trialDays;
-    }
-    if (data.trialMinutes !== undefined) {
-      patch.trialMinutes = data.trialMinutes;
-    }
-
-    const [row] = await tx
-      .update(products)
-      .set(patch)
-      .where(and(eq(products.id, id), orgScope(products, { organizationId, livemode })))
-      .returning();
-
-    if (!row) return null;
-
-    if (data.prices) {
-      await tx
-        .update(productPrices)
-        .set({ isActive: false })
-        .where(
-          and(
-            eq(productPrices.productId, id),
-            // The product was org-scoped above; keep the deactivation from
-            // reaching the other mode's price rows for the same product.
-            eq(productPrices.livemode, existing.livemode),
-          ),
-        );
-
-      await tx
-        .insert(productPrices)
-        .values(
-          data.prices.map((p) => ({
-            productId: id,
-            // Inherits the product's mode. Without it the column default
-            // (false) made every live-mode price row a test-mode row.
-            livemode: existing.livemode,
-            networkKey: p.networkKey,
-            tokenSymbol: p.tokenSymbol,
-            amount: BigInt(p.amount),
-            isActive: true,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [productPrices.productId, productPrices.networkKey, productPrices.tokenSymbol],
-          set: {
-            amount: sql`excluded.amount`,
-            isActive: sql`excluded.is_active`,
-            updatedAt: new Date(),
-          },
-        });
-    }
-
-    return row;
-  });
-
-  if (!updated) {
-    return apiError("not_found", "Not found", 404);
-  }
-
+const audit = (request: Request, caller: Caller, action: string, id: string, name: string) =>
   void recordAudit({
-    organizationId,
-    userId,
-    action: "product.updated",
+    organizationId: caller.organizationId,
+    livemode: caller.livemode,
+    userId: caller.userId,
+    apiKeyId: caller.apiKeyId,
+    action,
     resourceType: "product",
     resourceId: id,
-    details: { name: updated.name },
+    details: { name },
     ipAddress: clientIp(request),
   });
 
-  return NextResponse.json(updated);
-}
+export const GET = apiRoute<{ id: string }>(
+  { allowKey: true },
+  async (_request, caller, { id }) => {
+    if (!isUuid(id)) return notFound();
+    const rows = await db.select().from(products).where(oneProduct(id, caller));
+    if (rows.length === 0) return notFound();
+    const [product] = await withPrices(rows, caller.livemode);
+    return NextResponse.json(product);
+  },
+);
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, livemode } = ctx;
+export const PATCH = apiRoute<{ id: string }>(
+  { allowKey: true },
+  async (request, caller, { id }) => {
+    const body = await readJsonBody(request);
+    if (!body.ok) return body.response;
+    const parsed = parseWith(updateProductSchema, body.data);
+    if (!parsed.ok) return parsed.response;
+    if (!isUuid(id)) return notFound();
+    const { prices, ...data } = parsed.data;
 
-  const { id } = await params;
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(products)
+        .where(oneProduct(id, caller))
+        .for("update");
+      if (!existing) return notFound();
 
-  const [updated] = await db
-    .update(products)
-    .set({ isActive: false })
-    .where(and(eq(products.id, id), orgScope(products, { organizationId, livemode })))
-    .returning();
+      const sent = Object.fromEntries(
+        Object.entries(data).filter(([, value]) => value !== undefined),
+      ) as Partial<typeof products.$inferInsert>;
+      const next = { ...existing, ...sent };
+      if (next.type === "one_time") next.billingInterval = null;
 
-  if (!updated) {
-    return apiError("not_found", "Not found", 404);
-  }
+      const activePrices =
+        prices ??
+        (await tx
+          .select()
+          .from(productPrices)
+          .where(and(eq(productPrices.productId, id), eq(productPrices.isActive, true))));
+      // Untouched prices only matter when the product now has a trial they
+      // cannot be used with; an old price must not block a new name.
+      const pricesMatter = prices || (hasTrial(next) && !hasTrial(existing));
+      const refused =
+        checkProduct(next) ??
+        (pricesMatter ? checkPrices(activePrices, next, existing.livemode) : null);
+      if (refused) return refused;
 
+      const [row] = await tx
+        .update(products)
+        .set({
+          ...sent,
+          billingInterval: next.billingInterval,
+          // A trial is given once per email address, so it has to be asked for.
+          checkoutFields: hasTrial(next)
+            ? { ...next.checkoutFields, email: true }
+            : next.checkoutFields,
+        })
+        .where(eq(products.id, id))
+        .returning();
+
+      if (prices) {
+        await tx
+          .update(productPrices)
+          .set({ isActive: false })
+          .where(eq(productPrices.productId, id));
+      }
+      if (prices && prices.length > 0) {
+        await tx
+          .insert(productPrices)
+          .values(
+            prices.map((price) => ({
+              productId: id,
+              livemode: existing.livemode,
+              networkKey: price.networkKey,
+              tokenSymbol: price.tokenSymbol,
+              amount: BigInt(price.amount),
+              isActive: true,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [
+              productPrices.productId,
+              productPrices.networkKey,
+              productPrices.tokenSymbol,
+            ],
+            set: {
+              amount: sql`excluded.amount`,
+              isActive: sql`excluded.is_active`,
+              updatedAt: new Date(),
+            },
+          });
+      }
+      return row;
+    });
+
+    if (result instanceof Response) return result;
+    audit(request, caller, "product.updated", id, result.name);
+    return NextResponse.json(result);
+  },
+);
+
+export const DELETE = apiRoute<{ id: string }>({}, async (request, caller, { id }) => {
+  const [archived] = isUuid(id)
+    ? await db
+        .update(products)
+        .set({ isActive: false })
+        .where(oneProduct(id, caller))
+        .returning()
+    : [];
+  if (!archived) return notFound();
+  audit(request, caller, "product.archived", id, archived.name);
   return NextResponse.json({ success: true });
-}
+});
