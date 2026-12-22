@@ -1095,6 +1095,25 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     expect((await pay(await change(third), buyer)).code).toBe("duplicate_subscription");
   });
 
+  it("lets one wallet pay a plan for two customers of the merchant, once each", async () => {
+    const { id: productId } = await makeProduct(team, PLAN);
+    const wallet = newBuyer();
+    const names = [`a_${randomUUID()}`, `b_${randomUUID()}`];
+    const buy = async (customerId: string | null, values = {}) =>
+      (await pay(await makePlan({ productId, customerId, ...values }), wallet)).code ?? "sent";
+    // On its way for the first one, and recorded for them.
+    expect(await buy(names[0])).toBe("sent");
+    expect(await buy(names[0])).toBe("duplicate_subscription");
+    const first = await makeCustomer(team, { customerId: names[0], walletAddress: null });
+    await makeOld(productId, first.id, wallet);
+    expect(await buy(names[1])).toBe("sent");
+    expect(await buy(names[1])).toBe("duplicate_subscription");
+    // Nobody vouches for the name in a public checkout, so there the wallet counts.
+    const old = await makePlan({ productId, status: "expired" });
+    expect(await buy(`c_${randomUUID()}`, { restartedFrom: old.id })).toBe("duplicate_subscription");
+    expect(await buy(null)).toBe("duplicate_subscription");
+  });
+
   it("lets a past_due customer buy again, but not an active one", async () => {
     const { id: productId } = await makeProduct(team, PLAN);
     const buyer = newBuyer();

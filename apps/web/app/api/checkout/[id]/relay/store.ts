@@ -10,6 +10,7 @@ import {
   subscriptions,
   type CheckoutSession,
 } from "@paylix/db/schema";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { orgScope } from "@/lib/org-scope";
 import { paidThroughLink } from "@/lib/payment-links";
@@ -105,6 +106,7 @@ export async function requireNoSubscription(
     customerIdentifier: session.customerId,
     buyerEmail: null,
     intent: "subscription",
+    namedByMerchant: !!session.customerId && !isPublicCheckout(session),
     replaces: session.replacesSubscriptionId,
     reader: tx,
   });

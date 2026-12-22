@@ -19,6 +19,11 @@ interface PlanBuyer {
   productId: string;
   buyerWallet: string;
   customerIdentifier: string | null;
+  /**
+   * The merchant's own checkout names the customer. Then one wallet may pay for
+   * several, and it counts only for what is this customer's as well.
+   */
+  namedByMerchant?: boolean;
 }
 
 type Reader = Pick<typeof db, "select">;
@@ -46,7 +51,8 @@ async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]
   return sent
     .filter(
       (checkout) =>
-        buyerOf(checkout.raw) === buyer.buyerWallet.toLowerCase() ||
+        (buyerOf(checkout.raw) === buyer.buyerWallet.toLowerCase() &&
+          (!buyer.namedByMerchant || checkout.customerId === buyer.customerIdentifier)) ||
         // Who opens a public checkout in somebody's name is not them.
         (buyer.customerIdentifier !== null &&
           checkout.customerId === buyer.customerIdentifier &&
@@ -84,6 +90,7 @@ export async function checkExistingSubscription(
     buyerEmail,
     intent,
     replaces,
+    namedByMerchant = false,
     reader = db,
   } = args;
 
@@ -108,6 +115,8 @@ export async function checkExistingSubscription(
       .limit(1);
     matchedCustomer = c ?? null;
   }
+  // A customer the merchant has not sent before has nothing yet.
+  if (namedByMerchant && !matchedCustomer) return { exists: false };
 
   const conditions: SQL[] = [];
 
@@ -174,7 +183,12 @@ export async function checkExistingSubscription(
         eq(subscriptions.productId, productId),
         statusFilter,
         or(
-          sql`lower(${subscriptions.subscriberAddress}) = lower(${buyerWallet})`,
+          and(
+            sql`lower(${subscriptions.subscriberAddress}) = lower(${buyerWallet})`,
+            namedByMerchant && matchedCustomer
+              ? eq(subscriptions.customerId, matchedCustomer.id)
+              : undefined,
+          ),
           conditions.length > 0 ? and(or(...conditions), not(startedByAnybody)) : undefined,
         ),
       ),

@@ -1,6 +1,7 @@
 import { intervalToSeconds } from "@paylix/config/billing-intervals";
 import { getToken, type NetworkKey } from "@paylix/config/networks";
 import { createDb } from "@paylix/db/client";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import {
   type CheckoutSession,
   checkoutSessions,
@@ -879,8 +880,9 @@ async function subscriptionTax(tx: Tx, row: Subscription, known?: CheckoutSessio
 /**
  * A customer whose renewal or trial conversion failed may buy the same product
  * again. The old subscription must then end, or both are charged once the
- * wallet is refilled. The wallet that paid for the old one shows whose it is,
- * also when anybody could have named the customer.
+ * wallet is refilled. Where anybody could have named the customer, the wallet
+ * that paid for the old one shows whose it is. The merchant's own checkout goes
+ * by the customer: one wallet may pay for several.
  */
 const unpaidOf = (
   session: CheckoutSession | undefined,
@@ -891,7 +893,12 @@ const unpaidOf = (
   and(
     eq(subscriptions.productId, productId),
     or(
-      sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})`,
+      and(
+        sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})`,
+        session && isPublicCheckout(session)
+          ? undefined
+          : eq(subscriptions.customerId, customer.id),
+      ),
       isTheirSession(session, customer, wallet)
         ? eq(subscriptions.customerId, customer.id)
         : undefined,

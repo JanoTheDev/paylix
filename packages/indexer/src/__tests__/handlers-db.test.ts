@@ -869,6 +869,20 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
     expect((await reloadSubscription(old.id)).cancelRequestedAt).toBeInstanceOf(Date);
   });
 
+  it("keeps two customers of the merchant apart when one wallet pays for both", async () => {
+    const wallet = hex(20);
+    const buy = async (customerId: string) => {
+      const session = await makeSession(team, { type: "subscription", customerId });
+      expect(await handleEvent(creationFor(session, { subscriber: wallet }))).toEqual({ done: true });
+      return reloadSubscription((await reloadSession(session.id)).subscriptionId!);
+    };
+    const a = await buy(`cust_${hex(6)}`);
+    await db.update(subscriptions).set({ status: "past_due" }).where(eq(subscriptions.id, a.id));
+    const b = await buy(`cust_${hex(6)}`);
+    expect(b.replacesSubscriptionId).toBeNull();
+    expect((await reloadSubscription(a.id)).cancelRequestedAt).toBeNull();
+  });
+
   describe("a checkout that replaces a subscription", () => {
     it("ends exactly that one, also of another product, and says why", async () => {
       const old = await makeSubscription(team, { status: "past_due", productId: team.product.id });
