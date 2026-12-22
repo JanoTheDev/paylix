@@ -1,0 +1,678 @@
+/** The relay route against a real Postgres and a chain node that misbehaves on demand. */
+import { randomInt, randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import {
+  getAddress,
+  type Hex,
+  keccak256,
+  parseTransaction,
+  stringToBytes,
+  toFunctionSelector,
+} from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { releaseRelay } from "@paylix/db/relay-state";
+import { withRelayerNonce } from "@paylix/db/relayer-queue";
+import {
+  checkoutSessions,
+  couponRedemptions,
+  coupons,
+  customers,
+  paymentLinks,
+  subscriptions,
+  webhookDeliveries,
+  webhooks,
+} from "@paylix/db/schema";
+import { startNode } from "./relay-node";
+import { call, db, makeCustomer, makeProduct, makeTeam, TEST_DB, type Team } from "./setup";
+
+const node = await startNode();
+const VAULT = "0x0000000000000000000000000000000000000789" as const;
+const MANAGER = "0x0000000000000000000000000000000000000123" as const;
+const USDC = "0x0000000000000000000000000000000000000456" as const;
+const MERCHANT = getAddress("0x00000000000000000000000000000000000000aa");
+const DAY = 86_400;
+Object.assign(process.env, {
+  NEXT_PUBLIC_NETWORK: "base-sepolia",
+  NEXT_PUBLIC_MOCK_USDC_ADDRESS: USDC,
+  BASE_SEPOLIA_RPC_URL: node.url,
+  BASE_SEPOLIA_PAYMENT_VAULT: VAULT,
+  BASE_SEPOLIA_SUBSCRIPTION_MANAGER: MANAGER,
+  RELAYER_PRIVATE_KEY: generatePrivateKey(),
+});
+
+const { POST } = await import("@/app/api/checkout/[id]/relay/route");
+const { settleRelay } = await import("@/lib/relayer");
+const typed = await import("@/lib/typed-data");
+const { clearContractVersionCache } = await import("@/lib/contract-version");
+const { clearPlatformFeeCache } = await import("@/app/api/_shared/platform-fee");
+const { __clearAllBuckets } = await import("@/lib/rate-limit");
+
+type Session = typeof checkoutSessions.$inferSelect;
+let team: Team;
+
+const newBuyer = () => privateKeyToAccount(generatePrivateKey());
+type Buyer = ReturnType<typeof newBuyer>;
+
+async function makeSession(
+  values: Partial<typeof checkoutSessions.$inferInsert> = {},
+  product: Parameters<typeof makeProduct>[1] = {},
+): Promise<Session> {
+  const { id: productId } = values.productId
+    ? { id: values.productId }
+    : await makeProduct(team, product);
+  const [session] = await db
+    .insert(checkoutSessions)
+    .values({
+      organizationId: team.id,
+      livemode: false,
+      productId,
+      merchantWallet: MERCHANT,
+      amount: 10_000_000n,
+      subtotalAmount: 10_000_000n,
+      networkKey: "base-sepolia",
+      tokenSymbol: "USDC",
+      maxFeeBps: 50,
+      expiresAt: new Date(Date.now() + 30 * 60_000),
+      ...values,
+    })
+    .returning();
+  return session;
+}
+
+const PLAN = { type: "subscription", billingInterval: "monthly" } as const;
+const TRIAL = { ...PLAN, trialDays: 14 } as const;
+const makePlan = (values: Parameters<typeof makeSession>[0] = {}, product: object = PLAN) =>
+  makeSession({ type: "subscription", buyerEmail: `${randomUUID()}@shop.test`, ...values }, product);
+
+/** Signs as the page does; `change` signs something else than the checkout says. */
+async function sign(
+  session: Session,
+  buyer: Buyer,
+  change: Record<string, unknown> = {},
+  discount?: { amount: bigint; cycles: bigint },
+) {
+  const plan = session.type === "subscription";
+  const amount = session.amount + (discount?.amount ?? 0n);
+  const terms = {
+    chainId: 84532,
+    contract: plan ? MANAGER : VAULT,
+    settlement: "eip2612" as const,
+    buyer: buyer.address,
+    token: USDC,
+    merchant: MERCHANT,
+    amount,
+    ...typed.sessionHashes(session),
+    maxFeeBps: 50n,
+    nonce: typed.sessionIntentNonce(session.id),
+    deadline: typed.paymentDeadline(),
+    interval: BigInt(30 * DAY),
+    permitValue: plan ? amount * 1000n : amount,
+    ...change,
+  };
+  const message = !plan
+    ? typed.paymentIntent(terms)
+    : discount
+      ? typed.discountedSubscriptionIntent({ ...terms, discount })
+      : typed.subscriptionIntent(terms);
+  return {
+    buyer: buyer.address,
+    deadline: terms.deadline.toString(),
+    permitValue: terms.permitValue.toString(),
+    v: 27,
+    r: `0x${"1".repeat(64)}`,
+    s: `0x${"2".repeat(64)}`,
+    intentSignature: await buyer.signTypedData(message as never),
+    networkKey: "base-sepolia",
+    tokenSymbol: "USDC",
+  };
+}
+
+const trialEnd = (days = 14) => new Date(Date.now() + days * DAY * 1000);
+const signTrial = (session: Session, buyer: Buyer, change = {}) =>
+  sign(session, buyer, { deadline: typed.trialDeadline(trialEnd()), ...change });
+
+async function relay(session: { id: string }, body: unknown) {
+  __clearAllBuckets();
+  // Every buyer has an address of their own, as behind the proxy.
+  const ip = `10.0.${randomInt(256)}.${randomInt(256)}`;
+  const response = await call(POST, {
+    params: { id: session.id },
+    body,
+    headers: { "x-forwarded-for": ip },
+  });
+  const text = await response.text();
+  // Whatever happens, the RPC address with its key stays inside.
+  expect(text).not.toMatch(/secret-rpc-key|127\.0\.0\.1/);
+  return { status: response.status, code: undefined, ...flat(JSON.parse(text)) };
+}
+const flat = (body: { error?: { code: string } }) =>
+  ({ ...body, code: body.error?.code }) as {
+    code?: string;
+    txHash?: Hex;
+    trial?: boolean;
+    subscriptionId?: string;
+    portalToken?: string | null;
+    customerUuid?: string | null;
+  };
+
+async function pay(session: Session, buyer = newBuyer(), extra = {}) {
+  return relay(session, { ...(await sign(session, buyer)), ...extra });
+}
+
+const reload = async ({ id }: { id: string }) =>
+  (await db.select().from(checkoutSessions).where(eq(checkoutSessions.id, id)))[0];
+const uses = async (id: string) =>
+  (await db.select().from(coupons).where(eq(coupons.id, id)))[0].redemptionCount;
+
+async function makeCoupon(values: Partial<typeof coupons.$inferInsert> = {}) {
+  const [row] = await db
+    .insert(coupons)
+    .values({
+      organizationId: team.id,
+      livemode: false,
+      code: randomUUID(),
+      type: "percent",
+      percentOff: 10,
+      duration: "forever",
+      ...values,
+    })
+    .returning();
+  return row;
+}
+
+describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
+  beforeAll(async () => {
+    team = await makeTeam();
+  });
+  beforeEach(() => {
+    node.reset();
+    clearPlatformFeeCache();
+  });
+  afterAll(() => node.close());
+
+  describe("payment", () => {
+    it("sends exactly what the checkout says and stores the hash", async () => {
+      const session = await makeSession();
+      const buyer = newBuyer();
+      const { status, txHash } = await pay(session, buyer);
+      expect(status).toBe(200);
+
+      const stored = await reload(session);
+      expect(stored).toMatchObject({ status: "relaying", relayTxHash: txHash, relayInFlightAt: null });
+      expect(keccak256(stored.relayRawTx as Hex)).toBe(txHash);
+
+      const { functionName, args } = node.call(txHash!);
+      expect(functionName).toBe("createPaymentWithPermit");
+      expect(args![0]).toMatchObject({
+        buyer: buyer.address,
+        token: "0x0000000000000000000000000000000000000456",
+        merchant: MERCHANT,
+        amount: 10_000_000n,
+        customerId: keccak256(stringToBytes(session.id)),
+        maxFeeBps: 50n,
+      });
+      expect((args![2] as string).length).toBe(2 + 97 * 2);
+    });
+
+    it("refuses a signature over other terms before asking the network", async () => {
+      const session = await makeSession();
+      const buyer = newBuyer();
+      for (const change of [
+        { amount: 1n },
+        { merchant: buyer.address },
+        { token: buyer.address },
+        { chainId: 1 },
+        { nonce: 1n },
+        { customerId: keccak256("0x01") },
+        { contract: MANAGER },
+      ]) {
+        const answer = await relay(session, await sign(session, buyer, change));
+        expect(answer).toMatchObject({ status: 400, code: "invalid_signature" });
+      }
+      const stranger = { ...(await sign(session, buyer)), buyer: newBuyer().address };
+      expect((await relay(session, stranger)).code).toBe("invalid_signature");
+      expect(node.attempts).toBe(0);
+      expect(await reload(session)).toMatchObject({ relayTxHash: null, relayInFlightAt: null });
+    });
+
+    it("sends one transaction when two tabs pay at once", async () => {
+      const session = await makeSession();
+      const answers = await Promise.all([pay(session), pay(session), pay(session)]);
+      expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
+      expect(node.attempts).toBe(1);
+      const late = await pay(session);
+      expect(late).toMatchObject({ status: 409, code: "session_already_relayed" });
+      expect(late.txHash).toBe((await reload(session)).relayTxHash);
+    });
+
+    it("gives 12 buyers in the same second a nonce of their own", async () => {
+      const sessions = await Promise.all(Array.from({ length: 12 }, () => makeSession()));
+      const answers = await Promise.all(sessions.map((s) => pay(s)));
+      expect(answers.map((a) => a.status)).toEqual(Array(12).fill(200));
+      const nonces = answers.map((a) => node.sent.get(a.txHash!)!.nonce);
+      expect(new Set(nonces).size).toBe(12);
+    });
+
+    it("signs again when another program used the nonce", async () => {
+      const session = await makeSession();
+      const { txHash: before } = await pay(await makeSession());
+      const taken = node.sent.get(before!)!.nonce + 1;
+      node.takenNonces.add(taken);
+      node.attempts = 0;
+      const { status, txHash } = await pay(session);
+      expect(status).toBe(200);
+      expect(node.attempts).toBe(2);
+      expect(node.sent.get(txHash!)!.nonce).toBe(taken + 1);
+      expect((await reload(session)).relayTxHash).toBe(txHash);
+    });
+
+    it("keeps two processes apart", async () => {
+      const wallet = { chainId: 84532, address: newBuyer().address };
+      vi.resetModules();
+      const other = await import("@paylix/db/relayer-queue");
+      expect(other.withRelayerNonce).not.toBe(withRelayerNonce);
+      const used: number[] = [];
+      const send = async (nonce: number) => {
+        await new Promise((r) => setTimeout(r, 5));
+        used.push(nonce);
+      };
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) =>
+          (i % 2 ? other : { withRelayerNonce }).withRelayerNonce(db, wallet, async () => 7, send),
+        ),
+      );
+      expect(used).toEqual(Array.from({ length: 20 }, (_, i) => 7 + i));
+    });
+
+    it("never signs a second payment after a timeout", async () => {
+      const session = await makeSession();
+      node.mode = "silent";
+      const { status, txHash } = await pay(session);
+      expect(status).toBe(200);
+      expect(node.sent.has(txHash!)).toBe(true);
+      node.mode = "accept";
+      expect(await pay(session)).toMatchObject({ code: "session_already_relayed", txHash });
+      expect([...node.sent.keys()].filter((h) => h === txHash)).toHaveLength(1);
+    });
+
+    it("sends lost bytes again, the same ones", async () => {
+      const session = await makeSession();
+      node.mode = "lose";
+      const { txHash } = await pay(session);
+      expect(node.sent.has(txHash!)).toBe(false);
+      node.mode = "accept";
+      expect(await settleRelay(session.id)).toBe("pending");
+      expect(node.sent.has(txHash!)).toBe(true);
+      node.mine(txHash!);
+      expect(await settleRelay(session.id)).toBe("confirmed");
+    });
+
+    it("frees nothing while the chain cannot be read", async () => {
+      const session = await makeSession();
+      const { txHash } = await pay(session);
+      node.down = true;
+      expect(await settleRelay(session.id)).toBe("pending");
+      expect((await reload(session)).relayTxHash).toBe(txHash);
+    });
+
+    it("lets the buyer sign again after a revert", async () => {
+      const session = await makeSession();
+      const buyer = newBuyer();
+      const first = await pay(session, buyer);
+      node.mine(first.txHash!, false);
+      const second = await pay(session, buyer);
+      expect(second.status).toBe(200);
+      expect(second.txHash).not.toBe(first.txHash);
+    });
+
+    it("ends the lock once the signature is too old to land", async () => {
+      const session = await makeSession();
+      node.mode = "lose";
+      await pay(session);
+      await db
+        .update(checkoutSessions)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(checkoutSessions.id, session.id));
+      expect(await settleRelay(session.id)).toBe("pending");
+      node.time += 2 * 3600;
+      expect(await settleRelay(session.id)).toBe("dropped");
+      expect(await reload(session)).toMatchObject({ status: "expired", relayTxHash: null });
+    });
+
+    it("takes over a lock that died, but not a fresh one", async () => {
+      const session = await makeSession({ relayInFlightAt: new Date() });
+      expect((await pay(session)).code).toBe("relay_in_flight");
+      await db
+        .update(checkoutSessions)
+        .set({ relayInFlightAt: new Date(Date.now() - 61_000) })
+        .where(eq(checkoutSessions.id, session.id));
+      expect((await pay(session)).status).toBe(200);
+    });
+
+    it("answers with plain codes and frees the checkout when nothing was sent", async () => {
+      const cases: [string, number, () => void][] = [
+        ["insufficient_balance", 409, () => (node.balance = 1n)],
+        ["contracts_outdated", 503, () => (node.version = "")],
+        ["fee_above_signed_max", 409, () => (node.fee = 51n)],
+        ["gasless_unavailable", 503, () => (node.refuse = "Gasless paused")],
+        ["relay_failed", 502, () => (node.refuse = "Token not accepted")],
+        ["network_unreachable", 503, () => (node.down = true)],
+        ["gasless_unavailable", 503, () => (node.mode = "broke")],
+      ];
+      for (const [code, status, prepare] of cases) {
+        node.reset();
+        clearPlatformFeeCache();
+        clearContractVersionCache();
+        prepare();
+        const session = await makeSession();
+        expect(await pay(session)).toMatchObject({ code, status });
+        expect(await reload(session)).toMatchObject({ relayTxHash: null, relayInFlightAt: null });
+      }
+    });
+
+    it("refuses checkouts that cannot be paid", async () => {
+      const cases: [string, Parameters<typeof makeSession>[0]][] = [
+        ["session_expired", { expiresAt: new Date(Date.now() - 1000) }],
+        ["session_not_payable", { status: "completed" }],
+        ["payout_wallet_error", { merchantWallet: `0x${"0".repeat(40)}` }],
+        ["country_required", { collectCountry: true }],
+        ["fee_ceiling_missing", { maxFeeBps: null }],
+        ["currency_not_selected", { networkKey: null, tokenSymbol: null }],
+      ];
+      for (const [code, values] of cases) {
+        expect((await pay(await makeSession(values))).code).toBe(code);
+      }
+      expect((await relay({ id: "nope" }, await sign(await makeSession(), newBuyer()))).status).toBe(404);
+      expect(node.attempts).toBe(0);
+    });
+
+    it("refuses a wallet that already paid this checkout on chain", async () => {
+      const session = await makeSession();
+      const buyer = newBuyer();
+      const nonce = typed.sessionIntentNonce(session.id).toString(16).padStart(64, "0");
+      node.usedNonces.add(buyer.address.slice(2).toLowerCase().padStart(64, "0") + nonce);
+      expect((await pay(session, buyer)).code).toBe("session_already_relayed");
+      expect(node.attempts).toBe(0);
+    });
+
+    it("pays an abandoned checkout and counts a link's payments", async () => {
+      const { id: productId } = await makeProduct(team);
+      const [link] = await db
+        .insert(paymentLinks)
+        .values({ organizationId: team.id, livemode: false, productId, name: "x", maxRedemptions: 2 })
+        .returning();
+      const sessions = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          makeSession({ productId, paymentLinkId: link.id, status: "abandoned" }),
+        ),
+      );
+      const codes = (await Promise.all(sessions.map((s) => pay(s)))).map((a) => a.code ?? "paid");
+      expect(codes.filter((c) => c === "paid")).toHaveLength(2);
+      expect(codes.filter((c) => c === "link_exhausted")).toHaveLength(4);
+    });
+  });
+
+  describe("coupons", () => {
+    const withCoupon = (id: string) =>
+      makeSession({ appliedCouponId: id, amount: 9_000_000n, discountAmount: 1_000_000n, discountCents: 100 });
+
+    it("holds the limit with 20 buyers at once and tells the merchant", async () => {
+      const [hook] = await db
+        .insert(webhooks)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          url: "https://shop.test",
+          secret: "s",
+          events: ["coupon.redeemed"],
+        })
+        .returning();
+      const coupon = await makeCoupon({ maxRedemptions: 3 });
+      const sessions = await Promise.all(Array.from({ length: 20 }, () => withCoupon(coupon.id)));
+      const answers = await Promise.all(sessions.map((s) => pay(s)));
+      expect(answers.filter((a) => a.status === 200)).toHaveLength(3);
+      expect(answers.filter((a) => a.code === "coupon_exhausted")).toHaveLength(17);
+      expect(await uses(coupon.id)).toBe(3);
+      expect(node.attempts).toBe(3);
+      const events = await db
+        .select()
+        .from(webhookDeliveries)
+        .where(eq(webhookDeliveries.webhookId, hook.id));
+      expect(events).toHaveLength(3);
+    });
+
+    it("gives the use back once when the payment fails", async () => {
+      const coupon = await makeCoupon({ maxRedemptions: 1 });
+      const session = await withCoupon(coupon.id);
+      node.mode = "broke";
+      await pay(session);
+      expect(await uses(coupon.id)).toBe(0);
+
+      node.mode = "accept";
+      const { txHash } = await pay(session);
+      expect(await uses(coupon.id)).toBe(1);
+      node.mine(txHash!, false);
+      await Promise.all([settleRelay(session.id), settleRelay(session.id)]);
+      expect(await uses(coupon.id)).toBe(0);
+      expect(await db.transaction((tx) => releaseRelay(tx, session.id, txHash!))).toBe(false);
+      expect(
+        await db.select().from(couponRedemptions).where(eq(couponRedemptions.couponId, coupon.id)),
+      ).toHaveLength(0);
+    });
+
+    it("refuses a coupon that ended after it was applied", async () => {
+      for (const values of [{ isActive: false }, { redeemBy: new Date(Date.now() - 1000) }]) {
+        const coupon = await makeCoupon(values);
+        expect((await pay(await withCoupon(coupon.id))).code).toBe("coupon_exhausted");
+      }
+    });
+
+    it("sends a repeating coupon as full price and discount", async () => {
+      const coupon = await makeCoupon({ duration: "repeating", durationInCycles: 3 });
+      const session = await makePlan({ appliedCouponId: coupon.id, amount: 9_000_000n });
+      const discount = { amount: 1_000_000n, cycles: 3n };
+      const { status, txHash } = await relay(session, await sign(session, newBuyer(), {}, discount));
+      expect(status).toBe(200);
+      const { functionName, args } = node.call(txHash!);
+      expect(functionName).toBe("createSubscriptionWithPermitDiscount");
+      expect(args![0]).toMatchObject({
+        amount: 10_000_000n,
+        discountAmount: 1_000_000n,
+        discountCycles: 3n,
+      });
+    });
+  });
+
+  describe("trial", () => {
+    it("stores what was signed, charges nothing and puts the approval on chain", async () => {
+      const session = await makePlan({ metadata: { plan: "pro" }, taxAmount: 1_000_000n, taxRateBps: 1000 }, TRIAL);
+      const buyer = newBuyer();
+      const answer = await relay(session, await signTrial(session, buyer));
+      expect(answer).toMatchObject({ status: 200, trial: true });
+      expect(answer.portalToken).toBeTruthy();
+      const [row] = await db
+        .select()
+        .from(subscriptions)
+        .where(eq(subscriptions.id, answer.subscriptionId!));
+      expect(row).toMatchObject({
+        status: "trialing",
+        metadata: { plan: "pro" },
+        amount: 10_000_000n,
+        subtotalCents: 900,
+        taxCents: 100,
+      });
+      const { intent } = row.pendingPermitSignature!;
+      expect(intent.signature.length).toBe(2 + 97 * 2);
+      expect(BigInt(intent.nonce)).toBe(typed.sessionIntentNonce(session.id));
+      // Alive after the last retry, eleven days after the trial.
+      expect(intent.deadline).toBeGreaterThan(row.trialEndsAt!.getTime() / 1000 + 11 * DAY - 1);
+      expect(await reload(session)).toMatchObject({ status: "completed", subscriptionId: row.id });
+      expect(node.attempts).toBe(1);
+      const { to, data } = parseTransaction([...node.sent.values()].at(-1)!.raw as `0x02${string}`);
+      expect(to).toBe(USDC);
+      expect(data!.slice(0, 10)).toBe(toFunctionSelector("permit(address,address,uint256,uint256,uint8,bytes32,bytes32)"));
+    });
+
+    it("starts the trial although the approval could not be sent", async () => {
+      node.mode = "broke";
+      const session = await makePlan({}, TRIAL);
+      expect((await relay(session, await signTrial(session, newBuyer()))).trial).toBe(true);
+    });
+
+    it("asks for an email address, and not a throwaway one", async () => {
+      for (const [buyerEmail, code] of [
+        [null, "email_required"],
+        ["a@mailinator.com", "disposable_email"],
+      ]) {
+        const session = await makePlan({ buyerEmail }, TRIAL);
+        expect((await relay(session, await signTrial(session, newBuyer()))).code).toBe(code);
+        expect(await reload(session)).toMatchObject({ relayInFlightAt: null, status: "active" });
+      }
+    });
+
+    it("knows a buyer by customer id or email with another wallet", async () => {
+      const { id: productId } = await makeProduct(team, TRIAL);
+      const email = `${randomUUID()}@shop.test`;
+      const known = await makeCustomer(team, { walletAddress: null, email });
+      const first = await makePlan({ productId, customerId: known.customerId, buyerEmail: email });
+      expect((await relay(first, await signTrial(first, newBuyer()))).trial).toBe(true);
+      for (const values of [{ customerId: known.customerId }, { buyerEmail: email }]) {
+        const session = await makePlan({ productId, ...values });
+        const answer = await relay(session, await signTrial(session, newBuyer()));
+        expect(answer.code).toBe("trial_unavailable");
+      }
+      const other = await makePlan({ productId });
+      expect((await relay(other, await signTrial(other, newBuyer()))).trial).toBe(true);
+    });
+
+    it("gives a forger nothing: no row, no customer, no portal token", async () => {
+      const session = await makePlan({}, TRIAL);
+      const victim = newBuyer();
+      const forged = { ...(await signTrial(session, newBuyer())), buyer: victim.address };
+      expect(await relay(session, forged)).toMatchObject({ status: 400, code: "invalid_signature" });
+      node.permitValid = false;
+      const badPermit = await signTrial(session, victim);
+      expect((await relay(session, badPermit)).code).toBe("invalid_signature");
+      const rows = await db
+        .select()
+        .from(customers)
+        .where(eq(customers.customerId, `anon_${victim.address}`));
+      expect(rows).toHaveLength(0);
+      expect(await reload(session)).toMatchObject({ status: "active", relayInFlightAt: null });
+    });
+
+    it("gives no portal token for a customer whose wallet is another one", async () => {
+      const known = await makeCustomer(team, { walletAddress: newBuyer().address, email: "a@shop.test" });
+      const session = await makePlan({ customerId: known.customerId }, TRIAL);
+      const answer = await relay(session, await signTrial(session, newBuyer()));
+      expect(answer).toMatchObject({ status: 200, portalToken: null, customerUuid: null });
+    });
+
+    it("never turns a refused trial into a charge without a new press", async () => {
+      const email = `${randomUUID()}@shop.test`;
+      const { id: productId } = await makeProduct(team, TRIAL);
+      const first = await makePlan({ productId, buyerEmail: email });
+      expect((await relay(first, await signTrial(first, newBuyer()))).status).toBe(200);
+      await db.update(subscriptions).set({ status: "cancelled" }).where(eq(subscriptions.productId, productId));
+
+      const again = await makePlan({ productId, buyerEmail: email });
+      const buyer = newBuyer();
+      const trialSignature = await signTrial(again, buyer);
+      expect(await relay(again, trialSignature)).toMatchObject({ status: 409, code: "trial_unavailable" });
+      // Not even with the flag: that signature was given for a free trial.
+      const misused = await relay(again, { ...trialSignature, acceptPaid: true });
+      expect(misused.code).toBe("deadline_out_of_window");
+      // The one attempt is the first trial's approval.
+      expect(node.attempts).toBe(1);
+
+      const paid = await relay(again, { ...(await sign(again, buyer)), acceptPaid: true });
+      expect(paid.status).toBe(200);
+      expect(node.call(paid.txHash!).functionName).toBe("createSubscriptionWithPermit");
+    });
+
+    it("refuses a signature that ends before the trial does", async () => {
+      const session = await makePlan({}, TRIAL);
+      const answer = await pay(session);
+      expect(answer).toMatchObject({ status: 400, code: "trial_signature_too_short" });
+    });
+
+    it("starts one trial when a buyer opens five checkouts", async () => {
+      const { id: productId } = await makeProduct(team, TRIAL);
+      const buyer = newBuyer();
+      const sessions = await Promise.all(Array.from({ length: 5 }, () => makePlan({ productId })));
+      const answers = await Promise.all(
+        sessions.map(async (s) => relay(s, await signTrial(s, buyer))),
+      );
+      expect(answers.filter((a) => a.trial)).toHaveLength(1);
+      expect(answers.filter((a) => a.code === "trial_unavailable")).toHaveLength(4);
+    });
+
+    it("counts a coupon and keeps the discount for the first charge", async () => {
+      const coupon = await makeCoupon({ duration: "once", maxRedemptions: 1 });
+      const session = await makePlan({ appliedCouponId: coupon.id, amount: 9_000_000n }, TRIAL);
+      const body = await sign(
+        session,
+        newBuyer(),
+        { deadline: typed.trialDeadline(trialEnd()) },
+        { amount: 1_000_000n, cycles: 1n },
+      );
+      const { subscriptionId } = await relay(session, body);
+      const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, subscriptionId!));
+      expect(row.pendingPermitSignature!.intent).toMatchObject({
+        amount: "10000000",
+        discountAmount: "1000000",
+        discountCycles: 1,
+      });
+      expect(await uses(coupon.id)).toBe(1);
+    });
+  });
+
+  it("offers a trial only where one can start", async () => {
+    const { GET } = await import("@/app/api/checkout/[id]/trial-eligibility/route");
+    const ask = async (session: Session) => {
+      const path = `/api/x?buyer=${newBuyer().address}`;
+      return (await call(GET, { params: { id: session.id }, path })).json();
+    };
+    expect(await ask(await makePlan({}, TRIAL))).toEqual({ eligible: true, productHasTrial: true });
+    expect(await ask(await makePlan())).toEqual({ eligible: false, productHasTrial: false });
+    const other = await makePlan({ networkKey: "ethereum", tokenSymbol: "USDT" }, TRIAL);
+    expect(await ask(other)).toMatchObject({ eligible: false, reason: "token_not_supported" });
+  });
+
+  it("stops one visitor after ten tries a minute", async () => {
+    __clearAllBuckets();
+    const session = await makeSession();
+    const headers = { "x-forwarded-for": "10.9.9.9" };
+    const tries = [];
+    for (let i = 0; i < 11; i++) {
+      tries.push(await call(POST, { params: { id: session.id }, body: {}, headers }));
+    }
+    expect(tries.map((t) => t.status)).toEqual([...Array(10).fill(400), 429]);
+    expect(Number(tries[10].headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("lets a past_due customer buy again, but not an active one", async () => {
+    const { id: productId } = await makeProduct(team, PLAN);
+    const buyer = newBuyer();
+    const customer = await makeCustomer(team, { walletAddress: buyer.address });
+    const [old] = await db
+      .insert(subscriptions)
+      .values({
+        productId,
+        organizationId: team.id,
+        livemode: false,
+        customerId: customer.id,
+        subscriberAddress: buyer.address,
+        contractAddress: MANAGER,
+        networkKey: "base-sepolia",
+        tokenSymbol: "USDC",
+        status: "active",
+      })
+      .returning();
+    const session = await makePlan({ productId });
+    expect((await pay(session, buyer)).code).toBe("duplicate_subscription");
+    await db.update(subscriptions).set({ status: "past_due" }).where(eq(subscriptions.id, old.id));
+    expect((await pay(session, buyer)).status).toBe(200);
+  });
+});
