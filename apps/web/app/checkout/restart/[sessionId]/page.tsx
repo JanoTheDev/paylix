@@ -1,14 +1,31 @@
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { RotateCcw, XCircle } from "lucide-react";
-import { checkoutSessions, products } from "@paylix/db/schema";
+import { checkoutSessions } from "@paylix/db/schema";
 import { db } from "@/lib/db";
+import { isUuid } from "@/app/api/_shared/pagination";
 import { classifyRestart } from "@/lib/checkout-restart";
+import { checkoutPath, createCheckoutSession } from "@/lib/checkout-sessions";
+import { isHttpUrl } from "@/lib/http-url";
 import { Button } from "@/components/ui/button";
 
 interface RestartPageProps {
   params: Promise<{ sessionId: string }>;
+  searchParams: Promise<{ problem?: string }>;
 }
+
+const SESSION_TTL_MS = 30 * 60 * 1000;
+const RESTART_COOKIE = "paylix_restart";
+
+/** Reasons a new checkout could not be made, in the buyer's words. */
+const PROBLEMS: Record<string, string> = {
+  link_exhausted: "This payment link has been paid as often as it can be.",
+  invalid_state: "This bill is no longer open.",
+  fee_unavailable: "The payment network did not answer. Please try again in a moment.",
+};
+const DEFAULT_PROBLEM =
+  "This product can't be bought right now. Please contact the merchant.";
 
 function NotFoundCard() {
   return (
@@ -38,7 +55,7 @@ async function createRestartSession(formData: FormData) {
   const sessionId = String(formData.get("sessionId") ?? "");
   // Render the not-found boundary rather than returning silently — a form
   // submit that appears to do nothing is worse than an explicit dead end.
-  if (!sessionId) notFound();
+  if (!isUuid(sessionId)) notFound();
 
   const [session] = await db
     .select()
@@ -57,64 +74,71 @@ async function createRestartSession(formData: FormData) {
   // the render and the click.
   if (action === "reuse") redirect(`/checkout/${sessionId}`);
 
-  // Cheap idempotency: if this buyer already restarted in the last 15 minutes
-  // and that clone is still live, hand back the same session instead of
-  // minting another row per click.
-  const recentCutoff = new Date(now.getTime() - 15 * 60 * 1000);
-  const [existing] = await db
-    .select({ id: checkoutSessions.id })
-    .from(checkoutSessions)
-    .where(
-      and(
-        eq(checkoutSessions.organizationId, session.organizationId),
-        eq(checkoutSessions.livemode, session.livemode),
-        eq(checkoutSessions.productId, session.productId),
-        session.customerId
-          ? eq(checkoutSessions.customerId, session.customerId)
-          : isNull(checkoutSessions.customerId),
-        inArray(checkoutSessions.status, ["active", "awaiting_currency"]),
-        gt(checkoutSessions.createdAt, recentCutoff),
-        gt(checkoutSessions.expiresAt, now),
-      ),
-    )
-    .orderBy(desc(checkoutSessions.createdAt))
-    .limit(1);
+  // A second click gets the same new checkout, but only in the browser that made
+  // it: the old id is no secret, and the new link opens the buyer's checkout.
+  const jar = await cookies();
+  const mine = jar.get(RESTART_COOKIE)?.value;
+  const [existing] = mine
+    ? await db
+        .select({ id: checkoutSessions.id, clientSecret: checkoutSessions.clientSecret })
+        .from(checkoutSessions)
+        .where(
+          and(
+            eq(checkoutSessions.clientSecret, mine),
+            eq(checkoutSessions.restartedFrom, session.id),
+            inArray(checkoutSessions.status, ["active", "viewed", "awaiting_currency"]),
+            isNull(checkoutSessions.relayTxHash),
+            gt(checkoutSessions.expiresAt, now),
+          ),
+        )
+        .limit(1)
+    : [];
+  if (existing) redirect(checkoutPath(existing));
 
-  if (existing) redirect(`/checkout/${existing.id}`);
-
-  const [product] = await db
-    .select({ type: products.type })
-    .from(products)
-    .where(eq(products.id, session.productId))
-    .limit(1);
-
-  const [newSession] = await db
-    .insert(checkoutSessions)
-    .values({
+  // Today's price, wallet and fee. The coupon is checked again and dropped when
+  // it is used up; the buyer's details are not copied, because anybody with the
+  // old link can get here.
+  const restart = (currency: { networkKey: string; tokenSymbol: string } | null) =>
+    createCheckoutSession({
       organizationId: session.organizationId,
-      productId: session.productId,
-      customerId: session.customerId,
-      merchantWallet: session.merchantWallet,
-      amount: session.amount,
-      networkKey: session.networkKey,
-      tokenSymbol: session.tokenSymbol,
-      type: product?.type ?? session.type,
-      status: session.networkKey ? "active" : "awaiting_currency",
-      collectCountry: session.collectCountry,
-      collectTaxId: session.collectTaxId,
-      successUrl: session.successUrl,
-      cancelUrl: session.cancelUrl,
-      metadata: session.metadata ?? {},
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000),
       livemode: session.livemode,
-    })
-    .returning();
+      productId: session.productId,
+      currency,
+      ttlMs: SESSION_TTL_MS,
+      customerId: session.customerId,
+      quantity: session.quantity,
+      successUrl: session.successUrl && isHttpUrl(session.successUrl) ? session.successUrl : null,
+      cancelUrl: session.cancelUrl && isHttpUrl(session.cancelUrl) ? session.cancelUrl : null,
+      metadata: session.metadata ?? {},
+      couponId: session.appliedCouponId,
+      paymentLinkId: session.paymentLinkId,
+      paymentRequestId: session.paymentRequestId,
+      restartedFrom: session.id,
+    });
 
-  redirect(`/checkout/${newSession.id}`);
+  const { networkKey, tokenSymbol } = session;
+  let created = await restart(networkKey && tokenSymbol ? { networkKey, tokenSymbol } : null);
+  // The old currency may be gone while the product still sells in another.
+  if (!created.ok && networkKey && ["price_not_available", "network_unavailable"].includes(created.code)) {
+    created = await restart(null);
+  }
+  if (!created.ok) {
+    redirect(`/checkout/restart/${session.id}?problem=${created.code}`);
+  }
+  jar.set(RESTART_COOKIE, created.session.clientSecret, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: `/checkout/restart/${session.id}`,
+    maxAge: SESSION_TTL_MS / 1000,
+  });
+  redirect(checkoutPath(created.session));
 }
 
-export default async function RestartPage({ params }: RestartPageProps) {
+export default async function RestartPage({ params, searchParams }: RestartPageProps) {
   const { sessionId } = await params;
+  const { problem } = await searchParams;
+  if (!isUuid(sessionId)) return <NotFoundCard />;
 
   const [session] = await db
     .select({
@@ -157,6 +181,11 @@ export default async function RestartPage({ params }: RestartPageProps) {
         The original payment session is no longer active. We&apos;ll create a
         fresh one for the same product.
       </p>
+      {problem && (
+        <p role="alert" className="mt-4 text-sm text-destructive">
+          {Object.hasOwn(PROBLEMS, problem) ? PROBLEMS[problem] : DEFAULT_PROBLEM}
+        </p>
+      )}
       <form action={createRestartSession} className="mt-6">
         <input type="hidden" name="sessionId" value={sessionId} />
         <Button type="submit" size="lg" className="w-full">

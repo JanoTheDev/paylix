@@ -1,105 +1,94 @@
-import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
-import { paymentLinks, products } from "@paylix/db/schema";
-import { desc, eq, and } from "drizzle-orm";
-import { z } from "zod";
-import { resolveActiveOrg } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
-import { recordAudit } from "@/lib/audit";
+import { and, getTableColumns } from "drizzle-orm";
+import { paymentLinks } from "@paylix/db/schema";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
+import { createPaymentLinkSchema } from "@/lib/api-schemas/payment-links";
+import { recordAudit } from "@/lib/audit";
+import { checkLinkTarget } from "@/lib/checkout-sessions";
+import { db } from "@/lib/db";
 import { withIdempotency } from "@/lib/idempotency";
+import { orgScope } from "@/lib/org-scope";
+import { MAX_INT32, paidThroughLink, paymentLinkUrl } from "@/lib/payment-links";
 import { clientIp } from "../_shared/client-ip";
+import { parseJsonBody } from "../_shared/http";
+import { listResponse, pageOf, readPage } from "../_shared/pagination";
 
-const createSchema = z.object({
-  productId: z.string().uuid(),
-  name: z.string().min(1).max(100),
-  customerId: z.string().optional(),
-  networkKey: z.string().optional(),
-  tokenSymbol: z.string().optional(),
-  maxRedemptions: z.number().int().min(1).optional(),
-  metadata: z.record(z.string()).optional(),
+export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
+  const scope = orgScope(paymentLinks, caller);
+  const page = await readPage(request, paymentLinks, scope);
+  if (!page.ok) return page.response;
+  const found = await db
+    .select({ ...getTableColumns(paymentLinks), redemptionCount: paidThroughLink })
+    .from(paymentLinks)
+    .where(and(scope, page.value.where))
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const { rows, hasMore } = pageOf(found, page.value);
+  return listResponse(
+    rows.map((row) => ({ ...row, url: paymentLinkUrl(row.id) })),
+    hasMore,
+  );
 });
 
-export async function GET() {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, livemode } = ctx;
-
-  const rows = await db
-    .select()
-    .from(paymentLinks)
-    .where(orgScope(paymentLinks, { organizationId, livemode }))
-    .orderBy(desc(paymentLinks.createdAt));
-
-  return NextResponse.json(rows);
-}
-
-export async function POST(request: Request) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
-
-  return withIdempotency(request, organizationId, async (rawBody) => {
-    let body: unknown;
-    try {
-      body = JSON.parse(rawBody);
-    } catch {
-      return apiError("invalid_body", "Request body must be valid JSON.", 400);
-    }
-    const parsed = createSchema.safeParse(body);
+export const POST = apiRoute({ allowKey: true }, async (request, caller) =>
+  withIdempotency(request, caller, async (rawBody) => {
+    const { organizationId, livemode, userId } = caller;
+    const body = parseJsonBody(rawBody);
+    if (!body.ok) return body.response;
+    const parsed = createPaymentLinkSchema.safeParse(body.data);
     if (!parsed.success) {
       return apiError(
         "validation_failed",
         parsed.error.issues.map((i) => i.message).join("; "),
       );
     }
+    const { networkKey, tokenSymbol, ...data } = parsed.data;
+    if ((data.maxRedemptions ?? 0) > MAX_INT32) {
+      return apiError("validation_failed", "maxRedemptions is too large");
+    }
+    if (!networkKey !== !tokenSymbol) {
+      return apiError(
+        "invalid_request",
+        "networkKey and tokenSymbol must both be provided or both omitted",
+      );
+    }
 
-  const [product] = await db
-    .select()
-    .from(products)
-    .where(
-      and(
-        eq(products.id, parsed.data.productId),
-        orgScope(products, { organizationId, livemode }),
-      ),
-    )
-    .limit(1);
-  if (!product) return apiError("not_found", "Product not found", 404);
-  if (
-    (parsed.data.networkKey && !parsed.data.tokenSymbol) ||
-    (!parsed.data.networkKey && parsed.data.tokenSymbol)
-  ) {
-    return apiError(
-      "invalid_request",
-      "networkKey and tokenSymbol must both be provided or both omitted",
-    );
-  }
-
-  const [row] = await db
-    .insert(paymentLinks)
-    .values({
+    // A link nobody can pay must fail here, not in front of a buyer.
+    const target = await checkLinkTarget({
       organizationId,
-      productId: product.id,
-      name: parsed.data.name,
-      customerId: parsed.data.customerId ?? null,
-      networkKey: parsed.data.networkKey ?? null,
-      tokenSymbol: parsed.data.tokenSymbol ?? null,
-      maxRedemptions: parsed.data.maxRedemptions ?? null,
-      metadata: parsed.data.metadata ?? {},
       livemode,
-    })
-    .returning();
+      productId: data.productId,
+      currency: networkKey && tokenSymbol ? { networkKey, tokenSymbol } : null,
+    });
+    if (!target.ok) return apiError(target.code, target.message, target.status);
 
-  void recordAudit({
-    organizationId,
-    userId,
-    action: "payment_link.created",
-    resourceType: "payment_link",
-    resourceId: row.id,
-    details: { productId: product.id, name: row.name },
-    ipAddress: clientIp(request),
-  });
+    const [row] = await db
+      .insert(paymentLinks)
+      .values({
+        organizationId,
+        livemode,
+        productId: data.productId,
+        name: data.name,
+        customerId: data.customerId || null,
+        networkKey: networkKey ?? null,
+        tokenSymbol: tokenSymbol ?? null,
+        maxRedemptions: data.maxRedemptions ?? null,
+        metadata: data.metadata ?? {},
+      })
+      .returning();
 
-    return NextResponse.json(row, { status: 201 });
-  });
-}
+    void recordAudit({
+      organizationId,
+      userId,
+      apiKeyId: caller.apiKeyId,
+      action: "payment_link.created",
+      resourceType: "payment_link",
+      resourceId: row.id,
+      details: { productId: row.productId, name: row.name },
+      ipAddress: clientIp(request),
+      livemode,
+    });
+    return NextResponse.json({ ...row, url: paymentLinkUrl(row.id) }, { status: 201 });
+  }),
+);
