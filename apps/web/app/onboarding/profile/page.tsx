@@ -1,40 +1,65 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { OnboardingStepper } from "@/components/onboarding-stepper";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/error-message";
+
+const EMPTY = {
+  legalName: "",
+  supportEmail: "",
+  country: "",
+  addressLine1: "",
+  city: "",
+  postalCode: "",
+  taxId: "",
+};
 
 export default function ProfilePage() {
   const router = useRouter();
-  const [form, setForm] = useState({
-    legalName: "",
-    supportEmail: "",
-    country: "",
-    addressLine1: "",
-    city: "",
-    postalCode: "",
-    taxId: "",
-  });
+  const [form, setForm] = useState(EMPTY);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Coming back to this step must not empty what was saved. What was typed meanwhile wins.
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        const saved = body?.businessProfile;
+        if (!saved) return;
+        setForm((typed) => {
+          const merged = { ...typed };
+          for (const key of Object.keys(EMPTY) as (keyof typeof EMPTY)[]) {
+            merged[key] = typed[key] || saved[key] || "";
+          }
+          return merged;
+        });
+      })
+      .catch(() => {});
+  }, []);
 
   async function save() {
     setSubmitting(true);
     setError(null);
-    const res = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ businessProfile: form }),
-    });
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      setError(j.error ?? "Failed to save profile");
+    // An empty field here means "later", never "remove what is there".
+    const businessProfile = Object.fromEntries(Object.entries(form).filter(([, value]) => value.trim()));
+    try {
+      if (Object.keys(businessProfile).length > 0) {
+        const res = await fetch("/api/settings", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ businessProfile }),
+        });
+        if (!res.ok) throw await res.json().catch(() => null);
+      }
+      router.push("/onboarding/wallet");
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the profile. Please try again."));
       setSubmitting(false);
-      return;
     }
-    router.push("/onboarding/wallet");
   }
 
   return (
@@ -86,7 +111,7 @@ export default function ProfilePage() {
           <Label htmlFor="taxId">Tax ID (optional)</Label>
           <Input id="taxId" value={form.taxId} onChange={(e) => setForm({ ...form, taxId: e.target.value })} />
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-3">
           <Button type="submit" disabled={submitting}>
             {submitting ? "Saving…" : "Continue"}

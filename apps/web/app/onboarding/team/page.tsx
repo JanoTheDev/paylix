@@ -6,6 +6,7 @@ import { OnboardingStepper } from "@/components/onboarding-stepper";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/error-message";
 import { slugify } from "@/lib/slug";
 
 export default function CreateTeamPage() {
@@ -22,19 +23,15 @@ export default function CreateTeamPage() {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    const res = await authClient.organization.create({
-      name,
-      slug: effectiveSlug,
-    });
-    if (res.error) {
-      setError(res.error.message ?? "Could not create team");
+    try {
+      // The new team is the active one from here on.
+      const { error: failed } = await authClient.organization.create({ name, slug: effectiveSlug });
+      if (failed) throw failed;
+      router.push("/onboarding/profile");
+    } catch (err) {
+      setError(errorMessage(err, "Could not create the team. Please try again."));
       setSubmitting(false);
-      return;
     }
-    await authClient.organization.setActive({
-      organizationId: res.data!.id,
-    });
-    router.push("/onboarding/profile");
   }
 
   return (
@@ -73,8 +70,8 @@ export default function CreateTeamPage() {
             placeholder="acme"
           />
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <Button type="submit" disabled={submitting || !name}>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" disabled={submitting || !name.trim()}>
           {submitting ? "Creating…" : "Create team"}
         </Button>
       </form>
