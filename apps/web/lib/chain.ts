@@ -10,7 +10,6 @@ import {
   getActiveNetwork,
   type NetworkConfig,
   type NetworkKey,
-  type TokenConfig,
 } from "@paylix/config/networks";
 
 const network = getActiveNetwork();
@@ -20,27 +19,6 @@ export const NETWORK_KEY: NetworkKey = network.key;
 export const CHAIN_ID: number = network.chainId;
 export const CHAIN = network.viemChain;
 export const IS_MAINNET: boolean = network.environment === "mainnet";
-
-// The active network's default stablecoin. Every supported chain has a USDC
-// entry (bridged on BNB). Widened to TokenConfig so callers can read the
-// `address`/`addressEnvVar` XOR without the per-chain const narrowing.
-export const USDC_TOKEN: TokenConfig = network.tokens.USDC;
-
-// We DON'T use resolveTokenAddress() here even though it exists in the
-// registry. Reason: Next.js only statically inlines direct literal
-// `process.env.NEXT_PUBLIC_X` references in client bundles — dynamic
-// `process.env[variableName]` lookups (which is what resolveTokenAddress
-// does) get replaced with `undefined` at build time, so any client-side
-// caller crashes with "not set or zero address" at runtime.
-//
-// Instead, resolve here with explicit env var references that Next can
-// inline: canonical address if the token has one (mainnet USDC), otherwise
-// a hardcoded fallthrough to NEXT_PUBLIC_MOCK_USDC_ADDRESS (testnet).
-// When adding a new testnet network with its own MockUSDC env var, add a
-// branch here.
-export const USDC_ADDRESS: `0x${string}` = (USDC_TOKEN.address ??
-  process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS ??
-  "0x0000000000000000000000000000000000000000") as `0x${string}`;
 
 /**
  * Resolves a network config based on the caller's current mode.

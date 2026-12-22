@@ -22,7 +22,6 @@ COPY packages/mailer ./packages/mailer
 ARG NEXT_PUBLIC_NETWORK
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID
-ARG NEXT_PUBLIC_MOCK_USDC_ADDRESS
 ENV NEXT_TELEMETRY_DISABLED=1
 # The build loads modules that refuse to start without a database address and a
 # secret. It uses neither; the real ones come in when the container starts.

@@ -27,7 +27,6 @@ services:
         NEXT_PUBLIC_NETWORK: ${NEXT_PUBLIC_NETWORK:?set it in .env}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?set it in .env}
         NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID: ${NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID:?set it in .env}
-        NEXT_PUBLIC_MOCK_USDC_ADDRESS: ${NEXT_PUBLIC_MOCK_USDC_ADDRESS:-}
     # Only this machine: a proxy with HTTPS stands in front, see SELFHOST.md.
     ports:
       - "127.0.0.1:3000:3000"
@@ -52,7 +51,8 @@ services:
       start_period: 60s
 
   indexer:
-    image: paylix-indexer
+    # Named after the project, so a second copy on this machine keeps its own.
+    image: ${COMPOSE_PROJECT_NAME}-indexer
     build:
       context: .
       dockerfile: packages/indexer/Dockerfile
@@ -77,7 +77,7 @@ services:
 
   # Brings the database up to date and exits. Web and indexer wait for it.
   migrate:
-    image: paylix-indexer
+    image: ${COMPOSE_PROJECT_NAME}-indexer
     build:
       context: .
       dockerfile: packages/indexer/Dockerfile
