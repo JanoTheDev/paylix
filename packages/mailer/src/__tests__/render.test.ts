@@ -55,6 +55,14 @@ describe("renderString", () => {
     expect(renderString("{{a.b}} {{name}}", { "a.b": "X", name: "Y" })).toBe("X Y");
   });
 
+  it("escapes values in an HTML page, but not in plain text", () => {
+    const vars = { team: `<a href="https://evil.example">Win & more</a>` };
+    expect(renderString("<!doctype html><p>{{team}}</p>", vars)).toBe(
+      "<!doctype html><p>&lt;a href=&quot;https://evil.example&quot;&gt;Win &amp; more&lt;/a&gt;</p>",
+    );
+    expect(renderString("Join {{team}}", vars)).toBe(`Join ${vars.team}`);
+  });
+
   it("handles whitespace around key", () => {
     expect(renderString("{{ name }}", { name: "Ada" })).toBe("Ada");
   });

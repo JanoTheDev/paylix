@@ -5,6 +5,7 @@ function noopDriver(): MailDriver {
     async send() {
       return {
         ok: false,
+        notConfigured: true,
         error:
           "MAIL_DRIVER is not set. Emails will not be delivered. Configure MAIL_DRIVER=resend or MAIL_DRIVER=smtp.",
       };

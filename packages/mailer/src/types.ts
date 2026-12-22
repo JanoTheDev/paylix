@@ -10,6 +10,8 @@ interface BaseMailInput {
   to: string;
   from: string;
   subject: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
   attachments?: Attachment[];
 }
 
@@ -21,6 +23,8 @@ export interface SendMailResult {
   ok: boolean;
   id?: string;
   error?: string;
+  /** No mail server is set up, so trying again makes no sense. */
+  notConfigured?: true;
 }
 
 export interface MailDriver {

@@ -31,6 +31,24 @@ describe("resend driver", () => {
     expect(sendSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("passes the reply address and headers on", async () => {
+    await createResendDriver({ apiKey: "key" }).send({
+      to: "a@b.com",
+      from: "noreply@x.com",
+      replyTo: "shop@merchant.example",
+      headers: { "List-Unsubscribe": "<https://x.example/u>" },
+      subject: "Hi",
+      html: "<p>hi</p>",
+    });
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        from: "noreply@x.com",
+        replyTo: "shop@merchant.example",
+        headers: { "List-Unsubscribe": "<https://x.example/u>" },
+      }),
+    );
+  });
+
   it("returns error when resend errors", async () => {
     sendSpy.mockResolvedValueOnce({
       data: null,

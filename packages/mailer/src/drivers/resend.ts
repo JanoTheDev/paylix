@@ -21,6 +21,8 @@ export function createResendDriver(cfg: ResendConfig): MailDriver {
           from: input.from,
           to: input.to,
           subject: input.subject,
+          replyTo: input.replyTo,
+          headers: input.headers,
           html,
           text,
           attachments: input.attachments?.map((a) => ({

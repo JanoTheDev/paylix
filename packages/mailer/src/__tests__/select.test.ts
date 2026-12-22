@@ -28,6 +28,7 @@ describe("selectDriver", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/MAIL_DRIVER/);
+    expect(result.notConfigured).toBe(true);
   });
 
   it("selects resend when MAIL_DRIVER=resend", async () => {

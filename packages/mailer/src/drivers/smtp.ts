@@ -27,6 +27,10 @@ export function createSmtpDriver(cfg: SmtpConfig): MailDriver {
     // it unless the operator explicitly opts out. See IDX-37.
     requireTLS: secure ? undefined : (cfg.requireTls ?? true),
     auth: { user: cfg.user, pass: cfg.pass },
+    // The defaults wait minutes for a server that does not answer.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
   });
 
   return {
@@ -41,6 +45,8 @@ export function createSmtpDriver(cfg: SmtpConfig): MailDriver {
           from: input.from,
           to: input.to,
           subject: input.subject,
+          replyTo: input.replyTo,
+          headers: input.headers,
           html,
           text,
           attachments: input.attachments?.map((a) => ({
