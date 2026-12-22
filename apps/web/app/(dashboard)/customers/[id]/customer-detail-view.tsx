@@ -1,219 +1,163 @@
 "use client";
 
-import { useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Download } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
-  PageShell,
-  PageHeader,
-  Section,
+  col,
   DataTable,
   EmptyState,
-  KeyValueList,
-  CopyableField,
-  AddressText,
-  col,
+  PageHeader,
+  PageShell,
+  Section,
 } from "@/components/paykit";
-import { MetadataEditor } from "@/components/metadata-editor";
+import { PaymentDetailDrawer } from "@/components/payments/payment-detail-drawer";
 import { SubscriptionActionsMenu } from "@/components/subscriptions/subscription-actions-menu";
 import { TrialActionButton } from "@/components/subscriptions/trial-action-button";
-import { formatTrialRemaining } from "@/lib/format-trial";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
-import type { ColumnDef } from "@tanstack/react-table";
+import { send } from "@/lib/send";
+import { Field, FormDialog, ProductField, type ProductOption } from "../../form-dialog";
+import { type InvoiceRow, InvoiceTable } from "../../invoices/invoices-view";
+import PortalLinkButton from "../portal-link-button";
+import { CustomerPrivacy } from "./customer-privacy";
+import { CustomerProfile, type Profile } from "./customer-profile";
 
-type CustomerPaymentRow = {
+type PaymentRow = {
   id: string;
   amount: number;
-  fee: number;
+  refundedCents: number;
   status: string;
+  token: string;
+  networkKey: string;
   txHash: string | null;
   createdAt: Date;
-  productName: string | null;
+  productName: string;
 };
 
-type CustomerSubscriptionRow = {
+type SubscriptionRow = {
   id: string;
   status: string;
   createdAt: Date;
   nextChargeDate: Date | null;
   trialEndsAt: Date | null;
-  productName: string | null;
-  metadata: Record<string, string>;
-  pausedBy?: string | null;
+  isGift: boolean;
+  productName: string;
+  pausedBy: string | null;
+  cancelAtPeriodEnd: boolean;
 };
 
-type CustomerInvoiceRow = {
-  id: string;
-  number: string;
-  totalCents: number;
-  currency: string;
-  issuedAt: Date;
-  emailStatus: "pending" | "sent" | "failed" | "skipped";
-  hostedToken: string;
-};
-
-const paymentColumns = [
-  col.date<CustomerPaymentRow>("createdAt", "Date"),
-  col.text<CustomerPaymentRow>("productName", "Product"),
-  col.amount<CustomerPaymentRow>("amount", "Amount", { withBadge: true }),
-  col.amount<CustomerPaymentRow>("fee", "Fee"),
-  col.status<CustomerPaymentRow>("status", "Status", "payment"),
-  col.hash<CustomerPaymentRow>("txHash", "Tx Hash"),
+const paymentColumns: ColumnDef<PaymentRow, unknown>[] = [
+  col.date<PaymentRow>("createdAt", "Date"),
+  col.text<PaymentRow>("productName", "Product"),
+  col.amount<PaymentRow>("amount", "Amount", { withBadge: true, symbolKey: "token" }),
+  col.amount<PaymentRow>("refundedCents", "Refunded"),
+  col.status<PaymentRow>("status", "Status", "payment"),
+  col.hash<PaymentRow>("txHash", "Transaction", { networkKeyField: "networkKey" }),
 ];
 
-function money(cents: number, currency: string) {
-  return `${(cents / 100).toFixed(2)} ${currency}`;
-}
+const LIVE = ["active", "past_due", "paused", "trialing"];
 
-const statusVariant: Record<
-  CustomerInvoiceRow["emailStatus"],
-  "success" | "info" | "warning" | "destructive"
-> = {
-  sent: "success",
-  pending: "info",
-  skipped: "warning",
-  failed: "destructive",
-};
+const subscriptionColumns = (canManage: boolean): ColumnDef<SubscriptionRow, unknown>[] => [
+  {
+    accessorKey: "productName",
+    header: "Plan",
+    cell: ({ row: { original: s } }) => (
+      <span className="flex items-center gap-2">
+        {s.productName}
+        {s.isGift && <Badge variant="info">Gift</Badge>}
+      </span>
+    ),
+  },
+  col.status<SubscriptionRow>("status", "Status", "subscription"),
+  col.date<SubscriptionRow>("createdAt", "Started"),
+  {
+    id: "next",
+    header: "Next",
+    cell: ({ row: { original: s } }) => {
+      if (s.status === "trialing" && s.trialEndsAt) return `Trial ends ${formatDate(s.trialEndsAt)}`;
+      if (!LIVE.includes(s.status) || !s.nextChargeDate) return "—";
+      return `${s.isGift || s.cancelAtPeriodEnd ? "Ends" : "Charge on"} ${formatDate(s.nextChargeDate)}`;
+    },
+  },
+  col.actions<SubscriptionRow>((row) => {
+    if (row.status === "trialing" || row.status === "trial_conversion_failed") {
+      return (
+        <TrialActionButton
+          subscriptionId={row.id}
+          action={row.status === "trialing" ? "cancel" : "retry"}
+          productName={row.productName}
+          canManage={canManage}
+        />
+      );
+    }
+    if (row.status === "active" || row.status === "past_due" || row.status === "paused") {
+      return (
+        <SubscriptionActionsMenu
+          subscriptionId={row.id}
+          status={row.status}
+          productName={row.productName}
+          pausedBy={row.pausedBy}
+          isGift={row.isGift}
+          nextChargeDate={row.nextChargeDate}
+          cancelAtPeriodEnd={row.cancelAtPeriodEnd}
+          canManage={canManage}
+        />
+      );
+    }
+    return null;
+  }),
+];
 
-interface CustomerDetailViewProps {
-  customer: {
-    id: string;
-    name: string | null;
-    email: string | null;
-    phone: string | null;
-    walletAddress: string | null;
-    country: string | null;
-    taxId: string | null;
+interface Props {
+  customer: Profile & {
+    customerId: string;
     source: string;
+    createdAt: Date;
+    deletedAt: Date | null;
   };
-  metadata: Record<string, string>;
-  payments: CustomerPaymentRow[];
-  subscriptions: CustomerSubscriptionRow[];
-  invoices: CustomerInvoiceRow[];
+  payments: PaymentRow[];
+  subscriptions: SubscriptionRow[];
+  invoices: InvoiceRow[];
+  plans: ProductOption[];
+  /** How many rows of each kind were asked for. */
+  shown: number;
+  canManage: boolean;
 }
 
 export default function CustomerDetailView({
   customer,
-  metadata: initialMetadata,
   payments,
   subscriptions,
   invoices,
-}: CustomerDetailViewProps) {
+  plans,
+  shown,
+  canManage,
+}: Props) {
   const router = useRouter();
-  const [metadata, setMetadata] = useState<Record<string, string>>(
-    initialMetadata,
-  );
-  const [metadataDirty, setMetadataDirty] = useState(false);
-  const [savingMetadata, setSavingMetadata] = useState(false);
-  const [metadataError, setMetadataError] = useState<string>("");
+  const [paymentId, setPaymentId] = useState<string | null>(null);
+  const [giftOpen, setGiftOpen] = useState(false);
+  const deleted = customer.deletedAt !== null;
+  const name =
+    [customer.firstName, customer.lastName].filter(Boolean).join(" ") ||
+    customer.email ||
+    customer.customerId;
 
-  async function saveMetadata() {
-    setSavingMetadata(true);
-    setMetadataError("");
-    try {
-      const res = await fetch(`/api/customers/${customer.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ metadata }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        const message = data.error ?? "Failed to save metadata";
-        setMetadataError(message);
-        toast.error(message);
-        return;
-      }
-      setMetadataDirty(false);
-      toast.success("Customer metadata saved");
-      router.refresh();
-    } catch {
-      setMetadataError("Failed to save metadata");
-      toast.error("Failed to save metadata");
-    } finally {
-      setSavingMetadata(false);
-    }
-  }
-
-  const infoItems = [
-    { label: "Name", value: customer.name ?? "—" },
-    { label: "Email", value: customer.email ?? "—" },
-    { label: "Phone", value: customer.phone ?? "—" },
-    {
-      label: "Wallet",
-      value: customer.walletAddress ? (
-        <AddressText address={customer.walletAddress} link />
-      ) : (
-        "—"
-      ),
-    },
-    { label: "Country", value: customer.country ?? "—" },
-    { label: "Tax ID", value: customer.taxId ?? "—" },
-  ];
-
-  const subscriptionColumns = [
-    col.text<CustomerSubscriptionRow>("productName", "Plan"),
-    col.status<CustomerSubscriptionRow>("status", "Status", "subscription"),
-    col.date<CustomerSubscriptionRow>("createdAt", "Started"),
-    {
-      accessorKey: "nextChargeDate",
-      header: "Next Charge",
-      cell: ({ row }) => {
-        const r = row.original;
-        if (r.status === "trialing") {
-          return (
-            <span className="font-mono text-xs text-info">
-              {formatTrialRemaining(r.trialEndsAt)}
-            </span>
-          );
-        }
-        return (
-          <span className="text-foreground-muted">
-            {r.nextChargeDate ? formatDate(r.nextChargeDate) : "—"}
-          </span>
-        );
-      },
-    } satisfies ColumnDef<CustomerSubscriptionRow, unknown>,
-    col.actions<CustomerSubscriptionRow>((row) => {
-      if (row.status === "trialing") {
-        return (
-          <TrialActionButton
-            subscriptionId={row.id}
-            action="cancel"
-            productName={row.productName}
-          />
-        );
-      }
-      if (row.status === "trial_conversion_failed") {
-        return (
-          <TrialActionButton
-            subscriptionId={row.id}
-            action="retry"
-            productName={row.productName}
-          />
-        );
-      }
-      if (
-        row.status === "active" ||
-        row.status === "past_due" ||
-        row.status === "paused"
-      ) {
-        return (
-          <SubscriptionActionsMenu
-            subscriptionId={row.id}
-            status={row.status}
-            productName={row.productName}
-            pausedBy={row.pausedBy}
-          />
-        );
-      }
-      return <span className="text-foreground-dim">—</span>;
-    }),
-  ];
+  /** Says so when there may be more, and where. */
+  const more = (rows: unknown[], href?: string) =>
+    rows.length < shown ? undefined : href ? (
+      <Link href={href} className="text-sm text-foreground-muted hover:text-foreground">
+        Newest {shown}. See all
+      </Link>
+    ) : (
+      <span className="text-sm text-foreground-muted">Newest {shown}</span>
+    );
+  const search = encodeURIComponent(customer.customerId);
 
   return (
     <PageShell>
@@ -221,166 +165,95 @@ export default function CustomerDetailView({
         <Button variant="ghost" size="sm" asChild>
           <Link href="/customers">
             <ArrowLeft size={16} />
-            Back to Customers
+            Back to customers
           </Link>
         </Button>
       </div>
-
       <PageHeader
-        title={customer.name ?? "Customer"}
-        action={
-          customer.source === "manual" ? (
-            <Badge variant="info">Manually added</Badge>
-          ) : undefined
-        }
+        title={name}
+        description={`ID ${customer.customerId}, ${customer.source === "manual" ? "added by you" : "known"} since ${formatDate(customer.createdAt)}`}
+        action={!deleted && <PortalLinkButton customerUuid={customer.id} />}
       />
 
-      <Section title="Details">
-        <div className="rounded-lg border border-border bg-surface-1 p-6">
-          <KeyValueList items={infoItems} />
-          {customer.walletAddress && (
-            <div className="mt-6">
-              <CopyableField
-                label="Wallet Address"
-                value={customer.walletAddress}
-              />
-            </div>
-          )}
-          <div className="mt-6">
-            <MetadataEditor
-              value={metadata}
-              onChange={(next) => {
-                setMetadata(next);
-                setMetadataDirty(true);
-              }}
-              description="Arbitrary tags attached to this customer. Visible via the SDK."
-            />
-            {metadataError && (
-              <Alert variant="destructive" className="mt-3">
-                <AlertDescription>{metadataError}</AlertDescription>
-              </Alert>
-            )}
-            <div className="mt-3 flex items-center gap-3">
-              <Button
-                size="sm"
-                onClick={saveMetadata}
-                disabled={!metadataDirty || savingMetadata}
-              >
-                {savingMetadata ? "Saving…" : "Save metadata"}
-              </Button>
-            </div>
-          </div>
-        </div>
+      {deleted ? (
+        <Alert>
+          <AlertDescription>
+            This customer was deleted on {formatDate(customer.deletedAt as Date)}. Payments and
+            invoices stay for your books.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Section title="Profile">
+          <CustomerProfile customer={customer} />
+        </Section>
+      )}
+
+      <Section
+        title="Subscriptions"
+        action={
+          more(subscriptions) ??
+          (canManage && !deleted && plans.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => setGiftOpen(true)}>
+              Give a subscription
+            </Button>
+          ))
+        }
+      >
+        <DataTable
+          columns={subscriptionColumns(canManage)}
+          data={subscriptions}
+          emptyState={
+            <EmptyState title="No subscriptions" description="This customer never had one." />
+          }
+        />
       </Section>
 
-      <Section title="Payments">
+      <Section title="Payments" action={more(payments, `/payments?q=${search}`)}>
         <DataTable
           columns={paymentColumns}
           data={payments}
+          onRowClick={(row) => setPaymentId(row.id)}
           emptyState={
-            <EmptyState
-              title="No payments yet"
-              description="This customer hasn't paid you yet."
-            />
+            <EmptyState title="No payments" description="This customer has not paid you yet." />
           }
         />
       </Section>
 
-      {subscriptions.some((s) => s.status === "trialing") && (
-        <div className="rounded-lg border border-info/30 bg-info/5 p-4">
-          <p className="text-sm font-medium text-foreground">
-            Trial in progress
-          </p>
-          <p className="mt-1 font-mono text-xs text-foreground-muted">
-            {formatTrialRemaining(
-              subscriptions.find((s) => s.status === "trialing")?.trialEndsAt ??
-                null,
-            )}
-          </p>
-        </div>
+      <Section title="Invoices" action={more(invoices)}>
+        <InvoiceTable rows={invoices} emptyText="One is issued for every payment." />
+      </Section>
+
+      {canManage && (
+        <CustomerPrivacy
+          id={customer.id}
+          deleted={deleted}
+          charging={subscriptions
+            .filter((s) => LIVE.includes(s.status) && !s.isGift)
+            .map((s) => s.productName)}
+        />
       )}
 
-      <Section title="Subscriptions">
-        <DataTable
-          columns={subscriptionColumns}
-          data={subscriptions}
-          emptyState={
-            <EmptyState
-              title="No subscriptions"
-              description="This customer has no active or past subscriptions."
-            />
-          }
-        />
-      </Section>
-
-      <Section title="Invoices">
-        {invoices.length === 0 ? (
-          <EmptyState
-            title="No invoices yet"
-            description="Invoices appear automatically after every successful payment."
-          />
-        ) : (
-          <div className="overflow-hidden rounded-lg border border-border">
-            <table className="w-full text-sm">
-              <thead className="bg-surface-1">
-                <tr className="text-xs uppercase tracking-wide text-foreground-muted">
-                  <th className="px-4 py-2.5 text-left">Number</th>
-                  <th className="px-4 py-2.5 text-right">Total</th>
-                  <th className="px-4 py-2.5 text-left">Issued</th>
-                  <th className="px-4 py-2.5 text-left">Email</th>
-                  <th className="px-4 py-2.5 text-right">Downloads</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invoices.map((i) => (
-                  <tr
-                    key={i.id}
-                    className="border-t border-border/60 transition-colors hover:bg-surface-1"
-                  >
-                    <td className="px-4 py-2.5 font-mono">
-                      <Link
-                        href={`/invoices/${i.id}`}
-                        className="hover:text-accent"
-                      >
-                        {i.number}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono">
-                      {money(i.totalCents, i.currency)}
-                    </td>
-                    <td className="px-4 py-2.5 text-foreground-muted">
-                      {i.issuedAt.toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <Badge variant={statusVariant[i.emailStatus]}>
-                        {i.emailStatus}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center justify-end gap-3 text-xs">
-                        <a
-                          href={`/i/${i.hostedToken}/pdf`}
-                          className="inline-flex items-center gap-1 text-accent hover:underline"
-                        >
-                          <Download className="h-3 w-3" />
-                          Invoice
-                        </a>
-                        <a
-                          href={`/i/${i.hostedToken}/receipt`}
-                          className="inline-flex items-center gap-1 text-foreground-muted hover:text-foreground"
-                        >
-                          <Download className="h-3 w-3" />
-                          Receipt
-                        </a>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
+      <PaymentDetailDrawer paymentId={paymentId} onClose={() => setPaymentId(null)} />
+      <FormDialog
+        open={giftOpen}
+        onOpenChange={setGiftOpen}
+        title="Give a subscription"
+        description="The customer pays nothing. Your webhooks hear of it like of any new subscription."
+        submitLabel="Give"
+        onSubmit={async (read) => {
+          const until = read("until");
+          await send("POST", "/api/subscriptions/gift", {
+            productId: read("productId"),
+            customerId: customer.id,
+            ...(until ? { expiresAt: `${until}T23:59:59.999Z` } : {}),
+          });
+          toast.success("Subscription given");
+          router.refresh();
+        }}
+      >
+        <ProductField products={plans} />
+        <Field label="Last day (optional, UTC)" name="until" type="date" hint="Empty: it never ends." />
+      </FormDialog>
     </PageShell>
   );
 }
