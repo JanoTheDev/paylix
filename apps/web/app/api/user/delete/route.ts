@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { user, member } from "@paylix/db/schema";
+import { member, organization, user } from "@paylix/db/schema";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { apiError } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
+import { getDashboardLivemode } from "@/lib/request-mode";
 import { clientIp } from "../../_shared/client-ip";
 import { readJsonBody } from "../../_shared/http";
 
@@ -37,49 +38,63 @@ export async function POST(request: Request) {
     );
   }
 
-  // Refuse when the user is the sole owner of an organization: deleting them
-  // cascades their membership away and leaves the org with no administrator
-  // and no route back to its payments, keys or payout wallet.
-  const ownerships = await db
-    .select({ organizationId: member.organizationId })
+  const userId = session.user.id;
+  const teams = await db
+    .select({ id: organization.id, name: organization.name, role: member.role })
     .from(member)
-    .where(and(eq(member.userId, session.user.id), eq(member.role, "owner")));
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId));
+  const owned = teams.filter((t) => t.role === "owner");
 
-  for (const owned of ownerships) {
-    const [otherOwner] = await db
-      .select({ id: member.id })
-      .from(member)
-      .where(
-        and(
-          eq(member.organizationId, owned.organizationId),
-          eq(member.role, "owner"),
-          ne(member.userId, session.user.id),
-        ),
-      )
-      .limit(1);
-    if (!otherOwner) {
-      return apiError(
-        "sole_owner",
-        "You are the only owner of a team. Transfer ownership or delete the team first.",
-        409,
-      );
+  // A team without an owner has nobody who can reach its payout wallet or
+  // delete it. The lock makes two owners who leave at once wait for each other.
+  const alone = await db.transaction(async (tx) => {
+    if (owned.length > 0) {
+      const ids = owned.map((t) => t.id);
+      await tx
+        .select({ id: organization.id })
+        .from(organization)
+        .where(inArray(organization.id, ids))
+        .orderBy(organization.id)
+        .for("update");
+      const others = await tx
+        .select({ id: member.organizationId })
+        .from(member)
+        .where(
+          and(
+            inArray(member.organizationId, ids),
+            eq(member.role, "owner"),
+            ne(member.userId, userId),
+          ),
+        );
+      const left = owned.filter((t) => !others.some((o) => o.id === t.id));
+      if (left.length > 0) return left;
     }
+    await tx.delete(user).where(eq(user.id, userId));
+    return null;
+  });
+  if (alone) {
+    return apiError(
+      "sole_owner",
+      `You are the only owner of ${alone.map((t) => `"${t.name}"`).join(", ")}. Make somebody else owner or delete the team first.`,
+      409,
+    );
   }
 
-  // Audit BEFORE the delete: the row's foreign keys go away with the user,
-  // and an untraceable account deletion is exactly the event worth keeping.
-  for (const owned of ownerships) {
+  const livemode = await getDashboardLivemode();
+  for (const { id } of teams) {
     await recordAudit({
-      organizationId: owned.organizationId,
-      userId: session.user.id,
+      organizationId: id,
+      userId,
       action: "user.deleted",
       resourceType: "user",
-      resourceId: session.user.id,
+      resourceId: userId,
+      // The account is gone, so the log could not look the name up.
+      details: { name: session.user.name },
       ipAddress: clientIp(request),
+      livemode,
     });
   }
-
-  await db.delete(user).where(eq(user.id, session.user.id));
 
   return NextResponse.json({ ok: true });
 }
