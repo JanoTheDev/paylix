@@ -60,8 +60,9 @@ export type LabBrowser = Awaited<ReturnType<typeof openBrowser>>;
 export async function openBrowser(lab: Lab) {
   const browser: Browser = await chromium.launch({
     executablePath: process.env.LAB_BROWSER,
-    // The app believes it lives at APP_URL; send that to this lab's port.
-    args: [`--host-resolver-rules=MAP localhost:${APP_PORT} 127.0.0.1:${new URL(lab.url).port}`],
+    // The app believes it lives at APP_URL; send that to this lab's port. No other
+    // name exists: `context.route` below does not see web sockets.
+    args: [`--host-resolver-rules=MAP localhost:${APP_PORT} 127.0.0.1:${new URL(lab.url).port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`],
   });
   return {
     browser,
