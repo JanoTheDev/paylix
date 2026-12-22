@@ -106,5 +106,7 @@ describe("isRateLimitError", () => {
   it("knows a limit from an address that contains 429", async () => {
     expect(isRateLimitError(await answer(-32005, "too many requests"))).toBe(true);
     expect(isRateLimitError(await revert("Not active"))).toBe(false);
+    // Needs a smaller range, not patience.
+    expect(isRateLimitError(await answer(-32005, "query exceeded limit of 10000 results"))).toBe(false);
   });
 });

@@ -15,7 +15,7 @@ export function isRateLimitError(err: unknown): boolean {
     const rpc = err.walk((e) => e instanceof RpcRequestError) as RpcRequestError | null;
     text = rpc?.details ?? err.details ?? err.shortMessage;
   }
-  return /\b429\b|rate limit|too many requests|exceeded|throttle/i.test(text);
+  return /\b429\b|rate limit|too many requests|throttle|compute units|capacity/i.test(text);
 }
 
 /**
