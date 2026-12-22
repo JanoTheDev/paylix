@@ -15,12 +15,12 @@
     "@paylix/config": "workspace:*",
     "@paylix/db": "workspace:*",
     "@paylix/utxo-watcher": "workspace:*",
-    "drizzle-orm": "^0.38.4"
+    "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^24",
     "tsx": "^4.21.0",
     "typescript": "^5.5",
-    "vitest": "^4.1.4"
+    "vitest": "^4.1.12"
   }
 }

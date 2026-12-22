@@ -20,17 +20,15 @@
   "dependencies": {
     "@noble/hashes": "^2.2.0",
     "bip32": "^4.0.0",
-    "bip39": "^3.1.0",
-    "bitcoinjs-lib": "^6.1.6",
-    "ecpair": "^2.1.0",
-    "tiny-secp256k1": "^2.2.3",
-    "ws": "^8.20.0"
+    "bitcoinjs-lib": "^6.1.10",
+    "tiny-secp256k1": "^2.2.5",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@paylix/config": "workspace:^",
-    "@types/node": "^20",
+    "@types/node": "^24",
     "@types/ws": "^8.18.1",
     "typescript": "^5.5",
-    "vitest": "^4.1.4"
+    "vitest": "^4.1.12"
   }
 }
