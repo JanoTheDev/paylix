@@ -68,7 +68,15 @@ function loadKeeperKeypair(path: string): Keypair {
   return Keypair.fromSecretKey(Uint8Array.from(raw));
 }
 
+/** Before anything else: this must never watch or move money. See the README. */
+function refuseToStart(): void {
+  console.error("[solana-indexer] Solana payments are not available yet, so this service does not start. See its README.");
+  process.exit(1);
+}
+
 async function main(): Promise<void> {
+  refuseToStart();
+
   const rpcUrl = requireEnv("SOLANA_RPC_URL");
   const networkKey = requireNetworkKey();
   const commitment = requireCommitment();

@@ -36,7 +36,15 @@ function positiveIntEnv(key: string, fallback: number): number {
   return parsed;
 }
 
+/** Before anything else: this must never watch or move money. See the README. */
+function refuseToStart(): void {
+  console.error("[utxo-indexer] Bitcoin and Litecoin payments are not available yet, so this service does not start. See its README.");
+  process.exit(1);
+}
+
 async function main(): Promise<void> {
+  refuseToStart();
+
   const raw = process.env.CHAIN_KEY;
   if (!raw || !VALID_KEYS.includes(raw as UtxoChainKey)) {
     throw new Error(
