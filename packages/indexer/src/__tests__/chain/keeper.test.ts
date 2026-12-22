@@ -507,6 +507,40 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     }
   });
 
+  // An old contract that lags behind lets every missed period be taken at once.
+  it("does not send a lost charge again when the merchant collected the period", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer());
+    await lab.travel(2 * MONTH + DAY);
+    await lab.change(sub.id, { lastChargeTxHash: lab.randomHash(), lastChargeAttemptAt: new Date() });
+    await lab.send("chargeSubscription", [BigInt(sub.onChainId as string)], lab.merchant);
+    await lab.listen();
+    await later();
+    await keeper.runKeeper();
+    expect(await charged(sub)).toBe(2);
+    // After a day the lost one is given up, and still nothing is charged.
+    await lab.travel(DAY);
+    await keeper.runKeeper();
+    expect(await lab.reload(sub.id)).toMatchObject({ status: "active", lastChargeTxHash: null });
+    expect(await charged(sub)).toBe(2);
+  });
+
+  it("does not send when the merchant's charge is read after the checks", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer());
+    await lab.travel(2 * MONTH + DAY);
+    await lab.change(sub.id, {
+      lastChargeTxHash: lab.randomHash(),
+      lastChargeAttemptAt: new Date(Date.now() - 2 * DAY * 1000),
+    });
+    const chainReads = await import("../../chain-subscription");
+    vi.spyOn(chainReads, "whyCannotPay").mockImplementationOnce(async () => {
+      await lab.send("chargeSubscription", [BigInt(sub.onChainId as string)], lab.merchant);
+      await lab.listen();
+      return null;
+    });
+    await keeper.runKeeper();
+    expect(await charged(sub)).toBe(2);
+  });
+
   // Last: it loads the modules anew.
   it("stops with a clear message when its key may not charge", async () => {
     vi.resetModules();

@@ -82,6 +82,10 @@ const mayBeCharged = () =>
     isNull(subscriptions.cancelRequestedAt),
   );
 
+/** A stored hash alone allows no charge: the period may be paid already, or the date moved. */
+const mayBeSent = () =>
+  or(eq(subscriptions.status, "past_due"), lte(subscriptions.nextChargeDate, new Date()));
+
 function isDue() {
   const now = new Date();
   const waited = sql.join(
@@ -255,13 +259,11 @@ async function charge(route: Route, access: Access, sub: Subscription) {
     return release(sub, Math.min(Math.max(early, 5_000), 10 * MINUTE_MS), isOver ? NOTHING_SENT : {});
   }
 
-  // Old contracts never leave past due: only a new subscription helps.
-  if (chain.status === "past_due" && access.isOld) return fail(sub, "insufficient_funds");
-
   // shortcut: a node can forget a transaction that others still hold. Where
   // the contract would take two charges in a row (an old one, a whole period
   // behind) we wait a day; store the nonce too if that ever is too long.
-  const couldPayTwice = access.isOld && early + Number(chain.interval) * 1000 <= 0;
+  const couldPayTwice =
+    access.isOld && chain.status === "active" && early + Number(chain.interval) * 1000 <= 0;
   if (sent && sent.state !== "landed" && !stuck && couldPayTwice) {
     const age = Date.now() - (sub.lastChargeAttemptAt?.getTime() ?? 0);
     if (age < 24 * HOUR_MS) {
@@ -269,6 +271,17 @@ async function charge(route: Route, access: Access, sub: Subscription) {
       return release(sub, 10 * MINUTE_MS);
     }
   }
+
+  // The chain would allow it, but here the period is paid or the date moved.
+  // Only find out what became of the one we sent.
+  // shortcut: a stuck one is left alone here and holds up the wallet's next
+  // ones; replace it with an empty transaction if that ever happens.
+  if (sub.status !== "past_due" && !(sub.nextChargeDate && sub.nextChargeDate <= new Date())) {
+    return release(sub, 10 * MINUTE_MS, sent?.state === "pending" ? {} : NOTHING_SENT);
+  }
+
+  // Old contracts never leave past due: only a new subscription helps.
+  if (chain.status === "past_due" && access.isOld) return fail(sub, "insufficient_funds");
 
   // A stuck one lands sooner or later and holds up all that follow, so it is
   // pushed out whatever the wallet holds now.
@@ -311,7 +324,7 @@ async function charge(route: Route, access: Access, sub: Subscription) {
             chargeLeaseUntil: fromNow(SENT_LEASE_MS),
           })
           .where(
-            and(ours(current), sql`${subscriptions.chargeLeaseUntil} > ${new Date().toISOString()}::timestamptz`, mayBeCharged()),
+            and(ours(current), sql`${subscriptions.chargeLeaseUntil} > ${new Date().toISOString()}::timestamptz`, mayBeCharged(), mayBeSent()),
           )
           .returning();
         if (row) current = row;

@@ -404,7 +404,7 @@ export async function startLab() {
     const { deployments } = await import("../../config");
     const deployment = deployments.find((d) => d.networkKey === "base-sepolia");
     if (!deployment) throw new Error("base-sepolia is not configured");
-    const head = await chain.getBlockNumber();
+    const head = await chain.getBlockNumber({ cacheTime: 0 });
     const events = await fetchEvents(chain as never, deployment, readUpTo + 1n, head);
     readUpTo = head;
     for (const event of events) await handleEvent(event);
