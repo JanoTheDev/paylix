@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Rocket, CheckCircle2 } from "lucide-react";
@@ -63,6 +63,15 @@ export function OnboardingWizard() {
 
   // Step 3 — result
   const [productId, setProductId] = useState("");
+  // Pages kept from before do not have the product. Only when this goes away:
+  // a refresh would replace it before its last step.
+  const created = useRef(false);
+  useEffect(
+    () => () => {
+      if (created.current) router.refresh();
+    },
+    [router],
+  );
   const [checkoutUrl, setCheckoutUrl] = useState("");
 
   async function createProduct() {
@@ -140,6 +149,7 @@ export function OnboardingWizard() {
 
       const product = await res.json();
       setProductId(product.id);
+      created.current = true;
 
       await generateCheckoutLink(product.id);
       setStep(3);

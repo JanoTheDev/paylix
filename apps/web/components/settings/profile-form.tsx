@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { FormActions, FormRow, FormSection } from "@/components/paykit";
@@ -12,7 +11,6 @@ import { signOut } from "@/lib/auth-client";
 import { errorMessage } from "@/lib/error-message";
 
 export function NameForm({ name: initial, email }: { name: string; email: string }) {
-  const router = useRouter();
   const [name, setName] = useState(initial);
   const [saving, setSaving] = useState(false);
   const { save } = useSaveSettings();
@@ -23,8 +21,6 @@ export function NameForm({ name: initial, email }: { name: string; email: string
     try {
       await save({ name });
       toast.success("Name updated");
-      // The menu shows it too.
-      router.refresh();
     } catch (err) {
       toast.error(errorMessage(err, "Could not save. Please try again."));
     } finally {

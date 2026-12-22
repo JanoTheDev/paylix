@@ -548,7 +548,11 @@ describe("screens", () => {
       await context.addCookies([{ name: pair.slice(0, at), value: pair.slice(at + 1), url: APP_URL }]);
     }
     await page.route("**/api/checkout-links", (route) => route.abort());
-    await page.goto(`${APP_URL}/overview`);
+    const menu = (name: string) => page.getByRole("link", { name, exact: true }).first().click();
+    // Seen without the product, and kept like that for a while.
+    await page.goto(`${APP_URL}/products`);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await menu("Overview");
     await page.getByRole("button", { name: "Get started" }).click();
     await page.getByLabel("Product name").fill("First beans");
     await page.getByLabel("Price 1 network").click();
@@ -563,6 +567,22 @@ describe("screens", () => {
     await page.getByRole("button", { name: "Create a checkout link" }).click();
     await page.getByText(/\/checkout\//).waitFor();
     expect(await lab.sql`SELECT 1 FROM products WHERE organization_id = ${fresh.org}`).toHaveLength(1);
+    await menu("Products");
+    await page.getByText("First beans").first().waitFor();
+
+    await lab.sql`UPDATE merchant_profiles SET legal_name = '' WHERE organization_id = ${fresh.org}`;
+    await page.goto(`${APP_URL}/overview`);
+    const unfinished = page.getByText("Finish setting up your team");
+    await unfinished.waitFor();
+    await menu("Settings");
+    await page.getByRole("tab", { name: "Business Profile" }).click();
+    await page.getByLabel("Legal business name").fill("Beans Ltd");
+    await page.getByRole("tabpanel", { name: "Business Profile" }).getByRole("button", { name: "Save" }).click();
+    await page.getByText("Business profile saved").waitFor();
+    await menu("Overview");
+    await page.waitForURL(/\/overview/);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await unfinished.waitFor({ state: "detached" });
     await fresh.receiver.close();
   });
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormSection, FormRow, FormActions } from "@/components/paykit";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { useSaveSettings } from "@/components/settings/use-save-settings";
 import { errorMessage } from "@/lib/error-message";
 
 export interface BusinessProfile {
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export function BusinessProfileSection({ initial, readOnly = false }: Props) {
+  const { save: sendSettings } = useSaveSettings();
   const [saved, setSaved] = useState(initial);
   const [profile, setProfile] = useState<BusinessProfile>(initial);
   const [saving, setSaving] = useState(false);
@@ -53,12 +55,7 @@ export function BusinessProfileSection({ initial, readOnly = false }: Props) {
     setSaving(true);
     setError("");
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ businessProfile: changed }),
-      });
-      if (!res.ok) throw await res.json().catch(() => null);
+      await sendSettings({ businessProfile: changed });
       setSaved(profile);
       toast.success("Business profile saved");
     } catch (err) {

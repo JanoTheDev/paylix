@@ -34,6 +34,11 @@ export default function InvitePage() {
   const [rows, setRows] = useState(() => [makeRow(), makeRow(), makeRow()]);
   const [submitting, setSubmitting] = useState(false);
   const [addressToConfirm, setAddressToConfirm] = useState<string | null>(null);
+  /** The dashboard may be kept from before the setup. */
+  function toDashboard() {
+    router.push("/overview");
+    router.refresh();
+  }
   const links = rows.filter((r) => r.link);
 
   // Without this the server still says it, for each address.
@@ -53,7 +58,7 @@ export default function InvitePage() {
       setRows(done.filter((r) => r.email));
       setSubmitting(false);
     } else {
-      router.push("/overview");
+      toDashboard();
     }
   }
 
@@ -126,7 +131,7 @@ export default function InvitePage() {
           <button
             type="button"
             className="text-sm text-foreground-muted hover:text-foreground"
-            onClick={() => router.push("/overview")}
+            onClick={toDashboard}
           >
             {links.length > 0 ? "Go to dashboard" : "Skip for now"}
           </button>
