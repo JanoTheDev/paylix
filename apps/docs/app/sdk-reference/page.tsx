@@ -1,216 +1,73 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import {
-  CodeBlock,
-  DocTable,
-  DocTableBody,
-  DocTableHead,
-  DocTableHeader,
-  DocTableRow,
-  PageHeading,
-  ParamRow,
-  SectionHeading,
-} from "@/components/docs";
+import { Callout, CodeBlock, List, P, PageHeading, Sample, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "SDK Reference" };
+export const metadata: Metadata = { title: "Client and authentication" };
 
-const sections = [
-  {
-    href: "/sdk-reference/checkout",
-    title: "Checkout & Verification",
-    description: "Create checkout sessions and verify payments on-chain.",
-    methods: ["createCheckout()", "verifyPayment()"],
-  },
-  {
-    href: "/sdk-reference/payments",
-    title: "Payments",
-    description: "List and retrieve payment records with filtering and customer info.",
-    methods: ["listPayments()", "getPayment()"],
-  },
-  {
-    href: "/sdk-reference/subscriptions",
-    title: "Subscriptions",
-    description: "Create, cancel, list, and manage recurring subscriptions.",
-    methods: [
-      "createSubscription()",
-      "cancelSubscription()",
-      "updateSubscriptionWallet()",
-      "listSubscriptions()",
-    ],
-  },
-  {
-    href: "/sdk-reference/portal",
-    title: "Customer Portal & Invoices",
-    description: "Access customer data, create portal sessions, and list invoices.",
-    methods: ["getCustomerPortal()", "createPortalSession()", "listCustomerInvoices()"],
-  },
-  {
-    href: "/sdk-reference/webhooks",
-    title: "Webhook Management",
-    description: "Create, list, update, delete, replay, and test webhook endpoints. Verify signatures.",
-    methods: [
-      "listWebhooks()",
-      "createWebhook()",
-      "getWebhook()",
-      "updateWebhook()",
-      "deleteWebhook()",
-      "replayWebhookDelivery()",
-      "sendTestWebhook()",
-      "webhooks.verify()",
-    ],
-  },
-  {
-    href: "/sdk-reference/coupons",
-    title: "Coupons",
-    description: "Create and manage discount codes, apply them to checkout sessions.",
-    methods: [
-      "createCoupon()",
-      "listCoupons()",
-      "archiveCoupon()",
-      "applyCouponToCheckout()",
-      "removeCouponFromCheckout()",
-    ],
-  },
-  {
-    href: "/sdk-reference/payment-links",
-    title: "Payment Links",
-    description: "Create reusable URLs that spawn a fresh checkout session on every visit.",
-    methods: [
-      "createPaymentLink()",
-      "listPaymentLinks()",
-      "getPaymentLink()",
-      "updatePaymentLink()",
-      "archivePaymentLink()",
-    ],
-  },
-  {
-    href: "/sdk-reference/blocklist",
-    title: "Blocklist",
-    description: "Block wallets, emails, or countries from paying through your checkouts.",
-    methods: [
-      "listBlocklist()",
-      "addBlocklistEntry()",
-      "removeBlocklistEntry()",
-    ],
-  },
-];
-
-export default function SdkReference() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="SDK Reference"
-        description={
-          <>
-            Complete API reference for{" "}
-            <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-              @paylix/sdk
-            </code>
-            . Every method, parameter, and return type.
-          </>
-        }
+        title="Client and authentication"
+        description="The API is JSON over HTTPS. The TypeScript SDK has a method for every endpoint; each page here shows both."
       />
-
-      <SectionHeading>Installation</SectionHeading>
+      <SectionHeading>SDK</SectionHeading>
       <CodeBlock language="bash">{`npm install @paylix/sdk`}</CodeBlock>
+      <Sample file="client.ts#client" as="lib/paylix.ts" />
+      <P>It has no dependencies and runs on Node 20 or later, Bun, Deno and Cloudflare Workers.</P>
+      <Table
+        head={["Option", "Default", "Description"]}
+        rows={[
+          ["`apiKey`", "", "**Required.** Your `sk_` key. A `pk_` key throws."],
+          ["`backendUrl`", "", "**Required.** The address of your Paylix, without a path."],
+          ["`timeoutMs`", "30000", "How long one try may take."],
+          ["`maxRetries`", "2", "More tries after 429, 5xx and network errors. 0 switches them off."],
+          ["`fetch`", "global", "A `fetch` of your own, for a proxy or tests."],
+          ["`network`", "", "Only feeds `paylix.network`, with names and explorer addresses. It does not choose where a payment is made."],
+        ]}
+      />
+      <SectionHeading>Plain HTTP</SectionHeading>
+      <CodeBlock language="bash">{`export PAYLIX_URL=https://pay.example.com
+export PAYLIX_SECRET_KEY=sk_test_...
 
-      <SectionHeading>Constructor</SectionHeading>
-      <CodeBlock language="ts">{`new Paylix(config: PaylixConfig)`}</CodeBlock>
-
-      <DocTable>
-        <DocTableHead>
-          <DocTableRow>
-            <DocTableHeader>Parameter</DocTableHeader>
-            <DocTableHeader>Type</DocTableHeader>
-            <DocTableHeader>Description</DocTableHeader>
-          </DocTableRow>
-        </DocTableHead>
-        <DocTableBody>
-          <ParamRow
-            name="apiKey"
-            type="string"
-            required
-            description="Your secret API key (sk_live_... or sk_test_...)."
-          />
-          <ParamRow
-            name="backendUrl"
-            type="string"
-            required
-            description="URL of your Paylix backend instance."
-          />
-          <ParamRow
-            name="network"
-            type="PaylixNetwork"
-            description={`Optional default network, used only for explorer/RPC metadata via the "network" accessor. It does NOT select the chain a checkout settles on — pass "networkKey" per call for that. One of: ethereum, base, arbitrum, optimism, polygon, bnb, avalanche, ethereum-sepolia, base-sepolia, arbitrum-sepolia, op-sepolia, polygon-amoy, bnb-testnet, avalanche-fuji, solana, solana-devnet, bitcoin, bitcoin-testnet, litecoin, litecoin-testnet.`}
-          />
-        </DocTableBody>
-      </DocTable>
-
-      <CodeBlock language="ts">{`import { Paylix } from "@paylix/sdk";
-
-const paylix = new Paylix({
-  apiKey: "sk_live_abc123",
-  backendUrl: "https://paylix.example.com",
-  network: "base", // optional, metadata only
-});`}</CodeBlock>
-
-      <SectionHeading>Methods</SectionHeading>
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        {sections.map((section) => (
-          <Link
-            key={section.href}
-            href={section.href}
-            className="group rounded-lg border border-border bg-surface p-5 transition-colors hover:border-primary/40 hover:bg-surface-2"
-          >
-            <h3 className="text-sm font-semibold text-foreground group-hover:text-primary">
-              {section.title}
-            </h3>
-            <p className="mt-1 text-[13px] leading-relaxed text-foreground-muted">
-              {section.description}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {section.methods.map((m) => (
-                <span
-                  key={m}
-                  className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-foreground-dim"
-                >
-                  {m}
-                </span>
-              ))}
-            </div>
-          </Link>
-        ))}
-      </div>
-
-      <SectionHeading>NETWORKS</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Exported constant containing network configurations.
-      </p>
-      <CodeBlock language="ts">{`import { NETWORKS } from "@paylix/sdk";
-
-// NETWORKS = {
-//   "base": {
-//     chainId: 8453,
-//     isEvm: true,
-//     rpcUrl: "https://mainnet.base.org",
-//     usdcAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-//     explorerUrl: "https://basescan.org",
-//   },
-//   "base-sepolia": {
-//     chainId: 84532,
-//     isEvm: true,
-//     rpcUrl: "https://sepolia.base.org",
-//     usdcAddress: null,  // null on every testnet
-//     explorerUrl: "https://sepolia.basescan.org",
-//   },
-//   "solana": {
-//     chainId: 0,        // 0 on every non-EVM chain
-//     isEvm: false,
-//     rpcUrl: "https://api.mainnet-beta.solana.com",
-//     usdcAddress: null,  // null on every non-EVM chain
-//     explorerUrl: "https://solscan.io",
-//   },
-// }`}</CodeBlock>
+curl "$PAYLIX_URL/api/products" -H "Authorization: Bearer $PAYLIX_SECRET_KEY"`}</CodeBlock>
+      <P>
+        For other languages, your server has an OpenAPI file at `/api/openapi.json` to generate a client from.
+      </P>
+      <Callout variant="danger" title="Only on your server">
+        The key can do everything with your payments. Do not call the API from a browser or an app.
+      </Callout>
+      <SectionHeading>Amounts</SectionHeading>
+      <Table
+        head={["Where", "Unit", "10 USDC"]}
+        rows={[
+          ["Payments, refunds, invoices, coupons, events", "Cents, a number", "`1000`"],
+          ["Prices, checkout totals, payment requests", "Smallest unit of the token, a string", "`\"10000000\"`"],
+          ["Test faucet", "Whole USDC, a number", "`10`"],
+        ]}
+      />
+      <SectionHeading>Networks the SDK knows</SectionHeading>
+      <P>
+        `NETWORKS` lists every network with its name and explorer. `available` is false for those no server can offer yet:
+        Solana, Bitcoin and Litecoin.
+      </P>
+      <SectionHeading>What stays the same</SectionHeading>
+      <List
+        items={[
+          "Fields, events and error codes are added without notice. Ignore what you do not know.",
+          "Fields and codes are not removed or renamed without a line in the [changelog](/changelog).",
+          "Texts of errors can change. Decide on `code`.",
+          "While the SDK version starts with 0, breaking changes come with a new second number: see [SDK migration](/sdk-migration).",
+        ]}
+      />
+      <SectionHeading>Every method</SectionHeading>
+      <P>
+        See [checkouts](/sdk-reference/checkout), [subscriptions](/sdk-reference/subscriptions),
+        [payments and refunds](/sdk-reference/payments), [customers](/sdk-reference/customers),
+        [products](/sdk-reference/products), [payment links](/sdk-reference/payment-links),
+        [payment requests](/sdk-reference/payment-requests), [coupons](/sdk-reference/coupons),
+        [blocklist](/sdk-reference/blocklist), [webhooks](/sdk-reference/webhooks) and the
+        [test faucet](/sdk-reference/test).
+      </P>
     </>
   );
 }
