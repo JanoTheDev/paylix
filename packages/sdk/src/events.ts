@@ -82,7 +82,8 @@ export interface WebhookEventMap {
     amount: number;
     fee: number;
     txHash: string;
-    nextChargeDate: string;
+    /** `null` when the subscription has been cancelled in the meantime. */
+    nextChargeDate: string | null;
   };
   /** A renewal could not be collected. Paylix tries again by itself. */
   "subscription.past_due": SubscriptionRef & {

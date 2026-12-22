@@ -137,7 +137,7 @@ export const WEBHOOK_EVENTS = {
   },
   "subscription.charged": {
     label: "Subscription charged",
-    summary: "A renewal is confirmed on chain.",
+    summary: "A renewal is confirmed on chain. `nextChargeDate` is null when the subscription was cancelled in the meantime.",
     data: {
       subscriptionId: SUBSCRIPTION,
       onChainId: "42",
@@ -377,38 +377,6 @@ export const WEBHOOK_EVENT_NAMES = Object.keys(
   WEBHOOK_EVENTS,
 ) as [WebhookEventName, ...WebhookEventName[]];
 
-export function isWebhookEventName(value: string): value is WebhookEventName {
-  return Object.hasOwn(WEBHOOK_EVENTS, value);
-}
-
-/**
- * Alerts about the server itself. They go to the address the operator set, and
- * no team can subscribe to them: they carry wallet addresses and balances of
- * the whole installation.
- */
-export const OPERATOR_EVENT_NAMES = [
-  "system.relayer_balance_low",
-  "system.keeper_balance_low",
-  "system.keeper_failure_rate_high",
-  "system.webhook_failure_rate_high",
-  "system.unmatched_retry_queue_deep",
-  "system.unmatched_event_abandoned",
-  "system.trial_conversion_failure_rate_high",
-  "system.trial_reauthorization_required",
-  "system.backfill_gap",
-] as const;
-export type OperatorEventName = (typeof OPERATOR_EVENT_NAMES)[number];
-
-/** What every delivery looks like. `id` is the same on every retry and replay. */
-export interface WebhookEnvelope<T = Record<string, unknown>> {
-  id: string;
-  event: string;
-  livemode: boolean;
-  /** When the event happened, ISO 8601. */
-  timestamp: string;
-  data: T;
-}
-
 export const WEBHOOK_SIGNATURE_HEADER = "x-paylix-signature";
 
 // ── Error codes ────────────────────────────────────────────────────
@@ -460,6 +428,7 @@ export const API_ERROR_CODES = {
     409,
     "The request already succeeded. Its answer held a secret and was not kept.",
   ),
+  contracts_outdated: api(503, "The server's contracts are too old for this payment."),
   chain_unavailable: api(503, "The network could not be reached. Try again."),
 
   // Checkout, products, links and coupons
@@ -551,7 +520,6 @@ export const API_ERROR_CODES = {
   approval_required: internal("checkout", 409, "Approve the token first."),
   country_required: internal("checkout", 409, "Pick a country first."),
   gasless_unavailable: internal("checkout", 503, "Payments are paused. Nothing was charged."),
-  contracts_outdated: internal("checkout", 503, "The server's contracts are too old for this payment."),
   network_unreachable: internal("checkout", 503, "The network could not be reached. Nothing was charged."),
   faucet_unavailable: internal("checkout", 503, "The test faucet is not set up."),
   relay_failed: internal("checkout", 502, "The payment could not be sent. Nothing was charged."),
@@ -569,6 +537,7 @@ export const API_ERROR_CODES = {
   no_active_team: internal("dashboard", 400, "Pick a team first."),
   no_active_org: internal("dashboard", 400, "Pick a team first."),
   csrf_rejected: internal("dashboard", 403, "The request came from another site."),
+  mode_unavailable: internal("dashboard", 409, "This server does not run in this mode."),
   invalid_mode: internal("dashboard", 400, "Mode is test or live."),
   invalid_wallet: internal("dashboard", 400, "The wallet address is not valid."),
   invalid_xpub: internal("dashboard", 400, "The public key is not valid."),
