@@ -13,8 +13,10 @@ import { ConfirmAddress, JoinTeam, SignOut } from "./invite-actions";
 /** Only shows the invitation. Joining takes a click: links are opened by mail scanners too. */
 export default async function InvitePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ invitationId: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   const { invitationId } = await params;
   const session = await auth.api.getSession({ headers: await headers() });
@@ -61,7 +63,12 @@ export default async function InvitePage({
       <Frame>
         <AuthCard
           title="Confirm your address first"
-          description={`We sent a link to ${session.user.email}. Open it, and you can join ${teamName}.`}
+          description={
+            // The login library adds it when the link in the mail does not work.
+            (await searchParams).error
+              ? `The link in our mail to ${session.user.email} is too old. Have a new one sent to join ${teamName}.`
+              : `To join ${teamName}, open the link in our mail to ${session.user.email}. No mail? Have a new one sent.`
+          }
         >
           <ConfirmAddress email={session.user.email} invitationId={invitationId} />
         </AuthCard>

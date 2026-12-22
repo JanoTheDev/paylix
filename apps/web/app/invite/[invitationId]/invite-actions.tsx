@@ -80,7 +80,7 @@ export function SignOut({ invitationId, email }: { invitationId: string; email: 
 export function ConfirmAddress({ email, invitationId }: { email: string; invitationId: string }) {
   return (
     <ActionButton
-      label="Send the link again"
+      label="Send a new link"
       busyLabel="Sending…"
       doneLabel="Sent. Check your mail"
       fallback="Could not send the mail. Please try again."
