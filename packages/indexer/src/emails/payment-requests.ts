@@ -3,7 +3,7 @@ import { getToken, type NetworkKey } from "@paylix/config/networks";
 import { createDb } from "@paylix/db/client";
 import { paymentRequestPath } from "@paylix/db/payment-request-link";
 import { paymentRequests } from "@paylix/db/schema";
-import { and, eq, gt, isNotNull, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { formatUnits } from "viem";
 import { appUrl } from "../app-url";
 import { config } from "../config";
@@ -21,18 +21,19 @@ const SENT = "payment-request";
 const DUE = "payment-request-due";
 const OVERDUE = "payment-request-overdue";
 
-/** One reminder three days before the due date and one the day after it. */
+/** One reminder three days before the due date and one the day after it, in days of UTC. */
 export async function collectPaymentRequestReminders(): Promise<void> {
   const now = Date.now();
+  const today = now - (now % DAY_MS);
   const { dueAt, dueReminderSentAt, overdueReminderSentAt } = paymentRequests;
   await remind(DUE, { dueReminderSentAt: new Date(now) }, [
     isNull(dueReminderSentAt),
     gt(dueAt, new Date(now)),
-    lte(dueAt, new Date(now + 3 * DAY_MS)),
+    lt(dueAt, new Date(today + 4 * DAY_MS)),
   ]);
   await remind(OVERDUE, { overdueReminderSentAt: new Date(now) }, [
     isNull(overdueReminderSentAt),
-    lte(dueAt, new Date(now - DAY_MS)),
+    lt(dueAt, new Date(today)),
     // After a long standstill nobody wants to hear about last month.
     gt(dueAt, new Date(now - 15 * DAY_MS)),
   ]);
@@ -102,12 +103,13 @@ for (const kind of [SENT, DUE, OVERDUE]) {
       const from = branding.legalName ? ` from ${branding.legalName}` : "";
       const amountLabel = units(bill.amount, bill.networkKey, bill.tokenSymbol);
       const dueDate = bill.dueAt && formatDate(bill.dueAt);
-      const title =
+      const title = `${bill.livemode ? "" : "[Test] "}${
         kind === SENT
           ? `Your bill${from}: ${amountLabel}`
           : kind === DUE
             ? `Reminder: your bill${from} is due on ${dueDate}`
-            : `Reminder: your bill${from} was due on ${dueDate}`;
+            : `Reminder: your bill${from} was due on ${dueDate}`
+      }`;
       return {
         mail: {
           to: bill.recipientEmail,
@@ -115,6 +117,7 @@ for (const kind of [SENT, DUE, OVERDUE]) {
           subject: title,
           body: createElement(PaymentRequestEmail, {
             title,
+            test: !bill.livemode,
             recipientName: bill.recipientName,
             lines: bill.lines.map(
               (line) =>

@@ -3,6 +3,8 @@ import { BrandedEmail, EmailButton, type EmailBranding } from "./branding";
 
 export interface PaymentRequestEmailProps {
   title: string;
+  /** Made in test mode, where no real money moves. */
+  test: boolean;
   recipientName: string | null;
   lines: string[];
   taxLabel: string | null;
@@ -19,6 +21,9 @@ export function PaymentRequestEmail(props: PaymentRequestEmailProps) {
     BrandedEmail,
     { branding: props.branding },
     createElement("h1", { style: { fontSize: 18 } }, props.title),
+    props.test
+      ? createElement("p", null, "This is a test. You do not owe anything and no real money is used.")
+      : null,
     recipientName ? createElement("p", null, `Hello ${recipientName},`) : null,
     createElement("p", null, "This bill is for:"),
     createElement(

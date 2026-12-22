@@ -71,7 +71,7 @@ describe.skipIf(!testServerUrl)("mails about a bill", () => {
       amount: "300000000",
       network_key: "base-sepolia",
       token_symbol: "USDC",
-      livemode: false,
+      livemode: true,
       created_at: inDays(-10),
       ...values,
     };
@@ -96,6 +96,30 @@ describe.skipIf(!testServerUrl)("mails about a bill", () => {
     expect(hashPaymentRequestToken(token)).toBe((await read(made.id)).token_hash);
     expect((await read(made.id)).sent_at).not.toBeNull();
   });
+
+  it("says of a bill in test mode that nobody owes anything", async () => {
+    await queue(await bill({ livemode: false }));
+    await run();
+    expect(mailer.sent[0].subject).toMatch(/^\[Test\] Your bill from /);
+    expect(html()).toContain("You do not owe anything");
+  });
+
+  it("counts the days of the reminders by the calendar", async () => {
+    const day = (n: number, time = "23:59:59") => `${inDays(n).toISOString().slice(0, 10)}T${time}Z`;
+    for (const [due, expected] of [
+      [day(4), 0],
+      [day(3), 1],
+      [day(0), 1],
+      [day(-1), 1],
+      [day(-1, "00:00:01"), 1],
+    ] as const) {
+      mailer.sent = [];
+      await t.sql`TRUNCATE organization, email_outbox CASCADE`;
+      await bill({ due_at: due });
+      await run();
+      expect(mailer.sent, due).toHaveLength(expected);
+    }
+  }, 30_000);
 
   it("does not say it was mailed when it was not", async () => {
     const made = await bill();
