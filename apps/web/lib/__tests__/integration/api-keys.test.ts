@@ -69,17 +69,12 @@ describe("API Keys integration", () => {
     capturedGenerateType = undefined;
   });
 
-  it("creates a publishable key starting with pk_", async () => {
-    mockDb.insert.mockReturnValueOnce({
-      values: vi.fn().mockReturnValue({
-        returning: vi.fn().mockResolvedValue([mockKeyRow]),
-      }),
-    });
+  it("no longer creates a publishable key", async () => {
     const res = await createKey(json({ name: "My Key", type: "publishable" }));
-    expect(res.status).toBe(201);
-    const body = await res.json();
-    expect(body.key).toMatch(/^pk_/);
-    expect(capturedGenerateType).toBe("publishable");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("validation_failed");
+    expect(capturedGenerateType).toBeUndefined();
+    expect(mockDb.insert).not.toHaveBeenCalled();
   });
 
   it("creates a secret key starting with sk_", async () => {
@@ -120,8 +115,9 @@ describe("API Keys integration", () => {
         }),
       }),
     });
-    const req = new Request("http://test/api/keys/key-1", { method: "DELETE" });
-    const res = await revokeKey(req, { params: Promise.resolve({ id: "key-1" }) });
+    const id = "00000000-0000-4000-8000-000000000001";
+    const req = new Request(`http://test/api/keys/${id}`, { method: "DELETE" });
+    const res = await revokeKey(req, { params: Promise.resolve({ id }) });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
@@ -135,8 +131,9 @@ describe("API Keys integration", () => {
         }),
       }),
     });
-    const req = new Request("http://test/api/keys/nope", { method: "DELETE" });
-    const res = await revokeKey(req, { params: Promise.resolve({ id: "nope" }) });
+    const id = "00000000-0000-4000-8000-000000000002";
+    const req = new Request(`http://test/api/keys/${id}`, { method: "DELETE" });
+    const res = await revokeKey(req, { params: Promise.resolve({ id }) });
     expect(res.status).toBe(404);
     const body = await res.json();
     expect(body.error.code).toBe("not_found");
@@ -152,7 +149,7 @@ describe("API Keys integration", () => {
   });
 
   it("rejects key creation with missing name", async () => {
-    const res = await createKey(json({ type: "publishable" }));
+    const res = await createKey(json({ type: "secret" }));
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error.code).toBe("validation_failed");
