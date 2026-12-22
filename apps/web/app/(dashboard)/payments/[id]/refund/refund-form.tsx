@@ -81,7 +81,11 @@ export function RefundForm({
   request: { id: string; amount: number; reason: string | null } | null;
 }) {
   const router = useRouter();
-  const left = payment.amount - payment.refundedCents;
+  // router.refresh() sometimes gets the new amounts and does not show them until
+  // something else on the page changes, so the form keeps what the server said.
+  const [seen, setSeen] = useState<{ of: RefundPayment; cents: number } | null>(null);
+  const refundedCents = seen?.of === payment ? seen.cents : payment.refundedCents;
+  const left = payment.amount - refundedCents;
   const [amount, setAmount] = useState(((request?.amount ?? left) / 100).toFixed(2));
   const [reason, setReason] = useState("");
   const [sent, setSent] = useState<SentRefund | null>(null);
@@ -129,7 +133,8 @@ export function RefundForm({
     };
   }, [payment.id, requestId]);
 
-  const cents = request ? request.amount : readCents(amount, left);
+  const tooMuch = request !== null && request.amount > left;
+  const cents = request ? (tooMuch ? null : request.amount) : readCents(amount, left);
   /** What was sent belongs to another request, or to the payment itself. */
   const closed = sent?.requestId != null && sent.requestId === closedRequest;
   const sentFor = closed ? null : (sent?.requestId ?? null);
@@ -251,7 +256,7 @@ export function RefundForm({
           { label: "Product", value: payment.product },
           { label: "Customer", value: payment.customer },
           { label: "Paid", value: `${formatAmount(payment.amount)} on ${formatDate(payment.createdAt)}` },
-          { label: "Refunded so far", value: formatAmount(payment.refundedCents) },
+          { label: "Refunded so far", value: formatAmount(refundedCents) },
           { label: "Token", value: `${token.symbol} on ${token.networkName}` },
           {
             label: "From your wallet",
@@ -357,7 +362,11 @@ export function RefundForm({
               id="refund-amount-hint"
               className={`text-xs ${cents === null ? "text-destructive" : "text-foreground-muted"}`}
             >
-              {request ? "The amount the customer asked for." : `From $0.01 to ${formatAmount(left)}.`}
+              {tooMuch
+                ? "The customer asks for more than what is left of this payment."
+                : request
+                  ? "The amount the customer asked for."
+                  : `From $0.01 to ${formatAmount(left)}.`}
             </p>
           </div>
           {!request && (
@@ -399,7 +408,8 @@ export function RefundForm({
                 if (requestId && !state.openRequests.includes(requestId)) {
                   return "This request is no longer open. Somebody approved or declined it. Nothing was sent.";
                 }
-                if (state.refundedCents !== payment.refundedCents) {
+                if (state.refundedCents !== refundedCents) {
+                  setSeen({ of: payment, cents: state.refundedCents });
                   router.refresh();
                   return "This payment was refunded in the meantime. Nothing was sent. Check the amounts before you go on.";
                 }

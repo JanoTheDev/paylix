@@ -199,6 +199,9 @@ describe("the merchant pages", () => {
     expect((await booked()).map((r) => Number(r.amount))).toEqual([500]);
     expect((await shop.balance("USDC", buyer.address)) - before).toBe(5_000_000n);
 
+    // The first tab lets nobody else send until the network has confirmed its transfer.
+    await expect.poll(() => asked.evaluate(async () => (await navigator.locks.query()).held?.length), { timeout: 30_000 }).toBe(0);
+
     // Now the request, for what the customer asked.
     wallet.onRequest = null;
     await visit(asked, `${address}?request=${request.id}`);
@@ -251,8 +254,18 @@ describe("the merchant pages", () => {
     await old.getByText(/no longer open/).waitFor();
     expect(count()).toBe(1);
 
-    // Declined after the money was sent: it is recorded without the request.
+    // Refunded in the meantime, and less is left than the request asks for.
     const second = await ask();
+    await visit(old, `${address}?request=${second}`);
+    const tooMuch = await sendButton(old, /^Send \$3\.00/);
+    await lab.sql`UPDATE payments SET refunded_cents = 800 WHERE id = ${paid.id}`;
+    await tooMuch.click();
+    await old.getByText(/asks for more than what is left/).waitFor();
+    expect(await old.getByRole("button", { name: /^Send \$/ }).count()).toBe(0);
+    expect(count()).toBe(1);
+    await lab.sql`UPDATE payments SET refunded_cents = 400 WHERE id = ${paid.id}`;
+
+    // Declined after the money was sent: it is recorded without the request.
     await context.route("**/api/refund-requests/*/approve", (route) => route.abort());
     await visit(old, `${address}?request=${second}`);
     await (await sendButton(old, /^Send \$3\.00/)).click();
