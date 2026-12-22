@@ -4,7 +4,7 @@ import {
   type NetworkKey,
 } from "@paylix/config/networks";
 import type { Chain } from "viem";
-import { getNetworkForMode } from "./chain";
+import { getNetworkForMode, IS_MAINNET, NETWORK_KEY } from "./chain";
 
 export interface WebDeployment {
   network: NetworkConfig;
@@ -90,4 +90,12 @@ export function resolveDeploymentForMode(livemode: boolean): WebDeployment {
     subscriptionManager: requireEnvAddress(`${prefix}_SUBSCRIPTION_MANAGER`),
     usdcAddress: resolveUsdcAddress(network),
   };
+}
+
+/**
+ * Can this server take payments on the network in this mode? It serves one
+ * network, so everything that offers or accepts a network has to ask.
+ */
+export function isServedNetwork(networkKey: string, livemode: boolean): boolean {
+  return livemode === IS_MAINNET && networkKey === NETWORK_KEY;
 }
