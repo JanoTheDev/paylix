@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseDeployments } from "../deployments";
+import { parseDeployments, subscriptionManagersOf } from "../deployments";
 
 describe("parseDeployments", () => {
   it("returns a single test deployment when only base-sepolia env vars are set", () => {
@@ -93,5 +93,54 @@ describe("parseDeployments", () => {
     const keys = result.map((d) => d.networkKey).sort();
     expect(keys).toEqual(["arbitrum-sepolia", "base-sepolia", "op-sepolia"]);
     for (const d of result) expect(d.livemode).toBe(false);
+  });
+
+  const SEPOLIA = {
+    BASE_SEPOLIA_RPC_URL: "https://sepolia.base.example",
+    BASE_SEPOLIA_PAYMENT_VAULT: "0x1111111111111111111111111111111111111111",
+    BASE_SEPOLIA_SUBSCRIPTION_MANAGER: "0x2222222222222222222222222222222222222222",
+  };
+  const ZERO = "0x0000000000000000000000000000000000000000";
+
+  it.each([
+    ["zero", ZERO],
+    ["empty", ""],
+    ["a placeholder", "0xYOUR_CONTRACT"],
+    ["dots", "0x..."],
+  ])("skips a group whose contracts are %s", (_name, address) => {
+    const result = parseDeployments({
+      ...SEPOLIA,
+      BASE_RPC_URL: "https://base-mainnet.example/v2/YOUR_KEY",
+      BASE_PAYMENT_VAULT: address,
+      BASE_SUBSCRIPTION_MANAGER: address,
+    });
+    expect(result.map((d) => d.networkKey)).toEqual(["base-sepolia"]);
+  });
+
+  it("refuses a group with one real and one zero contract", () => {
+    expect(() =>
+      parseDeployments({ ...SEPOLIA, BASE_SEPOLIA_SUBSCRIPTION_MANAGER: ZERO }),
+    ).toThrow(/BASE_SEPOLIA_SUBSCRIPTION_MANAGER/);
+  });
+
+  it("refuses contracts without an RPC address", () => {
+    expect(() => parseDeployments({ ...SEPOLIA, BASE_SEPOLIA_RPC_URL: "" })).toThrow(
+      /BASE_SEPOLIA_RPC_URL/,
+    );
+  });
+
+  it("keeps retired subscription contracts next to the current one", () => {
+    const old = "0x3333333333333333333333333333333333333333";
+    const [deployment] = parseDeployments({
+      ...SEPOLIA,
+      BASE_SEPOLIA_RETIRED_SUBSCRIPTION_MANAGERS: ` ${old} , ${SEPOLIA.BASE_SEPOLIA_SUBSCRIPTION_MANAGER},`,
+    });
+    expect(subscriptionManagersOf(deployment)).toEqual([
+      SEPOLIA.BASE_SEPOLIA_SUBSCRIPTION_MANAGER,
+      old,
+    ]);
+    expect(() =>
+      parseDeployments({ ...SEPOLIA, BASE_SEPOLIA_RETIRED_SUBSCRIPTION_MANAGERS: "0x12" }),
+    ).toThrow(/RETIRED_SUBSCRIPTION_MANAGERS/);
   });
 });

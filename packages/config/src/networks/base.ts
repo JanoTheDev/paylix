@@ -17,6 +17,8 @@ export const BASE = {
   viemChain: base,
   blockExplorer: "https://basescan.org",
   displayLabel: "Base (Mainnet)",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
     // Bridged from Ethereum via the Base bridge. Not canonical MakerDAO.
@@ -33,6 +35,8 @@ export const BASE_SEPOLIA = {
   viemChain: baseSepolia,
   blockExplorer: "https://sepolia.basescan.org",
   displayLabel: "Base Sepolia (Testnet)",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_MOCK_USDC_ADDRESS"),
   },

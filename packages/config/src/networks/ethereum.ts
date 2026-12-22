@@ -20,6 +20,8 @@ export const ETHEREUM = {
   viemChain: mainnet,
   blockExplorer: "https://etherscan.io",
   displayLabel: "Ethereum (Mainnet)",
+  confirmations: 12,
+  pollIntervalMs: 12_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"),
     USDT: withAddress(USDT_STANDARD, "0xdAC17F958D2ee523a2206206994597C13D831ec7"),
@@ -38,6 +40,8 @@ export const ETHEREUM_SEPOLIA = {
   viemChain: sepolia,
   blockExplorer: "https://sepolia.etherscan.io",
   displayLabel: "Ethereum Sepolia (Testnet)",
+  confirmations: 5,
+  pollIntervalMs: 12_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_ETHEREUM_SEPOLIA_MOCK_USDC_ADDRESS"),
   },

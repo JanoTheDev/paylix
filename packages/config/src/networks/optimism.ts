@@ -19,6 +19,8 @@ export const OPTIMISM = {
   viemChain: optimism,
   blockExplorer: "https://optimistic.etherscan.io",
   displayLabel: "OP Mainnet",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"),
     USDT: withAddress(USDT_STANDARD, "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"),
@@ -36,6 +38,8 @@ export const OP_SEPOLIA = {
   viemChain: optimismSepolia,
   blockExplorer: "https://sepolia-optimism.etherscan.io",
   displayLabel: "OP Sepolia (Testnet)",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_OP_SEPOLIA_MOCK_USDC_ADDRESS"),
   },

@@ -19,6 +19,8 @@ export const ARBITRUM = {
   viemChain: arbitrum,
   blockExplorer: "https://arbiscan.io",
   displayLabel: "Arbitrum One (Mainnet)",
+  confirmations: 40,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"),
     USDT: withAddress(USDT_STANDARD, "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"),
@@ -36,6 +38,8 @@ export const ARBITRUM_SEPOLIA = {
   viemChain: arbitrumSepolia,
   blockExplorer: "https://sepolia.arbiscan.io",
   displayLabel: "Arbitrum Sepolia (Testnet)",
+  confirmations: 40,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_ARBITRUM_SEPOLIA_MOCK_USDC_ADDRESS"),
   },

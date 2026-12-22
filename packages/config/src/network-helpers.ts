@@ -19,7 +19,7 @@ export function getActiveNetwork(): ActiveNetwork {
       `NEXT_PUBLIC_NETWORK is not set. Valid keys: ${Object.keys(NETWORKS).join(", ")}`,
     );
   }
-  if (!(key in NETWORKS)) {
+  if (!Object.hasOwn(NETWORKS, key)) {
     throw new Error(
       `NEXT_PUBLIC_NETWORK='${key}' is not a known network. Valid keys: ${Object.keys(NETWORKS).join(", ")}`,
     );
@@ -67,13 +67,13 @@ export function resolveTokenAddress(token: TokenConfig): `0x${string}` {
 }
 
 export function assertValidNetworkKey(k: string): asserts k is NetworkKey {
-  if (!(k in NETWORKS)) {
+  if (!Object.hasOwn(NETWORKS, k)) {
     throw new Error(`Invalid network key '${k}'. Valid: ${Object.keys(NETWORKS).join(", ")}`);
   }
 }
 
 export function assertValidTokenSymbol(network: NetworkConfig, symbol: string): void {
-  if (!(symbol in network.tokens)) {
+  if (!Object.hasOwn(network.tokens, symbol)) {
     throw new Error(
       `Token '${symbol}' is not registered on ${network.chainName}. Available: ${Object.keys(network.tokens).join(", ")}`,
     );
@@ -81,7 +81,7 @@ export function assertValidTokenSymbol(network: NetworkConfig, symbol: string): 
 }
 
 export function getToken(networkKey: NetworkKey, tokenSymbol: string): TokenConfig {
-  if (!(networkKey in NETWORKS)) {
+  if (!Object.hasOwn(NETWORKS, networkKey)) {
     throw new Error(
       `Unknown network key '${networkKey}'. Valid: ${Object.keys(NETWORKS).join(", ")}`,
     );

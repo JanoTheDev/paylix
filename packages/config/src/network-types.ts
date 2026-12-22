@@ -48,5 +48,12 @@ export interface NetworkConfig<K extends string = string> {
   viemChain: Chain;
   blockExplorer: string;
   displayLabel: string;
+  /**
+   * Blocks an event must be deep before the indexer believes it: enough to
+   * outlive a normal reorganisation, about ten seconds on a fast chain.
+   */
+  confirmations: number;
+  /** How often the indexer asks for new blocks. */
+  pollIntervalMs: number;
   tokens: Record<string, TokenConfig>;
 }

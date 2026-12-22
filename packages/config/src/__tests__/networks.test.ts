@@ -574,3 +574,20 @@ describe("getAllNetworks", () => {
     expect(mainnets.length).toBe(testnets.length);
   });
 });
+
+describe("names every object has", () => {
+  it.each(["constructor", "toString", "__proto__"])("%s is no network and no token", (name) => {
+    expect(() => assertValidNetworkKey(name)).toThrow(/Invalid network key/);
+    expect(() => getToken(name as NetworkKey, "USDC")).toThrow(/Unknown network key/);
+    expect(() => getToken("base", name)).toThrow(/not registered/);
+  });
+});
+
+describe("indexer settings", () => {
+  it("every network says how deep and how often to read", () => {
+    for (const network of getAllNetworks()) {
+      expect(network.confirmations).toBeGreaterThan(0);
+      expect(network.pollIntervalMs).toBeGreaterThanOrEqual(1000);
+    }
+  });
+});

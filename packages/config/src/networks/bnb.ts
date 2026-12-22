@@ -18,6 +18,8 @@ export const BNB = {
   viemChain: bsc,
   blockExplorer: "https://bscscan.com",
   displayLabel: "BNB Chain (Mainnet)",
+  confirmations: 15,
+  pollIntervalMs: 3_000,
   tokens: {
     // Binance-Peg bridged, 18 decimals, no native EIP-2612.
     USDC: withAddress(USDC_BNB_BRIDGED, "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"),
@@ -35,6 +37,8 @@ export const BNB_TESTNET = {
   viemChain: bscTestnet,
   blockExplorer: "https://testnet.bscscan.com",
   displayLabel: "BNB Chain Testnet",
+  confirmations: 15,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_BNB_TESTNET_MOCK_USDC_ADDRESS"),
   },

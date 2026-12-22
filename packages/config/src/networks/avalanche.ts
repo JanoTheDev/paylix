@@ -19,6 +19,8 @@ export const AVALANCHE = {
   viemChain: avalanche,
   blockExplorer: "https://snowtrace.io",
   displayLabel: "Avalanche (Mainnet)",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E"),
     USDT: withAddress(USDT_STANDARD, "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7"),
@@ -36,6 +38,8 @@ export const AVALANCHE_FUJI = {
   viemChain: avalancheFuji,
   blockExplorer: "https://testnet.snowtrace.io",
   displayLabel: "Avalanche Fuji (Testnet)",
+  confirmations: 5,
+  pollIntervalMs: 3_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_FUJI_MOCK_USDC_ADDRESS"),
   },

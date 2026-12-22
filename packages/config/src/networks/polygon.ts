@@ -19,6 +19,8 @@ export const POLYGON = {
   viemChain: polygon,
   blockExplorer: "https://polygonscan.com",
   displayLabel: "Polygon (Mainnet)",
+  confirmations: 20,
+  pollIntervalMs: 4_000,
   tokens: {
     USDC: withAddress(USDC_MAINNET, "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"),
     USDT: withAddress(USDT_STANDARD, "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"),
@@ -36,6 +38,8 @@ export const POLYGON_AMOY = {
   viemChain: polygonAmoy,
   blockExplorer: "https://amoy.polygonscan.com",
   displayLabel: "Polygon Amoy (Testnet)",
+  confirmations: 20,
+  pollIntervalMs: 4_000,
   tokens: {
     USDC: withEnvVar(MOCK_USDC, "NEXT_PUBLIC_POLYGON_AMOY_MOCK_USDC_ADDRESS"),
   },
