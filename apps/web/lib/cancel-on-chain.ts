@@ -1,0 +1,143 @@
+import { emailOutbox, type Subscription, subscriptions } from "@paylix/db/schema";
+import { eq, sql } from "drizzle-orm";
+import type { Hex } from "viem";
+import { type CheckoutFailure, failure } from "./checkout-sessions";
+import { ON_CHAIN_SUBSCRIPTION_STATUS, SUBSCRIPTION_MANAGER_ABI } from "./contracts";
+import { db } from "./db";
+import { resolveDeploymentForMode, type WebDeployment } from "./deployment";
+import { createRelayerClient, safeMessage } from "./relayer";
+import { emitSubscriptionEvent } from "./subscription-events";
+
+/** Somebody is waiting for the answer. The keeper finishes what takes longer. */
+const RECEIPT_TIMEOUT_MS = 30_000;
+
+/** The contract that holds this subscription, or null when this server does not serve it. */
+export function deploymentOf(sub: Subscription): WebDeployment | null {
+  try {
+    const deployment = resolveDeploymentForMode(sub.livemode);
+    if (deployment.networkKey !== sub.networkKey) return null;
+    // An older contract keeps its subscriptions after a new one is deployed.
+    return {
+      ...deployment,
+      subscriptionManager: (sub.contractAddress || deployment.subscriptionManager) as Hex,
+    };
+  } catch (err) {
+    console.error(`[subscriptions] no deployment for ${sub.id}:`, safeMessage(err));
+    return null;
+  }
+}
+
+export async function readOnChain(deployment: WebDeployment, onChainId: string) {
+  const [subscriber, merchant, token, amount, interval, next, , , , status] =
+    await createRelayerClient(deployment).readContract({
+      address: deployment.subscriptionManager,
+      abi: SUBSCRIPTION_MANAGER_ABI,
+      functionName: "subscriptions",
+      args: [BigInt(onChainId)],
+    });
+  return {
+    subscriber,
+    merchant,
+    token,
+    amount,
+    interval,
+    nextChargeDate: new Date(Number(next) * 1000),
+    status,
+  };
+}
+
+/**
+ * Ends a subscription on the chain and then here, never the other way round:
+ * a row that says "cancelled" must not be chargeable any more.
+ *
+ * `cancel_requested_at` has to be set before. From then on the keeper charges
+ * nothing, and it finishes the cancel when this call fails half way.
+ */
+export async function cancelOnChain(
+  sub: Subscription,
+): Promise<{ ok: true; txHash: Hex | null } | CheckoutFailure> {
+  const failed = failure(
+    "cancel_failed",
+    "The network has not confirmed the cancellation yet. No further payment will be taken, and we keep trying.",
+    502,
+  );
+  const deployment = deploymentOf(sub);
+  if (!deployment || !sub.onChainId) return failed;
+  const id = sub.onChainId;
+
+  let txHash: Hex | null = null;
+  try {
+    const before = await readOnChain(deployment, id);
+    if (before.status === ON_CHAIN_SUBSCRIPTION_STATUS.None) {
+      throw new Error("the contract does not know this subscription");
+    }
+    if (before.status !== ON_CHAIN_SUBSCRIPTION_STATUS.Cancelled) {
+      try {
+        const relayer = createRelayerClient(deployment);
+        txHash = await relayer.writeContract({
+          address: deployment.subscriptionManager,
+          abi: SUBSCRIPTION_MANAGER_ABI,
+          functionName: "cancelSubscriptionByRelayerForSubscriber",
+          // Whoever the contract says it is. The customer's profile may hold
+          // another wallet, and then the contract refuses.
+          args: [BigInt(id), before.subscriber],
+        });
+        const receipt = await relayer.waitForTransactionReceipt({
+          hash: txHash,
+          timeout: RECEIPT_TIMEOUT_MS,
+        });
+        if (receipt.status !== "success") throw new Error(`${txHash} was reverted`);
+      } catch (err) {
+        // Another cancel may have been faster.
+        const after = await readOnChain(deployment, id);
+        if (after.status !== ON_CHAIN_SUBSCRIPTION_STATUS.Cancelled) throw err;
+        txHash = null;
+      }
+    }
+  } catch (err) {
+    console.error(`[subscriptions] cancelling ${sub.id} on chain failed:`, safeMessage(err));
+    return failed;
+  }
+  await finishCancel(sub.id);
+  return { ok: true, txHash };
+}
+
+/** Only after the chain says so. Whoever changes the row tells the merchant and the customer. */
+async function finishCancel(id: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.id, id)).for("update");
+    await tx
+      .update(subscriptions)
+      .set({
+        status: "cancelled",
+        cancelAtPeriodEnd: false,
+        cancelRequestedAt: null,
+        nextChargeDate: null,
+        cancelledAt: sql`coalesce(${subscriptions.cancelledAt}, now())`,
+      })
+      .where(eq(subscriptions.id, id));
+    if (sub.status === "cancelled") return;
+
+    const [successor] = await tx
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(eq(subscriptions.replacesSubscriptionId, id))
+      .limit(1);
+    await emitSubscriptionEvent(tx, sub, "subscription.cancelled", {
+      status: "cancelled",
+      reason: successor ? "replaced" : "requested",
+      currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
+    });
+    // After a change of plan or wallet the customer still has a subscription.
+    if (successor) return;
+    await tx
+      .insert(emailOutbox)
+      .values({
+        kind: "subscription-cancelled",
+        dedupeKey: `subscription-cancelled:${id}`,
+        organizationId: sub.organizationId,
+        data: { subscriptionId: id },
+      })
+      .onConflictDoNothing({ target: emailOutbox.dedupeKey });
+  });
+}
