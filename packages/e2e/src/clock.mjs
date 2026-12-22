@@ -30,3 +30,5 @@ process.on("message", (m) => {
   if (m?.labStop) process.emit("SIGTERM", "SIGTERM");
 });
 process.on("disconnect", () => process.exit(1));
+// The lab must not keep a finished tool alive.
+process.channel?.unref();
