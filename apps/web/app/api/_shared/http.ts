@@ -14,6 +14,7 @@
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { apiError } from "@/lib/api-error";
+import { readBodyText } from "@/lib/request-body";
 
 export type BodyResult<T> =
   | { ok: true; data: T }
@@ -26,16 +27,10 @@ export type BodyResult<T> =
 export async function readJsonBody(
   request: Request,
 ): Promise<BodyResult<unknown>> {
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    return {
-      ok: false,
-      response: apiError("invalid_body", "Request body must be valid JSON.", 400),
-    };
-  }
-  return { ok: true, data: raw };
+  const body = await readBodyText(request);
+  if (!body.ok) return body;
+  // An empty body is refused here; parseJsonBody reads it as null.
+  return parseJsonBody(body.text || " ");
 }
 
 /** Same contract as {@link readJsonBody} for the already-buffered body that

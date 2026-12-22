@@ -2,13 +2,19 @@ import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { idempotencyKeys } from "@paylix/db/schema";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { apiError } from "./api-error";
+import { readBodyText } from "./request-body";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 const POLL_INTERVAL_MS = 100;
 const MAX_POLL_DURATION_MS = 10_000;
-export const STALE_SENTINEL_MS = 30_000;
+/**
+ * After this an unfinished request counts as crashed and may run again. Must
+ * stay above the longest handler: viem waits up to 3 minutes for a receipt.
+ */
+export const STALE_SENTINEL_MS = 10 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 export function hashRequestBody(body: string): string {
   return createHash("sha256").update(body).digest("hex");
@@ -27,6 +33,7 @@ export type SentinelResult =
   | { kind: "hit"; responseStatus: number; responseBody: unknown }
   | { kind: "processing" }
   | { kind: "stale" }
+  | { kind: "not_stored" }
   | { kind: "conflict" };
 
 export function evaluateSentinel(input: {
@@ -38,6 +45,7 @@ export function evaluateSentinel(input: {
   if (input.existing.requestHash !== input.requestHash) return { kind: "conflict" };
 
   if (input.existing.completedAt !== null && input.existing.responseStatus !== null) {
+    if (input.existing.responseBody === null) return { kind: "not_stored" };
     return {
       kind: "hit",
       responseStatus: input.existing.responseStatus,
@@ -57,7 +65,55 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function readSentinel(organizationId: string, key: string): Promise<SentinelRow | null> {
+interface Reservation {
+  organizationId: string;
+  key: string;
+  requestHash: string;
+  livemode: boolean;
+}
+
+/** `createdAt` tells our reservation from that of a caller who took over. */
+function ownRow(r: Reservation, createdAt: Date) {
+  return and(
+    eq(idempotencyKeys.organizationId, r.organizationId),
+    eq(idempotencyKeys.key, r.key),
+    eq(idempotencyKeys.createdAt, createdAt),
+  );
+}
+
+/**
+ * Claims the key in one statement, so of many simultaneous callers exactly one
+ * wins. An expired row is replaced; an unfinished one only by the same request
+ * and only once it counts as crashed.
+ */
+async function reserve(r: Reservation): Promise<Date | null> {
+  const now = new Date();
+  const fresh = {
+    requestHash: r.requestHash,
+    livemode: r.livemode,
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + TTL_MS),
+  };
+  const [row] = await db
+    .insert(idempotencyKeys)
+    .values({ organizationId: r.organizationId, key: r.key, ...fresh })
+    .onConflictDoUpdate({
+      target: [idempotencyKeys.organizationId, idempotencyKeys.key],
+      set: { ...fresh, responseStatus: null, responseBody: null, completedAt: null },
+      setWhere: or(
+        lt(idempotencyKeys.expiresAt, now),
+        and(
+          eq(idempotencyKeys.requestHash, r.requestHash),
+          isNull(idempotencyKeys.completedAt),
+          lt(idempotencyKeys.createdAt, new Date(now.getTime() - STALE_SENTINEL_MS)),
+        ),
+      ),
+    })
+    .returning({ createdAt: idempotencyKeys.createdAt });
+  return row?.createdAt ?? null;
+}
+
+async function readSentinel(r: Reservation): Promise<SentinelRow | null> {
   const [row] = await db
     .select({
       requestHash: idempotencyKeys.requestHash,
@@ -69,145 +125,88 @@ async function readSentinel(organizationId: string, key: string): Promise<Sentin
     .from(idempotencyKeys)
     .where(
       and(
-        eq(idempotencyKeys.organizationId, organizationId),
-        eq(idempotencyKeys.key, key),
-        gt(idempotencyKeys.expiresAt, new Date()),
+        eq(idempotencyKeys.organizationId, r.organizationId),
+        eq(idempotencyKeys.key, r.key),
       ),
     );
   return row ?? null;
 }
 
-async function deleteSentinel(organizationId: string, key: string): Promise<void> {
+async function release(r: Reservation, createdAt: Date): Promise<void> {
   await db
     .delete(idempotencyKeys)
-    .where(
-      and(
-        eq(idempotencyKeys.organizationId, organizationId),
-        eq(idempotencyKeys.key, key),
-      ),
-    );
+    .where(ownRow(r, createdAt))
+    .catch((err) => console.error("[idempotency] could not release a key:", err));
 }
 
 async function runAndStore(
-  organizationId: string,
-  key: string,
-  rawBody: string,
-  handler: (rawBody: string) => Promise<Response>,
+  r: Reservation,
+  createdAt: Date,
+  run: () => Promise<Response>,
+  secretResponse: boolean,
 ): Promise<Response> {
+  let response: Response;
   try {
-    const response = await handler(rawBody);
+    response = await run();
+  } catch (err) {
+    await release(r, createdAt);
+    throw err;
+  }
 
-    let responseBody: unknown;
+  // A temporary failure must not answer every retry for a day.
+  if (response.status === 429 || response.status >= 500) {
+    await release(r, createdAt);
+    return response;
+  }
+
+  let responseBody: unknown = null;
+  if (!(secretResponse && response.ok)) {
     try {
       responseBody = await response.clone().json();
     } catch {
-      await deleteSentinel(organizationId, key);
+      await release(r, createdAt);
       return response;
     }
-
-    await db
-      .update(idempotencyKeys)
-      .set({
-        responseStatus: response.status,
-        responseBody,
-        completedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(idempotencyKeys.organizationId, organizationId),
-          eq(idempotencyKeys.key, key),
-        ),
-      );
-
-    return response;
-  } catch (err) {
-    await deleteSentinel(organizationId, key);
-    throw err;
-  }
-}
-
-async function pollForSentinel(
-  organizationId: string,
-  key: string,
-  rawBody: string,
-  requestHash: string,
-  handler: (rawBody: string) => Promise<Response>,
-  deadline: number,
-): Promise<Response> {
-  while (Date.now() < deadline) {
-    const row = await readSentinel(organizationId, key);
-    const decision = evaluateSentinel({
-      existing: row,
-      requestHash,
-      now: new Date(),
-    });
-
-    if (decision.kind === "hit") {
-      return NextResponse.json(decision.responseBody, { status: decision.responseStatus });
-    }
-
-    if (decision.kind === "conflict") {
-      return apiError(
-        "idempotency_key_reused",
-        "Idempotency-Key was reused with a different request body.",
-        409,
-      );
-    }
-
-    if (decision.kind === "miss") {
-      return runIdempotency(organizationId, key, rawBody, requestHash, handler, deadline);
-    }
-
-    if (decision.kind === "stale") {
-      await deleteSentinel(organizationId, key);
-      return runIdempotency(organizationId, key, rawBody, requestHash, handler, deadline);
-    }
-
-    await sleep(POLL_INTERVAL_MS);
   }
 
-  return apiError(
-    "idempotency_processing_timeout",
-    "Another request with the same Idempotency-Key is still processing. Retry after a short delay.",
-    503,
-  );
+  // The work is done. If this write fails the key stays reserved, because
+  // freeing it would let a retry do the work a second time.
+  await db
+    .update(idempotencyKeys)
+    .set({ responseStatus: response.status, responseBody, completedAt: new Date() })
+    .where(ownRow(r, createdAt))
+    .catch((err) => console.error("[idempotency] could not store a response:", err));
+  return response;
 }
 
-async function runIdempotency(
-  organizationId: string,
-  key: string,
-  rawBody: string,
-  requestHash: string,
-  handler: (rawBody: string) => Promise<Response>,
-  deadline: number,
-): Promise<Response> {
-  const reserveAttempt = await db
-    .insert(idempotencyKeys)
-    .values({
-      organizationId,
-      key,
-      requestHash,
-      // Keys are not separated by mode yet.
-      livemode: false,
-      expiresAt: new Date(Date.now() + TTL_MS),
-    })
-    .onConflictDoNothing()
-    .returning({ requestHash: idempotencyKeys.requestHash });
-
-  if (reserveAttempt.length > 0) {
-    return runAndStore(organizationId, key, rawBody, handler);
-  }
-
-  return pollForSentinel(organizationId, key, rawBody, requestHash, handler, deadline);
+let lastSweep = 0;
+function sweepExpired(): void {
+  if (Date.now() - lastSweep < SWEEP_INTERVAL_MS) return;
+  lastSweep = Date.now();
+  void db
+    .delete(idempotencyKeys)
+    .where(lt(idempotencyKeys.expiresAt, new Date()))
+    .catch((err) => console.error("[idempotency] sweep failed:", err));
 }
 
+/**
+ * Runs `handler` once per Idempotency-Key and replays its answer.
+ *
+ * A key belongs to one team, one mode and one request: another method, path,
+ * query or body with the same key is refused. Pass `secretResponse` when the
+ * answer holds a secret; it is then never stored, and a repeat is refused.
+ */
 export async function withIdempotency(
   request: Request,
-  organizationId: string,
+  // A bare id is for callers that do not pass their mode yet.
+  scope: string | { organizationId: string; livemode: boolean },
   handler: (rawBody: string) => Promise<Response>,
+  options: { secretResponse?: boolean } = {},
 ): Promise<Response> {
   const key = request.headers.get("idempotency-key");
-  const rawBody = await request.text();
+  const body = await readBodyText(request);
+  if (!body.ok) return body.response;
+  const rawBody = body.text;
 
   if (!key) {
     return handler(rawBody);
@@ -221,8 +220,61 @@ export async function withIdempotency(
     );
   }
 
-  const requestHash = hashRequestBody(rawBody);
-  const deadline = Date.now() + MAX_POLL_DURATION_MS;
+  const { organizationId, livemode } =
+    typeof scope === "string" ? { organizationId: scope, livemode: false } : scope;
+  const mode = typeof scope === "string" ? "any" : livemode ? "live" : "test";
+  const url = new URL(request.url);
+  const reservation: Reservation = {
+    organizationId,
+    livemode,
+    key: `${mode}:${key}`,
+    requestHash: hashRequestBody(
+      `${request.method} ${url.pathname}${url.search}\n${rawBody}`,
+    ),
+  };
 
-  return runIdempotency(organizationId, key, rawBody, requestHash, handler, deadline);
+  sweepExpired();
+  const deadline = Date.now() + MAX_POLL_DURATION_MS;
+  while (Date.now() < deadline) {
+    const createdAt = await reserve(reservation);
+    if (createdAt) {
+      return runAndStore(
+        reservation,
+        createdAt,
+        () => handler(rawBody),
+        options.secretResponse ?? false,
+      );
+    }
+
+    const decision = evaluateSentinel({
+      existing: await readSentinel(reservation),
+      requestHash: reservation.requestHash,
+      now: new Date(),
+    });
+    if (decision.kind === "hit") {
+      return NextResponse.json(decision.responseBody, { status: decision.responseStatus });
+    }
+    if (decision.kind === "conflict") {
+      return apiError(
+        "idempotency_key_reused",
+        "Idempotency-Key was already used for a different request.",
+        409,
+      );
+    }
+    if (decision.kind === "not_stored") {
+      return apiError(
+        "idempotency_response_not_stored",
+        "This request already succeeded. Its response held a secret and was not kept, so it cannot be repeated.",
+        409,
+      );
+    }
+    // Still running, or just freed: try again shortly.
+    await sleep(POLL_INTERVAL_MS);
+  }
+
+  return apiError(
+    "idempotency_processing_timeout",
+    "Another request with the same Idempotency-Key is still processing. Retry after a short delay.",
+    503,
+  );
 }

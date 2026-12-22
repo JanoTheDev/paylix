@@ -102,4 +102,20 @@ describe("evaluateSentinel", () => {
     });
     expect(processing.kind).toBe("conflict");
   });
+
+  it("does not call a request crashed while it can still be waiting for a receipt", () => {
+    const threeMinutes = 3 * 60 * 1000;
+    const result = evaluateSentinel({
+      existing: {
+        requestHash: hash,
+        responseStatus: null,
+        responseBody: null,
+        completedAt: null,
+        createdAt: new Date(now.getTime() - threeMinutes),
+      },
+      requestHash: hash,
+      now,
+    });
+    expect(result.kind).toBe("processing");
+  });
 });
