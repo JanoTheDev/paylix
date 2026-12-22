@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { startTransition } from "react";
 import { PageShell, PageHeader, ErrorState } from "@/components/paykit";
 
 export default function DashboardError({
@@ -9,6 +11,7 @@ export default function DashboardError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   return (
     <PageShell>
       <PageHeader
@@ -22,7 +25,13 @@ export default function DashboardError({
             ? `We hit an unexpected error. Reference: ${error.digest}`
             : "We hit an unexpected error while loading this page."
         }
-        onRetry={reset}
+        onRetry={() =>
+          // reset() alone draws the same failed answer of the server again.
+          startTransition(() => {
+            router.refresh();
+            reset();
+          })
+        }
       />
     </PageShell>
   );
