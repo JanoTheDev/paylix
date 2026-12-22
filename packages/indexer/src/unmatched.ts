@@ -1,12 +1,12 @@
 import { createDb } from "@paylix/db/client";
 import { type UnmatchedEvent, unmatchedEvents } from "@paylix/db/schema";
-import { and, asc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { config } from "./config";
 import { errorText } from "./error-text";
 import { type ChainEvent, isEventType, reviveArgs, storeArgs } from "./events";
 import { handleEvent, type Outcome } from "./handlers";
+import { alertOperator } from "./operator-alert";
 import { shouldWarn, summarizeRetryPass } from "./unmatched-metrics";
-import { dispatchSystemWebhook } from "./webhook-dispatch";
 
 const db = createDb(config.databaseUrl);
 
@@ -40,8 +40,24 @@ async function apply(event: ChainEvent): Promise<Outcome> {
  */
 export async function applyOrKeep(event: ChainEvent): Promise<Outcome> {
   const outcome = await apply(event);
-  if (!outcome.done) await keep(event, outcome);
+  if (outcome.done) await forget(event);
+  else await keep(event, outcome);
   return outcome;
+}
+
+/** Once settled, by a re-scan for example, it is no longer without an order. */
+async function forget(event: ChainEvent): Promise<void> {
+  await db
+    .delete(unmatchedEvents)
+    .where(
+      and(
+        eq(unmatchedEvents.txHash, event.txHash),
+        eq(unmatchedEvents.eventType, event.type),
+        event.logIndex === null
+          ? isNull(unmatchedEvents.logIndex)
+          : or(isNull(unmatchedEvents.logIndex), eq(unmatchedEvents.logIndex, event.logIndex)),
+      ),
+    );
 }
 
 async function keep(event: ChainEvent, outcome: Kept): Promise<void> {
@@ -102,61 +118,32 @@ export function reviveEvent(row: UnmatchedEvent): ChainEvent | null {
   } as ChainEvent;
 }
 
+type Results = Array<{ createdAt: Date; matched: boolean }>;
+
 /**
- * Tries kept events again, oldest first, and gives up on those that cannot be
- * matched. Giving up is always reported: it is money without an order.
+ * Tries everything again that is due, live money first, and gives up on what
+ * cannot be matched. Giving up is always reported: it is money without an order.
  */
 export async function retryUnmatchedEvents(): Promise<void> {
+  const results: Results = [];
+  const lost: UnmatchedEvent[] = [];
+  // What becomes due meanwhile waits for the next sweep, so this one ends.
   const due = and(
     eq(unmatchedEvents.status, "pending"),
-    lte(unmatchedEvents.nextAttemptAt, sql`now()`),
+    lte(unmatchedEvents.nextAttemptAt, new Date()),
   );
-  const rows = await db
-    .select()
-    .from(unmatchedEvents)
-    .where(due)
-    .orderBy(asc(unmatchedEvents.createdAt))
-    .limit(BATCH);
-  if (rows.length === 0) return;
-
-  const results: Array<{ createdAt: Date; matched: boolean }> = [];
-  const abandoned: UnmatchedEvent[] = [];
-
-  for (const row of rows) {
-    const attempts = row.attempts + 1;
-    // Taken by moving the next try, in one statement, so a second indexer
-    // leaves it alone and a crash only delays it.
-    const [claimed] = await db
-      .update(unmatchedEvents)
-      .set({ attempts, nextAttemptAt: new Date(Date.now() + retryDelayMs(attempts + 1)) })
-      .where(and(eq(unmatchedEvents.id, row.id), eq(unmatchedEvents.attempts, row.attempts), due))
-      .returning({ id: unmatchedEvents.id });
-    if (!claimed) continue;
-
-    const event = reviveEvent(row);
-    const outcome: Outcome = event
-      ? await apply(event)
-      : { done: false, reason: "The stored event is incomplete", final: true };
-    results.push({ createdAt: row.createdAt, matched: outcome.done });
-
-    if (outcome.done) {
-      await db.delete(unmatchedEvents).where(eq(unmatchedEvents.id, row.id));
-      continue;
-    }
-    const givenUp = outcome.final === true || attempts >= MAX_UNMATCHED_ATTEMPTS;
-    const [kept] = await db
-      .update(unmatchedEvents)
-      .set({
-        reason: outcome.reason,
-        organizationId: outcome.organizationId ?? row.organizationId,
-        status: givenUp ? "abandoned" : "pending",
-      })
-      .where(eq(unmatchedEvents.id, row.id))
-      .returning();
-    if (givenUp && kept) abandoned.push(kept);
+  for (;;) {
+    const rows = await db
+      .select()
+      .from(unmatchedEvents)
+      .where(due)
+      .orderBy(desc(unmatchedEvents.livemode), asc(unmatchedEvents.createdAt))
+      .limit(BATCH);
+    for (const row of rows) await retry(row, due, results, lost);
+    if (rows.length < BATCH) break;
   }
-
-  if (abandoned.length > 0) await reportAbandoned(abandoned);
+  if (lost.length > 0) await giveUp(lost);
+  if (results.length === 0) return;
 
   const [{ pending }] = await db
     .select({ pending: sql<number>`cast(count(*) as int)` })
@@ -173,29 +160,73 @@ export async function retryUnmatchedEvents(): Promise<void> {
   }
 }
 
-/** One message per sweep: anyone can cause such events, and cheaply on a test chain. */
-async function reportAbandoned(rows: UnmatchedEvent[]): Promise<void> {
-  for (const row of rows) {
+async function retry(
+  row: UnmatchedEvent,
+  due: SQL | undefined,
+  results: Results,
+  lost: UnmatchedEvent[],
+): Promise<void> {
+  const attempts = row.attempts + 1;
+  // Taken by moving the next try, in one statement, so a second indexer
+  // leaves it alone and a crash only delays it.
+  const [claimed] = await db
+    .update(unmatchedEvents)
+    .set({ attempts, nextAttemptAt: new Date(Date.now() + retryDelayMs(attempts + 1)) })
+    .where(and(eq(unmatchedEvents.id, row.id), eq(unmatchedEvents.attempts, row.attempts), due))
+    .returning();
+  if (!claimed) return;
+
+  const event = reviveEvent(row);
+  const outcome: Outcome = event
+    ? await apply(event)
+    : { done: false, reason: "The stored event is incomplete", final: true };
+  results.push({ createdAt: row.createdAt, matched: outcome.done });
+
+  const where = eq(unmatchedEvents.id, row.id);
+  if (outcome.done) {
+    await db.delete(unmatchedEvents).where(where);
+    return;
+  }
+  const { reason } = outcome;
+  const organizationId = outcome.organizationId ?? row.organizationId;
+  await db.update(unmatchedEvents).set({ reason, organizationId }).where(where);
+  if (outcome.final || attempts >= MAX_UNMATCHED_ATTEMPTS) {
+    lost.push({ ...claimed, reason, organizationId });
+  }
+}
+
+/**
+ * One message per sweep: anyone can cause such events, and cheaply on a test
+ * chain. The rows are given up only after the message is stored. When that
+ * fails they are tried, and reported, again.
+ */
+async function giveUp(lost: UnmatchedEvent[]): Promise<void> {
+  for (const row of lost) {
     console.error(
       `[Unmatched Retry] Gave up on ${row.eventType} ${row.txHash} on ${row.networkKey}: ${row.reason}`,
     );
   }
-  try {
-    await dispatchSystemWebhook("system.unmatched_event_abandoned", {
-      count: rows.length,
-      events: rows.slice(0, 10).map((row) => ({
-        id: row.id,
-        organizationId: row.organizationId,
-        networkKey: row.networkKey,
-        livemode: row.livemode,
-        eventType: row.eventType,
-        txHash: row.txHash,
-        blockNumber: row.blockNumber,
-        reason: row.reason,
-        attempts: row.attempts,
-      })),
-    });
-  } catch (err) {
-    console.error("[Unmatched Retry] The alert was not sent:", errorText(err));
-  }
+  await alertOperator("system.unmatched_event_abandoned", {
+    count: lost.length,
+    events: lost.slice(0, 10).map((row) => ({
+      id: row.id,
+      organizationId: row.organizationId,
+      networkKey: row.networkKey,
+      livemode: row.livemode,
+      eventType: row.eventType,
+      txHash: row.txHash,
+      blockNumber: row.blockNumber,
+      reason: row.reason,
+      attempts: row.attempts,
+    })),
+  });
+  await db
+    .update(unmatchedEvents)
+    .set({ status: "abandoned" })
+    .where(
+      inArray(
+        unmatchedEvents.id,
+        lost.map(({ id }) => id),
+      ),
+    );
 }

@@ -1,4 +1,4 @@
-import { unmatchedEvents } from "@paylix/db/schema";
+import { checkoutSessions, unmatchedEvents } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -17,6 +17,7 @@ import {
   USDC,
   VAULT,
 } from "./setup-db";
+import * as handlers from "../handlers";
 import { applyOrKeep, MAX_UNMATCHED_ATTEMPTS, retryDelayMs, retryUnmatchedEvents } from "../unmatched";
 
 const due = (txHash: string, values = {}) =>
@@ -70,7 +71,6 @@ describe.skipIf(!HAS_DB)("events without an order", () => {
     const team = await makeTeam();
     const session = await makeSession(team);
     const [late, waiting] = [await makeSession(team), paymentFor(session)];
-    const { checkoutSessions } = await import("@paylix/db/schema");
     await db.delete(checkoutSessions).where(eq(checkoutSessions.id, session.id));
     await applyOrKeep(waiting);
     expect((await keptEvent(waiting.txHash)).reason).toContain("No checkout");
@@ -99,8 +99,49 @@ describe.skipIf(!HAS_DB)("events without an order", () => {
     const lost = paymentFor({ id: "gone", merchantWallet: hex(20), amount: 5n });
     await applyOrKeep(lost);
     await due(lost.txHash);
+    const handled = vi.spyOn(handlers, "handleEvent");
     await Promise.all([retryUnmatchedEvents(), retryUnmatchedEvents()]);
+    expect(handled).toHaveBeenCalledTimes(1);
+    handled.mockRestore();
     expect((await keptEvent(lost.txHash)).attempts).toBe(1);
+  });
+
+  it("tries all that is due, live money first", async () => {
+    const lost = (livemode: boolean) =>
+      paymentFor({ id: hex(4), merchantWallet: hex(20), amount: 5n }, {}, { livemode });
+    for (let i = 0; i < 60; i++) await applyOrKeep(lost(false));
+    const live = lost(true);
+    await applyOrKeep(live);
+    await db.update(unmatchedEvents).set({ nextAttemptAt: new Date(0) });
+    const handled = vi.spyOn(handlers, "handleEvent");
+    await retryUnmatchedEvents();
+    expect(handled).toHaveBeenCalledTimes(61);
+    expect(handled.mock.calls[0][0].txHash).toBe(live.txHash);
+    handled.mockRestore();
+  });
+
+  it("does not give up on an event before the operator was told", async () => {
+    const paid = paymentFor(await makeSession(await makeTeam()), { amount: 1n });
+    await applyOrKeep(paid);
+    await due(paid.txHash);
+    state.alertFails = true;
+    await retryUnmatchedEvents().catch(() => {});
+    state.alertFails = false;
+    expect((await keptEvent(paid.txHash)).status).toBe("pending");
+    await due(paid.txHash);
+    await retryUnmatchedEvents();
+    expect((await keptEvent(paid.txHash)).status).toBe("abandoned");
+    expect(state.alerts).toHaveLength(1);
+  });
+
+  it("forgets a kept event that a re-scan has settled", async () => {
+    const session = await makeSession(await makeTeam(), { amount: 7n });
+    const paid = paymentFor(session, { amount: 5n });
+    await applyOrKeep(paid);
+    await due(paid.txHash, { status: "abandoned" });
+    await db.update(checkoutSessions).set({ amount: 5n }).where(eq(checkoutSessions.id, session.id));
+    expect(await applyOrKeep(paid)).toEqual({ done: true });
+    expect(await keptEvent(paid.txHash)).toBeUndefined();
   });
 
   it("replays rows written by the version before", async () => {

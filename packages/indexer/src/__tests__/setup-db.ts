@@ -39,12 +39,13 @@ const { state, testDatabase } = await vi.hoisted(async () => {
   const state = {
     /** What the chain answers for the next subscription read. */
     chain: {} as Record<string, unknown>,
+    alertFails: false,
     alerts: [] as Array<{ event: string; data: Record<string, unknown> }>,
     mails: [] as Array<Record<string, unknown>>,
   };
   return { state, testDatabase };
 });
-afterAll(() => testDatabase?.drop());
+afterAll(() => testDatabase?.drop(), 60_000);
 
 vi.mock("../chain-subscription", () => ({
   readChainSubscription: async () => {
@@ -52,8 +53,9 @@ vi.mock("../chain-subscription", () => ({
     return state.chain;
   },
 }));
-vi.mock("../webhook-dispatch", () => ({
-  dispatchSystemWebhook: async (event: string, data: Record<string, unknown>) => {
+vi.mock("../operator-alert", () => ({
+  alertOperator: async (event: string, data: Record<string, unknown>) => {
+    if (state.alertFails) throw new Error("the mail queue is down");
     state.alerts.push({ event, data });
   },
 }));
