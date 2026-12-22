@@ -1,88 +1,49 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { List, P, PageHeading, Sample, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Scheduled Cancellation" };
+export const metadata: Metadata = { title: "Pause and cancel" };
 
-export default function ScheduledCancellationPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Scheduled Cancellation"
-        description="Let customers cancel mid-cycle but keep access until the end of the billing period, with the option to undo before the boundary passes."
+        title="Pause and cancel"
+        description="End a subscription now or when the paid period is over, or hold it for a while."
       />
-
-      <Callout variant="info" title="Standard SaaS behavior">
-        The default <code>cancelSubscription</code> SDK call is an
-        immediate cancellation. For period-end cancellation, use{" "}
-        <code>scheduleSubscriptionCancellation</code> or call{" "}
-        <code>POST /api/subscriptions/:id/cancel</code> with{" "}
-        <code>{'{ "when": "period_end" }'}</code>.
-      </Callout>
-
-      <SectionHeading>Merchant flow</SectionHeading>
-      <CodeBlock language="ts">{`// Schedule: keeps status=active, flips on next_charge_date.
-const { cancelAt } = await paylix.scheduleSubscriptionCancellation(subId);
-
-// Undo before the boundary:
-await paylix.resumeSubscriptionSchedule(subId);`}</CodeBlock>
-
-      <SectionHeading>Portal flow</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Customer-facing endpoints (no API key, portal token auth):
-      </p>
-      <ul className="ml-5 list-disc space-y-1.5 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            POST /api/portal/cancel-at-period-end
-          </code>{" "}
-          — body:{" "}
-          <code>{'{ subscriptionId, customerId, token }'}</code>.
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            POST /api/portal/resume-schedule
-          </code>{" "}
-          — same body, clears the flag.
-        </li>
-      </ul>
-
-      <SectionHeading>Keeper behavior</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        On every tick the keeper checks due subscriptions. If{" "}
-        <code>cancel_at_period_end</code> is set, instead of charging it
-        flips the row to <code>cancelled</code>, nulls out{" "}
-        <code>next_charge_date</code>, and fires{" "}
-        <code>subscription.cancelled</code> with{" "}
-        <code>reason: "scheduled"</code>. No on-chain transaction — the
-        keeper is the only party that ever calls{" "}
-        <code>chargeSubscription</code>, so skipping here is sufficient.
-      </p>
-
-      <SubsectionHeading>Invariants</SubsectionHeading>
-      <ul className="ml-5 list-disc space-y-1.5 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <code>cancel_at_period_end</code> can only be set on an{" "}
-          <code>active</code> subscription with a{" "}
-          <code>next_charge_date</code>.
-        </li>
-        <li>
-          The{" "}
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            subscription.cancelled
-          </code>{" "}
-          webhook fires exactly once — at the flip, not at the schedule.
-        </li>
-        <li>
-          <code>cancelSubscription({'{ subscriptionId }'})</code> clears the
-          scheduled flag and flips status now.
-        </li>
-      </ul>
+      <SectionHeading>Cancel</SectionHeading>
+      <P>At the end of the period, so the customer keeps what they paid for:</P>
+      <Sample file="api/subscriptions.ts#scheduleSubscriptionCancellation" />
+      <P>
+        The subscription stays `active` until `cancelAt`. You get `subscription.cancel_scheduled` now and
+        `subscription.cancelled` then. Until that day it can be undone:
+      </P>
+      <Sample file="api/subscriptions.ts#resumeSubscriptionSchedule" />
+      <P>Or now:</P>
+      <Sample file="api/subscriptions.ts#cancelSubscription" />
+      <P>
+        Paylix cancels on chain and pays the gas. Afterwards nobody can charge the subscription. Nothing is paid back by
+        itself: see [refunds](/refunds). A trial ends with
+        [cancelTrial](/sdk-reference/subscriptions#cancelTrial).
+      </P>
+      <SectionHeading>Pause</SectionHeading>
+      <Sample file="api/subscriptions.ts#pauseSubscription" />
+      <List
+        items={[
+          "While paused nothing is charged.",
+          "After [resumeSubscription](/sdk-reference/subscriptions#resumeSubscription) the next charge comes later by the time it was paused.",
+          "Only the side that paused can resume. Otherwise the answer is `paused_by_other_party`.",
+        ]}
+      />
+      <SectionHeading>Who can do what</SectionHeading>
+      <Table
+        head={["Action", "You", "The customer, in the portal"]}
+        rows={[
+          ["Cancel now", "Yes", "Yes"],
+          ["Cancel at period end, and undo it", "Yes", "Yes"],
+          ["Pause and resume", "Yes", "Yes"],
+          ["Cancel a trial", "Yes", "Yes"],
+        ]}
+      />
     </>
   );
 }
