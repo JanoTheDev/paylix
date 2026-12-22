@@ -73,6 +73,8 @@ export interface CreateCheckoutSessionInput {
   paymentLinkId?: string | null;
   paymentRequestId?: string | null;
   restartedFrom?: string | null;
+  /** The subscription this one takes over from; see lib/subscription-change.ts. */
+  replacesSubscriptionId?: string | null;
 }
 
 export type CreateCheckoutSessionResult =
@@ -526,6 +528,7 @@ export async function createCheckoutSession(
       paymentLinkId: input.paymentLinkId ?? null,
       paymentRequestId: input.paymentRequestId ?? null,
       restartedFrom: input.restartedFrom ?? null,
+      replacesSubscriptionId: input.replacesSubscriptionId ?? null,
       expiresAt: new Date(Date.now() + input.ttlMs),
     })
     .returning();
