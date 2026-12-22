@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Input } from "@/components/ui/input";
+import { setTo, useListChange } from "./use-list-change";
 
 interface SearchFieldProps {
   /** Said to screen readers and shown while empty: "Search payments". */
@@ -24,15 +25,13 @@ export function SearchField({
   param = "q",
   resets = NO_PARAMS,
 }: SearchFieldProps) {
-  const router = useRouter();
-  const pathname = usePathname();
   const params = useSearchParams();
+  const { pending, change } = useListChange();
   const current = params.get(param) ?? "";
   const [text, setText] = useState(current);
   const [seen, setSeen] = useState(current);
   // What the address says, or will say once the last search is answered.
   const [asked, setAsked] = useState(current);
-  const [pending, startTransition] = useTransition();
 
   // Follow the address when it changes by itself (Back, a cleared filter), but
   // not over what is being typed.
@@ -46,21 +45,17 @@ export function SearchField({
 
   useEffect(() => {
     const wanted = text.trim();
-    // One search at a time: a late answer to an older one would replace the
-    // rows of the newer one, whatever the address says.
+    // Not before the last search is answered: its words would come back into the field.
     if (wanted === asked || pending) return;
     const timer = setTimeout(() => {
-      const next = new URLSearchParams(params);
-      for (const name of resets) next.delete(name);
-      if (wanted) next.set(param, wanted);
-      else next.delete(param);
       setAsked(wanted);
-      startTransition(() =>
-        router.replace(next.size > 0 ? `${pathname}?${next}` : pathname, { scroll: false }),
-      );
+      change((next) => {
+        for (const name of resets) next.delete(name);
+        setTo(param, wanted)(next);
+      });
     }, 300);
     return () => clearTimeout(timer);
-  }, [text, asked, pending, params, param, resets, pathname, router]);
+  }, [text, asked, pending, param, resets, change]);
 
   return (
     <Input

@@ -160,7 +160,8 @@ describe("the dashboard frame", () => {
     await field.fill("nothing");
     await asked;
     await field.fill("");
-    await page.getByText("No products found").waitFor();
+    // Until long after the late answer: it must not come back over the list.
+    await page.waitForTimeout(2_500);
     await page.getByText("Beans of the first").first().waitFor();
     expect(await field.inputValue()).toBe("");
     expect(page.url()).not.toContain("q=");
@@ -168,6 +169,25 @@ describe("the dashboard frame", () => {
     // An address with a search fills the field.
     await page.goto(`${APP_URL}/products?q=beans`);
     expect(await field.inputValue()).toBe("beans");
+  });
+
+  test("a search typed before a filter is answered keeps both", async () => {
+    const page = await (await signedIn(shop)).context.newPage();
+    await page.goto(`${APP_URL}/payments`);
+    await page.route(/payments\?.*status=pending/, async (route) => {
+      await new Promise((r) => setTimeout(r, 1_500));
+      await route.continue().catch(() => {});
+    });
+    const asked = page.waitForRequest(/payments\?.*status=pending/);
+    await page.getByLabel("Status").selectOption("pending");
+    await asked;
+    const field = page.getByRole("searchbox");
+    await field.fill("nothing");
+    await page.waitForURL((url) => url.searchParams.get("q") === "nothing");
+    await page.waitForTimeout(2_500);
+    expect(new URL(page.url()).search).toBe("?status=pending&q=nothing");
+    expect(await field.inputValue()).toBe("nothing");
+    expect(await page.getByLabel("Status").inputValue()).toBe("pending");
   });
 
   test("a link made on one page is on the list that was open just before", async () => {
