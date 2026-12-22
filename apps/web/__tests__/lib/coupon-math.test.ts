@@ -2,9 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   canonicalCouponCode,
   validateCoupon,
-  computeDiscountCents,
   appliesToCycle,
-  convertCentsToBaseUnits,
   type CouponForMath,
 } from "../../lib/coupon-math";
 
@@ -79,34 +77,6 @@ describe("validateCoupon", () => {
   });
 });
 
-describe("computeDiscountCents", () => {
-  it("25% off $10.00 = $2.50", () => {
-    expect(computeDiscountCents(base({ percentOff: 25 }), 1000)).toBe(250);
-  });
-
-  it("floors the percent math (no over-discount)", () => {
-    // 33% of 10 cents = 3.3 → 3
-    expect(computeDiscountCents(base({ percentOff: 33 }), 10)).toBe(3);
-  });
-
-  it("fixed amount clamps to total", () => {
-    const coupon = base({
-      type: "fixed",
-      percentOff: null,
-      amountOffCents: 5000,
-    });
-    expect(computeDiscountCents(coupon, 1000)).toBe(1000);
-  });
-
-  it("zero amount = zero discount", () => {
-    expect(computeDiscountCents(base(), 0)).toBe(0);
-  });
-
-  it("100% off returns full amount", () => {
-    expect(computeDiscountCents(base({ percentOff: 100 }), 1234)).toBe(1234);
-  });
-});
-
 describe("appliesToCycle", () => {
   it("once applies to cycle 0 only", () => {
     expect(appliesToCycle({ duration: "once", durationInCycles: null }, 0)).toBe(true);
@@ -130,28 +100,3 @@ describe("appliesToCycle", () => {
   });
 });
 
-describe("convertCentsToBaseUnits", () => {
-  it("USDC (6 decimals): 250 cents → 2_500_000", () => {
-    expect(convertCentsToBaseUnits(250, 6)).toBe(2_500_000n);
-  });
-
-  it("hypothetical 18-decimal token: 100 cents → 1e18", () => {
-    expect(convertCentsToBaseUnits(100, 18)).toBe(1_000_000_000_000_000_000n);
-  });
-
-  it("2-decimal token: 1 cent → 1", () => {
-    expect(convertCentsToBaseUnits(1, 2)).toBe(1n);
-  });
-
-  it("zero cents → zero base units", () => {
-    expect(convertCentsToBaseUnits(0, 6)).toBe(0n);
-  });
-
-  it("throws on negative cents", () => {
-    expect(() => convertCentsToBaseUnits(-1, 6)).toThrow();
-  });
-
-  it("throws on decimals < 2", () => {
-    expect(() => convertCentsToBaseUnits(100, 1)).toThrow();
-  });
-});

@@ -1,271 +1,144 @@
-import { db } from "@/lib/db";
-import { NextResponse } from "next/server";
-import { checkoutSessions, coupons } from "@paylix/db/schema";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import {
-  canonicalCouponCode,
-  computeDiscountCents,
-  convertCentsToBaseUnits,
-  validateCoupon,
-  type CouponForMath,
-} from "@/lib/coupon-math";
 import { apiError } from "@/lib/api-error";
+import {
+  couponFitsToken,
+  couponFitsType,
+  loadUsableCoupon,
+  priceFor,
+} from "@/lib/checkout-sessions";
+import { canonicalCouponCode } from "@/lib/coupon-math";
+import { withIdempotency } from "@/lib/idempotency";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { clientIpKey } from "../../../_shared/client-ip";
-import { readJsonBody, parseWith } from "../../../_shared/http";
-import { getToken, type NetworkKey } from "@paylix/config/networks";
+import { parseJsonBody, parseWith } from "../../../_shared/http";
+import { editAnswer, editSession, moneyOf, openForEdit, withHeaders } from "../edit-session";
 
 const applySchema = z.object({ code: z.string().trim().min(2).max(40) });
 
-/** Statuses in which the amount may still be adjusted by the buyer. */
-const OPEN_STATUSES = new Set(["awaiting_currency", "active", "viewed"]);
-
-/**
- * `not_found` vs `coupon_invalid` used to be distinguishable, which turned
- * this unauthenticated endpoint into a code enumerator against the org's
- * whole coupon table. Both now return the same shape.
- */
+/** The same words for an unknown and an unusable code, so nobody can go fishing. */
 const COUPON_REJECTED = "That coupon code isn't valid for this checkout.";
 
-async function guardOpenSession(id: string) {
-  const [session] = await db
-    .select()
-    .from(checkoutSessions)
-    .where(eq(checkoutSessions.id, id))
-    .limit(1);
-  if (!session) {
-    return { ok: false as const, response: apiError("not_found", "Checkout session not found", 404) };
-  }
-  if (!OPEN_STATUSES.has(session.status)) {
-    return { ok: false as const, response: apiError("invalid_state", "Checkout is not open", 409) };
-  }
-  if (session.relayInFlightAt !== null) {
-    return {
-      ok: false as const,
-      response: apiError("relay_in_flight", "A payment is being submitted for this session", 409),
-    };
-  }
-  if (new Date(session.expiresAt).getTime() < Date.now()) {
-    return { ok: false as const, response: apiError("invalid_state", "Checkout has expired", 409) };
-  }
-  return { ok: true as const, session };
-}
-
-async function guardRate(request: Request, id: string) {
-  const ipLimit = await checkRateLimitAsync(
-    `coupon:${clientIpKey(request)}`,
-    10,
-    60_000,
+async function guardRate(key: string) {
+  const limit = await checkRateLimitAsync(key, 10, 60_000);
+  if (limit.ok) return null;
+  return apiError(
+    "rate_limited",
+    `Too many attempts. Retry in ${Math.ceil((limit.retryAfterMs ?? 0) / 1000)}s`,
+    429,
   );
-  if (!ipLimit.ok) {
-    return apiError(
-      "rate_limited",
-      `Too many attempts. Retry in ${Math.ceil((ipLimit.retryAfterMs ?? 0) / 1000)}s`,
-      429,
-    );
-  }
-  const sessionLimit = await checkRateLimitAsync(`coupon-session:${id}`, 10, 60_000);
-  if (!sessionLimit.ok) {
-    return apiError(
-      "rate_limited",
-      `Too many attempts. Retry in ${Math.ceil((sessionLimit.retryAfterMs ?? 0) / 1000)}s`,
-      429,
-    );
-  }
-  return null;
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
+type Context = { params: Promise<{ id: string }> };
+
+export async function POST(request: Request, { params }: Context) {
   const { id } = await params;
-  const limited = await guardRate(request, id);
+  const limited = await guardRate(`coupon:${clientIpKey(request)}`);
   if (limited) return limited;
+  const opened = await openForEdit(request, id);
+  if (!opened.ok) return opened.response;
+  const { session, product, proof } = opened;
+  const sessionLimited = await guardRate(`coupon-session:${id}`);
+  if (sessionLimited) return sessionLimited;
 
-  const rawBody = await readJsonBody(request);
-  if (!rawBody.ok) return rawBody.response;
-  const parsed = parseWith(applySchema, rawBody.data);
-  if (!parsed.ok) return parsed.response;
-  const code = canonicalCouponCode(parsed.data.code);
+  const scope = { organizationId: session.organizationId, livemode: session.livemode };
+  const response = await withIdempotency(request, scope, async (rawBody) => {
+    const body = parseJsonBody(rawBody);
+    if (!body.ok) return body.response;
+    const parsed = parseWith(applySchema, body.data);
+    if (!parsed.ok) return parsed.response;
 
-  const guard = await guardOpenSession(id);
-  if (!guard.ok) return guard.response;
-  const session = guard.session;
-  if (session.amount === 0n) {
-    // Amount isn't known yet (awaiting_currency). Buyer must pick a currency first.
-    return apiError("awaiting_currency", "Pick a currency before applying a coupon", 409);
-  }
-  const [coupon] = await db
-    .select()
-    .from(coupons)
-    .where(
-      and(
-        eq(coupons.code, code),
-        eq(coupons.organizationId, session.organizationId),
-        eq(coupons.livemode, session.livemode),
-      ),
-    )
-    .limit(1);
-  // Same response as a coupon that exists but doesn't validate — see
-  // COUPON_REJECTED.
-  if (!coupon) return apiError("coupon_invalid", COUPON_REJECTED, 409);
-
-  // SubscriptionManager.createSubscriptionWithPermit always calls
-  // _processPayment on creation, so the on-chain stored amount IS the
-  // first charge amount. Lowering session.amount before the intent is
-  // signed makes the sub run at the discounted amount every cycle —
-  // "forever" semantics.
-  //
-  // "once" and "repeating" would need the first charge to be lower
-  // than subsequent charges. The contract has no way to store two
-  // amounts or defer the first charge, so this cannot be done off-chain
-  // without a contract change. Keep "forever" as the supported
-  // subscription coupon shape.
-  if (session.type === "subscription" && coupon.duration !== "forever") {
-    return apiError(
-      "not_supported",
-      "Subscription coupons only support duration 'forever'. 'once' and 'repeating' need contract-level support for a split first-charge amount and are not available off-chain.",
-      409,
+    const coupon = await loadUsableCoupon(
+      { code: canonicalCouponCode(parsed.data.code) },
+      scope,
     );
-  }
-
-  const couponForMath: CouponForMath = {
-    type: coupon.type,
-    percentOff: coupon.percentOff,
-    amountOffCents: coupon.amountOffCents,
-    duration: coupon.duration,
-    durationInCycles: coupon.durationInCycles,
-    maxRedemptions: coupon.maxRedemptions,
-    redemptionCount: coupon.redemptionCount,
-    redeemBy: coupon.redeemBy,
-    isActive: coupon.isActive,
-  };
-
-  const validation = validateCoupon(couponForMath, new Date());
-  if (!validation.ok) {
-    return apiError("coupon_invalid", COUPON_REJECTED, 409);
-  }
-
-  // Preserve the pre-discount amount on subtotalAmount (first apply only).
-  // On subsequent swaps or removals we restore from this field so the
-  // buyer never ends up with a silently compounded discount.
-  const subtotal = session.subtotalAmount ?? session.amount;
-
-  // Branch on coupon type:
-  //   percent → math is unit-agnostic, operate directly on base units.
-  //   fixed   → amount_off_cents needs conversion to base units using
-  //             the locked token's decimal count.
-  let discountBaseUnits: bigint;
-  if (coupon.type === "percent") {
-    const subtotalScalar = Number(subtotal);
-    const discountScalar = computeDiscountCents(couponForMath, subtotalScalar);
-    discountBaseUnits = BigInt(discountScalar);
-  } else {
-    // coupon.type === "fixed"
-    if (!session.networkKey || !session.tokenSymbol) {
+    if (!coupon) return apiError("coupon_invalid", COUPON_REJECTED, 409);
+    if (!couponFitsType(coupon, session.type)) {
       return apiError(
-        "awaiting_currency",
-        "Pick a currency before applying a fixed-amount coupon",
+        "not_supported",
+        "This code only works on one-time purchases.",
         409,
       );
     }
-    let decimals: number;
-    try {
-      const token = getToken(session.networkKey as NetworkKey, session.tokenSymbol);
-      decimals = token.decimals;
-    } catch {
-      return apiError("invalid_currency", "Session token is not registered", 409);
-    }
-    const amountOff = coupon.amountOffCents ?? 0;
-    const offBaseUnits = convertCentsToBaseUnits(amountOff, decimals);
-    discountBaseUnits = subtotal < offBaseUnits ? subtotal : offBaseUnits;
-  }
 
-  // discount_cents is meaningful for percent + fixed one-time and for
-  // "forever" subs (where session.amount is lowered). For once/repeating
-  // on subs we store the discount in base units so the relay has enough
-  // info to assemble the on-chain SubscriptionIntentDiscount.
-  const discountForBookkeeping =
-    coupon.type === "percent"
-      ? Number(discountBaseUnits)
-      : coupon.amountOffCents ?? 0;
+    const edited = await editSession(id, async (current, tx) => {
+      const { networkKey, tokenSymbol } = current;
+      if (!networkKey || !tokenSymbol) {
+        return {
+          ok: false,
+          code: "awaiting_currency",
+          message: "Pick a currency before applying a coupon",
+          status: 409,
+        };
+      }
+      if (!couponFitsToken(coupon, networkKey, tokenSymbol)) {
+        return {
+          ok: false,
+          code: "invalid_currency",
+          message: `This code cannot be used when paying with ${tokenSymbol}.`,
+          status: 409,
+        };
+      }
+      const priced = await priceFor({
+        product,
+        networkKey,
+        tokenSymbol,
+        subtotal: current.subtotalAmount ?? current.amount,
+        coupon,
+        buyer: { country: current.buyerCountry, taxId: current.buyerTaxId },
+        reader: tx,
+      });
+      if (!priced.ok) return priced;
+      return { ok: true, patch: { ...priced.price, appliedCouponId: coupon.id } };
+    });
+    if (!edited.ok) return edited.response;
 
-  // Subscription + once/repeating: DON'T mutate session.amount. The
-  // contract stores the full amount with a side-channel discount that
-  // expires after N cycles. subtotal_amount stays at the full amount too
-  // since it matches the signed intent; discount_cents carries the
-  // per-cycle discount in the locked token's base units.
-  const subNonForever =
-    session.type === "subscription" && coupon.duration !== "forever";
-
-  const newAmount = subNonForever
-    ? subtotal
-    : subtotal > discountBaseUnits
-      ? subtotal - discountBaseUnits
-      : 0n;
-
-  await db
-    .update(checkoutSessions)
-    .set({
-      appliedCouponId: coupon.id,
-      discountCents: subNonForever
-        ? Number(discountBaseUnits)
-        : discountForBookkeeping,
-      subtotalAmount: subtotal,
-      amount: newAmount,
-    })
-    .where(eq(checkoutSessions.id, id));
-
-  return NextResponse.json({
-    ok: true,
-    couponId: coupon.id,
-    code: coupon.code,
-    type: coupon.type,
-    percentOff: coupon.percentOff,
-    amountOffCents: coupon.amountOffCents,
-    duration: coupon.duration,
-    durationInCycles: coupon.durationInCycles,
-    discountCents: subNonForever
-      ? Number(discountBaseUnits)
-      : discountForBookkeeping,
-    subtotalAmount: subtotal.toString(),
-    amount: newAmount.toString(),
+    return editAnswer(
+      {
+        ok: true,
+        couponId: coupon.id,
+        code: coupon.code,
+        type: coupon.type,
+        percentOff: coupon.percentOff,
+        amountOffCents: coupon.amountOffCents,
+        duration: coupon.duration,
+        durationInCycles: coupon.durationInCycles,
+        discountCents: edited.session.discountCents,
+        ...moneyOf(edited.session),
+      },
+      id,
+      proof,
+    );
   });
+  return withHeaders(response, opened.rateLimitHeaders);
 }
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
+export async function DELETE(request: Request, { params }: Context): Promise<Response> {
   const { id } = await params;
-  const limited = await guardRate(request, id);
+  const limited = await guardRate(`coupon:${clientIpKey(request)}`);
   if (limited) return limited;
+  const opened = await openForEdit(request, id);
+  if (!opened.ok) return opened.response;
+  const sessionLimited = await guardRate(`coupon-session:${id}`);
+  if (sessionLimited) return sessionLimited;
 
-  // The DELETE handler used to check only that the session existed, then
-  // rewrote `amount` and nulled `subtotalAmount` — so calling it against a
-  // `completed` session mutated the recorded amount *after* payment.
-  const guard = await guardOpenSession(id);
-  if (!guard.ok) return guard.response;
-  const session = guard.session;
-
-  await db
-    .update(checkoutSessions)
-    .set({
-      appliedCouponId: null,
-      discountCents: null,
-      amount: session.subtotalAmount ?? session.amount,
-      subtotalAmount: null,
-      // Restoring the pre-discount base also restores a pre-*tax* figure, so
-      // the tax snapshot has to go with it. Leaving it populated left
-      // taxAmount/taxRateBps/taxLabel describing an amount that no longer
-      // includes them.
-      taxAmount: null,
-      taxRateBps: null,
-      taxLabel: null,
-    })
-    .where(eq(checkoutSessions.id, id));
-
-  return NextResponse.json({ ok: true });
+  const edited = await editSession(id, async (current, tx) => {
+    const { networkKey, tokenSymbol } = current;
+    if (!networkKey || !tokenSymbol) return { ok: true, patch: { appliedCouponId: null } };
+    const priced = await priceFor({
+      product: opened.product,
+      networkKey,
+      tokenSymbol,
+      subtotal: current.subtotalAmount ?? current.amount,
+      coupon: null,
+      buyer: { country: current.buyerCountry, taxId: current.buyerTaxId },
+      reader: tx,
+    });
+    if (!priced.ok) return priced;
+    return { ok: true, patch: { ...priced.price, appliedCouponId: null } };
+  });
+  if (!edited.ok) return edited.response;
+  return withHeaders(
+    editAnswer({ ok: true, ...moneyOf(edited.session) }, id, opened.proof),
+    opened.rateLimitHeaders,
+  );
 }

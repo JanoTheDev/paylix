@@ -14,6 +14,7 @@ import {
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { clientIpKey } from "../../../_shared/client-ip";
 import { readJsonBody, parseWith } from "../../../_shared/http";
+import { isUuid } from "../../../_shared/pagination";
 
 const fundSchema = z.object({
   address: z
@@ -21,6 +22,9 @@ const fundSchema = z.object({
     .trim()
     .regex(/^0x[0-9a-fA-F]{40}$/, "address must be a valid Ethereum address"),
 });
+
+const faucetDown = () =>
+  apiError("faucet_unavailable", "Test tokens are not available right now", 503);
 
 /**
  * Test-mode faucet reachable from the checkout page.
@@ -36,6 +40,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Checkout session not found", 404);
 
   const ip = clientIpKey(request);
   const ipLimit = await checkRateLimitAsync(`fund-wallet:${ip}`, 5, 60_000);
@@ -89,7 +94,13 @@ export async function POST(
 
   const amountWei = PER_MINT_MAX_WEI;
 
-  const deployment = resolveDeploymentForMode(false);
+  let deployment: ReturnType<typeof resolveDeploymentForMode>;
+  try {
+    deployment = resolveDeploymentForMode(false);
+  } catch (error) {
+    console.error("[FundWallet] no test network on this server:", error);
+    return faucetDown();
+  }
   const cutoff = new Date(Date.now() - FAUCET_WINDOW_MS);
 
   const walletCountRow = await db
@@ -118,11 +129,13 @@ export async function POST(
     return apiError(decision.code, decision.reason, 429);
   }
 
-  const mint = await mintMockUsdc(
-    deployment,
-    address as `0x${string}`,
-    amountWei,
-  );
+  let mint: Awaited<ReturnType<typeof mintMockUsdc>>;
+  try {
+    mint = await mintMockUsdc(deployment, address as `0x${string}`, amountWei);
+  } catch (error) {
+    console.error("[FundWallet] mint failed:", error);
+    return faucetDown();
+  }
 
   await db.insert(faucetMints).values({
     walletAddress: address,

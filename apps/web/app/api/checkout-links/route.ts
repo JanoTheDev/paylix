@@ -1,14 +1,19 @@
 import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
-import { checkoutSessions, products, productPrices } from "@paylix/db/schema";
-import { and, eq, desc } from "drizzle-orm";
+import { checkoutSessions, products } from "@paylix/db/schema";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { resolvePayoutWallet } from "@/lib/payout-wallets";
-import { resolveDeploymentForMode } from "@/lib/deployment";
-import { getPlatformFeeBps } from "../_shared/platform-fee";
-import type { NetworkKey } from "@paylix/config/networks";
+import { apiError } from "@/lib/api-error";
+import { recordAudit } from "@/lib/audit";
+import { checkoutUrl, createCheckoutSession } from "@/lib/checkout-sessions";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
+import { clientIp } from "../_shared/client-ip";
+import { parseWith, readJsonBody } from "../_shared/http";
+import { listResponse, pageOf, readPage } from "../_shared/pagination";
+import { hasExpired } from "../checkout/[id]/edit-session";
+
+const LINK_TTL_MS = 24 * 60 * 60 * 1000;
 
 const createCheckoutLinkSchema = z.object({
   productId: z.string().uuid(),
@@ -17,14 +22,20 @@ const createCheckoutLinkSchema = z.object({
   cancelUrl: z.string().url().optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const ctx = await resolveActiveOrg();
   if (!ctx.ok) return ctx.response;
   const { organizationId, livemode } = ctx;
 
-  const rows = await db
+  const scope = orgScope(checkoutSessions, { organizationId, livemode });
+  const page = await readPage(request, checkoutSessions, scope);
+  if (!page.ok) return page.response;
+  const found = await db
     .select({
       id: checkoutSessions.id,
+      clientSecret: checkoutSessions.clientSecret,
+      relayTxHash: checkoutSessions.relayTxHash,
+      relayInFlightAt: checkoutSessions.relayInFlightAt,
       productId: checkoutSessions.productId,
       productName: products.name,
       customerId: checkoutSessions.customerId,
@@ -47,145 +58,57 @@ export async function GET() {
     })
     .from(checkoutSessions)
     .leftJoin(products, eq(checkoutSessions.productId, products.id))
-    .where(orgScope(checkoutSessions, { organizationId, livemode }))
-    .orderBy(desc(checkoutSessions.createdAt));
+    .where(and(scope, page.value.where))
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const { rows, hasMore } = pageOf(found, page.value);
 
-  return NextResponse.json(rows);
+  return listResponse(
+    rows.map(({ clientSecret, relayTxHash, relayInFlightAt, ...row }) => ({
+      ...row,
+      amount: row.amount.toString(),
+      status: hasExpired({ ...row, relayTxHash, relayInFlightAt })
+        ? "expired"
+        : row.status,
+      url: checkoutUrl({ id: row.id, clientSecret }),
+    })),
+    hasMore,
+  );
 }
 
 export async function POST(request: Request) {
   const ctx = await resolveActiveOrg();
   if (!ctx.ok) return ctx.response;
-  const { organizationId, session, livemode } = ctx;
+  const { organizationId, userId, livemode } = ctx;
 
-  const body = await request.json();
-  const parsed = createCheckoutLinkSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: { code: "validation_failed", message: "Validation failed", details: parsed.error.flatten() } },
-      { status: 400 }
-    );
-  }
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+  const parsed = parseWith(createCheckoutLinkSchema, body.data);
+  if (!parsed.ok) return parsed.response;
 
-  const data = parsed.data;
+  const created = await createCheckoutSession({
+    ...parsed.data,
+    organizationId,
+    livemode,
+    currency: "first",
+    ttlMs: LINK_TTL_MS,
+  });
+  if (!created.ok) return apiError(created.code, created.message, created.status);
+  const { session, url } = created;
 
-  // Scope the lookup in SQL, on BOTH organization and livemode. Checking the
-  // org in JS afterwards left the mode unchecked, so a test-mode dashboard
-  // could mint a checkout link against a live product — and answered 403
-  // rather than 404 for another org's id, which is an existence oracle.
-  const [product] = await db
-    .select()
-    .from(products)
-    .where(
-      and(
-        eq(products.id, data.productId),
-        orgScope(products, { organizationId, livemode }),
-      ),
-    );
-
-  if (!product) {
-    return NextResponse.json({ error: { code: "not_found", message: "Product not found" } }, { status: 404 });
-  }
-
-  const prices = await db
-    .select()
-    .from(productPrices)
-    .where(
-      and(
-        eq(productPrices.productId, product.id),
-        // product_prices has no organization_id; ownership comes from the
-        // product, which is scoped above. Mode still has to be filtered.
-        eq(productPrices.livemode, livemode),
-        eq(productPrices.isActive, true),
-      ),
-    )
-    .orderBy(productPrices.createdAt);
-
-  if (prices.length === 0) {
-    return NextResponse.json(
-      { error: { code: "no_active_prices", message: "Product has no active prices. Add a price before generating a link." } },
-      { status: 400 },
-    );
-  }
-
-  const defaultPrice = prices[0];
-
-  let merchantWallet: `0x${string}`;
-  try {
-    merchantWallet = await resolvePayoutWallet(
-      organizationId,
-      defaultPrice.networkKey as NetworkKey,
-      session.user.id,
-    );
-  } catch (err) {
-    return NextResponse.json(
-      { error: { code: "payout_wallet_error", message: err instanceof Error ? err.message : "Payout wallet error" } },
-      { status: 400 },
-    );
-  }
-
-  // Fee ceiling captured at quote time — see the matching comment in
-  // app/api/checkout/route.ts. Every checkout_sessions insert must stamp it,
-  // or the relay refuses the session with `fee_ceiling_missing`.
-  const deployment = resolveDeploymentForMode(livemode);
-  let maxFeeBps: number;
-  try {
-    maxFeeBps = Number(
-      await getPlatformFeeBps({
-        contractAddress:
-          product.type === "subscription"
-            ? deployment.subscriptionManager
-            : deployment.paymentVault,
-        chain: deployment.chain,
-        chainId: deployment.chainId,
-        rpcUrl: deployment.rpcUrl,
-      }),
-    );
-  } catch (err) {
-    console.error("[checkout-links] platformFee read failed:", err);
-    return NextResponse.json(
-      {
-        error: {
-          code: "fee_unavailable",
-          message: "Could not read the current platform fee. Try again shortly.",
-        },
-      },
-      { status: 503 },
-    );
-  }
-
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-  const [checkoutSession] = await db
-    .insert(checkoutSessions)
-    .values({
-      organizationId,
-      livemode,
-      productId: product.id,
-      customerId: data.customerId ?? null,
-      merchantWallet,
-      amount: defaultPrice.amount,
-      maxFeeBps,
-      networkKey: defaultPrice.networkKey,
-      tokenSymbol: defaultPrice.tokenSymbol,
-      status: "active",
-      type: product.type,
-      successUrl: data.successUrl ?? null,
-      cancelUrl: data.cancelUrl ?? null,
-      expiresAt,
-    })
-    .returning();
-
-  const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
-  const url = `${baseUrl}/checkout/${checkoutSession.id}`;
+  void recordAudit({
+    organizationId,
+    userId,
+    action: "checkout_link.created",
+    resourceType: "checkout_session",
+    resourceId: session.id,
+    details: { productId: session.productId },
+    ipAddress: clientIp(request),
+    livemode,
+  });
 
   return NextResponse.json(
-    {
-      id: checkoutSession.id,
-      url,
-      status: checkoutSession.status,
-      expiresAt: checkoutSession.expiresAt,
-    },
-    { status: 201 }
+    { id: session.id, url, status: session.status, expiresAt: session.expiresAt },
+    { status: 201 },
   );
 }

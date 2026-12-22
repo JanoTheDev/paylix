@@ -12,7 +12,6 @@ import { requireActiveOrg } from "@/lib/require-active-org";
 import { getDashboardLivemode } from "@/lib/request-mode";
 import { orgScope } from "@/lib/org-scope";
 import { resolvePayoutWallet } from "@/lib/payout-wallets";
-import type { NetworkKey } from "@paylix/config/networks";
 
 /**
  * Merchant-initiated gasless subscription cancellation. Merchant is
@@ -92,11 +91,10 @@ export async function POST(
   // Resolve merchant wallet: prefer payout-wallet config, fall back to user row.
   let resolvedWallet: `0x${string}`;
   try {
-    resolvedWallet = await resolvePayoutWallet(
-      merchantOrgId,
-      sub.networkKey as NetworkKey,
-      merchantUserId ?? undefined,
-    );
+    resolvedWallet = await resolvePayoutWallet({
+      organizationId: merchantOrgId,
+      networkKey: sub.networkKey,
+    });
   } catch {
     if (!merchantUserId) {
       return NextResponse.json(

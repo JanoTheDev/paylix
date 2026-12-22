@@ -1,24 +1,20 @@
 import type { ReactNode } from "react";
-import { and, eq, sql } from "drizzle-orm";
-import { redirect } from "next/navigation";
-import { Clock, Ban } from "lucide-react";
-import { db } from "@/lib/db";
-import {
-  UTXO_BUYER_NOTICE,
-  UTXO_PAYMENTS_ENABLED,
-  isUtxoNetwork,
-} from "@/app/_lib/utxo-payments";
-import {
-  paymentLinks,
-  products,
-  productPrices,
-  checkoutSessions,
-} from "@paylix/db/schema";
-import { resolvePaymentLink } from "@/lib/payment-links";
-import { resolvePayoutWallet } from "@/lib/payout-wallets";
-import { checkRateLimitAsync } from "@/lib/rate-limit";
+import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
-import type { NetworkKey } from "@paylix/config/networks";
+import { redirect } from "next/navigation";
+import { Ban, Clock } from "lucide-react";
+import { paymentLinks } from "@paylix/db/schema";
+import { getClientIp } from "@/lib/client-ip";
+import { isUuid } from "@/app/api/_shared/pagination";
+import {
+  checkoutPath,
+  createCheckoutSession,
+  type CheckoutFailure,
+} from "@/lib/checkout-sessions";
+import { db } from "@/lib/db";
+import { checkRateLimitAsync } from "@/lib/rate-limit";
+
+const SESSION_TTL_MS = 30 * 60 * 1000;
 
 interface PayPageProps {
   params: Promise<{ linkId: string }>;
@@ -44,14 +40,63 @@ function ExpiredCard({
   );
 }
 
+/** What a buyer sees. The merchant's side of the reason stays out of it. */
+function ProblemCard({ problem }: { problem: CheckoutFailure }) {
+  switch (problem.code) {
+    case "link_exhausted":
+      return (
+        <ExpiredCard
+          title="Link used up"
+          description="This payment link has been paid as often as it can be."
+        />
+      );
+    case "network_unavailable":
+      return (
+        <ExpiredCard
+          icon={<Ban size={40} strokeWidth={1.5} className="text-warning" />}
+          title="This payment method is unavailable"
+          description="Nothing was charged. Please ask the merchant for another way to pay."
+        />
+      );
+    case "fee_unavailable":
+      return (
+        <ExpiredCard
+          title="Please try again"
+          description="The payment network did not answer. Reload this page in a moment."
+        />
+      );
+    case "not_found":
+    case "product_inactive":
+      return (
+        <ExpiredCard
+          title="Link expired"
+          description="The linked product is no longer available."
+        />
+      );
+    case "price_not_available":
+    case "no_active_prices":
+      return (
+        <ExpiredCard
+          title="Link expired"
+          description="The price for this link is no longer active."
+        />
+      );
+    default:
+      return (
+        <ExpiredCard
+          title="Link unavailable"
+          description="The merchant cannot take payments through this link right now."
+        />
+      );
+  }
+}
+
 export default async function PayPage({ params }: PayPageProps) {
   const { linkId } = await params;
 
-  // Public route: rate limit by caller IP to keep link resolution cheap.
-  const hdrs = await headers();
-  const ip = hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const rl = await checkRateLimitAsync(`pay:${ip}`, 60, 60_000);
-  if (!rl.ok) {
+  const ip = getClientIp(new Request("http://pay", { headers: await headers() }));
+  const limit = await checkRateLimitAsync(`pay:${ip}`, 60, 60_000);
+  if (!limit.ok) {
     return (
       <ExpiredCard
         title="Too many requests"
@@ -60,13 +105,10 @@ export default async function PayPage({ params }: PayPageProps) {
     );
   }
 
-  const [link] = await db
-    .select()
-    .from(paymentLinks)
-    .where(eq(paymentLinks.id, linkId))
-    .limit(1);
-
-  if (!link || !link.isActive) {
+  const [link] = isUuid(linkId)
+    ? await db.select().from(paymentLinks).where(eq(paymentLinks.id, linkId)).limit(1)
+    : [];
+  if (!link?.isActive) {
     return (
       <ExpiredCard
         title="Link expired"
@@ -75,151 +117,20 @@ export default async function PayPage({ params }: PayPageProps) {
     );
   }
 
-  const [product] = await db
-    .select({
-      id: products.id,
-      type: products.type,
-      isActive: products.isActive,
-    })
-    .from(products)
-    .where(eq(products.id, link.productId))
-    .limit(1);
-
-  if (!product || !product.isActive) {
-    return (
-      <ExpiredCard
-        title="Link expired"
-        description="The linked product is no longer available."
-      />
-    );
-  }
-
-  // Gate BTC/LTC before the redemption counter is touched — a link the buyer
-  // can't actually pay must not burn one of its redemptions. The UTXO
-  // settlement path can't record a payment until `fiat_rate_cents` is
-  // captured at quote time (see app/_lib/utxo-payments.ts).
-  if (!UTXO_PAYMENTS_ENABLED && isUtxoNetwork(link.networkKey)) {
-    return (
-      <ExpiredCard
-        icon={<Ban size={40} strokeWidth={1.5} className="text-warning" />}
-        title="This payment method is unavailable"
-        description={UTXO_BUYER_NOTICE}
-      />
-    );
-  }
-
-  // Pre-locked path: resolve merchant wallet + price amount.
-  let lockedPrice:
-    | {
-        networkKey: string;
-        tokenSymbol: string;
-        amount: bigint;
-        merchantWallet: `0x${string}`;
-      }
-    | null = null;
-  if (link.networkKey && link.tokenSymbol) {
-    const [price] = await db
-      .select()
-      .from(productPrices)
-      .where(
-        and(
-          eq(productPrices.productId, link.productId),
-          eq(productPrices.networkKey, link.networkKey),
-          eq(productPrices.tokenSymbol, link.tokenSymbol),
-          eq(productPrices.isActive, true),
-          eq(productPrices.livemode, link.livemode),
-        ),
-      )
-      .limit(1);
-    if (!price) {
-      return (
-        <ExpiredCard
-          title="Link expired"
-          description="The price for this link is no longer active."
-        />
-      );
-    }
-    let merchantWallet: `0x${string}`;
-    try {
-      merchantWallet = await resolvePayoutWallet(
-        link.organizationId,
-        link.networkKey as NetworkKey,
-      );
-    } catch {
-      return (
-        <ExpiredCard
-          title="Link unavailable"
-          description="The merchant has not configured a payout wallet for this network."
-        />
-      );
-    }
-    lockedPrice = {
-      networkKey: link.networkKey,
-      tokenSymbol: link.tokenSymbol,
-      amount: price.amount,
-      merchantWallet,
-    };
-  }
-
-  // Atomic increment gated on max_redemptions. Two concurrent buyers can't
-  // both push the count past the cap.
-  const [incremented] = await db
-    .update(paymentLinks)
-    .set({ redemptionCount: sql`${paymentLinks.redemptionCount} + 1` })
-    .where(
-      and(
-        eq(paymentLinks.id, link.id),
-        eq(paymentLinks.isActive, true),
-        link.maxRedemptions !== null
-          ? sql`${paymentLinks.redemptionCount} < ${paymentLinks.maxRedemptions}`
-          : sql`1=1`,
-      ),
-    )
-    .returning({ id: paymentLinks.id });
-  if (!incremented) {
-    return (
-      <ExpiredCard
-        title="Link exhausted"
-        description="This payment link has reached its redemption limit."
-      />
-    );
-  }
-
-  const resolution = resolvePaymentLink({
-    link: {
-      id: link.id,
-      organizationId: link.organizationId,
-      productId: link.productId,
-      name: link.name,
-      customerId: link.customerId,
-      networkKey: link.networkKey,
-      tokenSymbol: link.tokenSymbol,
-      isActive: link.isActive,
-      maxRedemptions: link.maxRedemptions,
-      // Use pre-increment count; the atomic UPDATE already enforced the cap.
-      redemptionCount: link.redemptionCount,
-      metadata: link.metadata,
-      livemode: link.livemode,
-    },
-    productType: product.type as "one_time" | "subscription",
-    lockedPrice,
-    now: new Date(),
-    sessionTtlMs: 30 * 60 * 1000,
+  // A visit makes a session but uses up nothing: only payments count.
+  const created = await createCheckoutSession({
+    organizationId: link.organizationId,
+    livemode: link.livemode,
+    productId: link.productId,
+    currency:
+      link.networkKey && link.tokenSymbol
+        ? { networkKey: link.networkKey, tokenSymbol: link.tokenSymbol }
+        : null,
+    customerId: link.customerId,
+    metadata: link.metadata ?? {},
+    paymentLinkId: link.id,
+    ttlMs: SESSION_TTL_MS,
   });
-
-  if (!resolution.ok) {
-    return (
-      <ExpiredCard
-        title="Link expired"
-        description="This payment link is no longer usable."
-      />
-    );
-  }
-
-  const [session] = await db
-    .insert(checkoutSessions)
-    .values(resolution.sessionValues)
-    .returning({ id: checkoutSessions.id });
-
-  redirect(`/checkout/${session.id}`);
+  if (!created.ok) return <ProblemCard problem={created} />;
+  redirect(checkoutPath(created.session));
 }

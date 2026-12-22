@@ -1,66 +1,54 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import {
-  merchantPayoutWallets,
-  users,
-} from "@paylix/db/schema";
-import type { NetworkKey } from "@paylix/config/networks";
+import { merchantPayoutWallets, merchantProfiles } from "@paylix/db/schema";
+
+/** Its message is safe to show to the merchant. */
+export class PayoutWalletError extends Error {}
 
 /**
- * Resolves which wallet should receive payments for (organizationId, networkKey).
+ * The wallet that receives a team's payments on a network: the network's own
+ * address, or else the team's default wallet. It never depends on who asks, so
+ * a member cannot receive the team's money.
  *
- * Three-state precedence:
- *   1. No row or enabled=false  → throw (network not configured)
- *   2. Row with wallet_address  → return the override
- *   3. Row with NULL wallet_address → fall back to users.walletAddress via userId
- *   4. Default also NULL/empty  → throw
- *
- * Called from the checkout-creation path so the merchant wallet is locked
- * at session-creation time, not resolved at payment time. This keeps the
- * contract args deterministic relative to the DB row.
+ * Throws PayoutWalletError when the network is off or no usable address is set.
  */
-export async function resolvePayoutWallet(
-  organizationId: string,
-  networkKey: NetworkKey,
-  userId?: string,
-): Promise<`0x${string}`> {
-  const row = await db.query.merchantPayoutWallets.findFirst({
-    where: and(
-      eq(merchantPayoutWallets.organizationId, organizationId),
-      eq(merchantPayoutWallets.networkKey, networkKey),
-      eq(merchantPayoutWallets.enabled, true),
-    ),
-  });
+export async function resolvePayoutWallet({
+  organizationId,
+  networkKey,
+}: {
+  organizationId: string;
+  networkKey: string;
+}): Promise<`0x${string}`> {
+  const [row] = await db
+    .select({
+      override: merchantPayoutWallets.walletAddress,
+      teamDefault: merchantProfiles.defaultPayoutWallet,
+    })
+    .from(merchantPayoutWallets)
+    .leftJoin(
+      merchantProfiles,
+      eq(merchantProfiles.organizationId, merchantPayoutWallets.organizationId),
+    )
+    .where(
+      and(
+        eq(merchantPayoutWallets.organizationId, organizationId),
+        eq(merchantPayoutWallets.networkKey, networkKey),
+        eq(merchantPayoutWallets.enabled, true),
+      ),
+    )
+    .limit(1);
 
   if (!row) {
-    throw new Error(
-      `Network ${networkKey} is not enabled for this merchant`,
+    throw new PayoutWalletError(
+      `Network ${networkKey} is not enabled for this team. Enable it in Settings.`,
     );
   }
 
-  if (row.walletAddress) {
-    return row.walletAddress as `0x${string}`;
-  }
-
-  if (!userId) {
-    throw new Error(
-      `No payout wallet configured for network ${networkKey}: ` +
-        `the network uses the default wallet but no userId was provided`,
+  const wallet = row.override || row.teamDefault;
+  if (!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet) || /^0x0{40}$/.test(wallet)) {
+    throw new PayoutWalletError(
+      `No payout wallet is set for ${networkKey}. An owner or admin can set one in Settings.`,
     );
   }
-
-  // Row exists and is enabled, but no override — use the default wallet.
-  const [u] = await db
-    .select({ walletAddress: users.walletAddress })
-    .from(users)
-    .where(eq(users.id, userId));
-
-  if (!u?.walletAddress) {
-    throw new Error(
-      `No payout wallet configured for network ${networkKey}: ` +
-        `the network uses the default wallet but users.walletAddress is empty`,
-    );
-  }
-
-  return u.walletAddress as `0x${string}`;
+  return wallet as `0x${string}`;
 }
