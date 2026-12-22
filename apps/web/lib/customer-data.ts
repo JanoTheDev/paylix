@@ -4,6 +4,7 @@ import {
   customers,
   customerWallets,
   emailOutbox,
+  idempotencyKeys,
   invoiceLineItems,
   invoices,
   paymentRequests,
@@ -11,8 +12,15 @@ import {
   refundRequests,
   refunds,
   subscriptions,
+  webhookDeliveries,
+  webhooks,
 } from "@paylix/db/schema";
-import { and, eq, getTableColumns, inArray, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gte, inArray, like, or, type SQL, sql } from "drizzle-orm";
+import {
+  isOpen,
+  isRelayInFlight,
+  OPEN_STATUSES,
+} from "@/app/api/checkout/[id]/edit-session";
 import { db } from "./db";
 import { orgScope } from "./org-scope";
 
@@ -133,6 +141,13 @@ export async function exportCustomer(customer: Customer) {
       .where(eq(paymentRequests.customerId, customer.id)),
   ]);
 
+  const itemsOf = new Map<string, typeof lineItems>();
+  for (const item of lineItems) {
+    const items = itemsOf.get(item.invoiceId);
+    if (items) items.push(item);
+    else itemsOf.set(item.invoiceId, [item]);
+  }
+
   return {
     exportedAt: new Date(),
     customer,
@@ -145,7 +160,7 @@ export async function exportCustomer(customer: Customer) {
     subscriptions: customerSubscriptions,
     invoices: customerInvoices.map((invoice) => ({
       ...invoice,
-      lineItems: lineItems.filter((item) => item.invoiceId === invoice.id),
+      lineItems: itemsOf.get(invoice.id) ?? [],
     })),
     paymentRequests: customerPaymentRequests,
   };
@@ -156,40 +171,74 @@ export async function exportCustomer(customer: Customer) {
  *
  * Kept, because the merchant must be able to show their books: invoices as
  * issued, payments, refunds and ended subscriptions with their public wallet
- * addresses and the metadata the merchant put on them.
+ * addresses and the metadata the merchant put on them. Also kept: the merchant's
+ * own id for the customer in webhook events already made, the merchant's answer
+ * to a refund request, and the merchant's blocklist.
  *
- * Refused while a subscription can still charge: answers those and changes
- * nothing.
+ * Changes nothing and says why while a payment is being sent (`paying`) or a
+ * subscription can still charge (`live`).
  */
-export async function eraseCustomer(customer: Customer) {
+export async function eraseCustomer({ id }: Customer): Promise<{
+  paying: boolean;
+  live: Awaited<ReturnType<typeof liveSubscriptions>>;
+}> {
   return db.transaction(async (tx) => {
-    await tx
-      .select({ id: customers.id })
-      .from(customers)
-      .where(eq(customers.id, customer.id))
+    const byId = eq(customers.id, id);
+    const [found] = await tx.select().from(customers).where(byId);
+    // Checkouts first and then the customer, in the order a payment takes them.
+    // Held to the end, so no payment can start on one of them.
+    const sessions = await tx
+      .select()
+      .from(checkoutSessions)
+      .where(sessionsOf(tx, found))
+      .orderBy(checkoutSessions.id)
       .for("update");
-    const live = await liveSubscriptions(tx, customer.id);
-    if (live.length > 0) return live;
+    const [customer] = await tx.select().from(customers).where(byId).for("update");
 
-    const erasedId = `erased_${customer.id}`;
-    // Before the customer: finding the checkouts needs the old id.
-    await tx
-      .update(checkoutSessions)
-      .set({
-        customerId: erasedId,
-        buyerCountry: null,
-        buyerTaxId: null,
-        buyerFirstName: null,
-        buyerLastName: null,
-        buyerEmail: null,
-        buyerPhone: null,
-      })
-      .where(sessionsOf(tx, customer));
+    const paying = sessions.some(
+      (session) =>
+        session.status === "relaying" || (isOpen(session.status) && isRelayInFlight(session)),
+    );
+    const live = await liveSubscriptions(tx, id);
+    if (paying || live.length > 0) return { paying, live };
+
+    const sessionIds = sessions.map((session) => session.id);
+    if (sessionIds.length > 0) {
+      const which = inArray(checkoutSessions.id, sessionIds);
+      await tx
+        .update(checkoutSessions)
+        .set({ status: "expired" })
+        .where(and(which, inArray(checkoutSessions.status, [...OPEN_STATUSES])));
+      await tx
+        .update(checkoutSessions)
+        .set({
+          // Should a payment still arrive, it belongs to a new customer.
+          customerId: null,
+          buyerCountry: null,
+          buyerTaxId: null,
+          buyerFirstName: null,
+          buyerLastName: null,
+          buyerEmail: null,
+          buyerPhone: null,
+        })
+        .where(which);
+      // The only mail that holds the customer's address; the others look it up
+      // when they are sent. The row stays, so it is not queued again.
+      await tx
+        .update(emailOutbox)
+        .set({ recipient: null, lastError: null, nextAttemptAt: null })
+        .where(
+          inArray(
+            emailOutbox.dedupeKey,
+            sessionIds.map((sessionId) => `checkout-recovery:${sessionId}`),
+          ),
+        );
+    }
     await tx
       .update(customers)
       .set({
         // A new id, so somebody who comes back starts as a new customer.
-        customerId: erasedId,
+        customerId: `erased_${id}`,
         email: null,
         firstName: null,
         lastName: null,
@@ -200,35 +249,71 @@ export async function eraseCustomer(customer: Customer) {
         metadata: {},
         deletedAt: customer.deletedAt ?? new Date(),
       })
-      .where(eq(customers.id, customer.id));
-    if (customer.email) {
-      // The row stays, so the same mail is not queued again.
-      await tx
-        .update(emailOutbox)
-        .set({ recipient: null, data: {}, lastError: null, nextAttemptAt: null })
-        .where(
-          and(
-            eq(emailOutbox.organizationId, customer.organizationId),
-            sql`lower(${emailOutbox.recipient}) = ${customer.email.toLowerCase()}`,
-          ),
-        );
-    }
-    await tx.delete(customerWallets).where(eq(customerWallets.customerId, customer.id));
+      .where(byId);
+    await tx.delete(customerWallets).where(eq(customerWallets.customerId, id));
     await tx
       .delete(customerNotificationPreferences)
-      .where(eq(customerNotificationPreferences.customerId, customer.id));
-    await tx
-      .update(refundRequests)
-      .set({ reason: null })
-      .where(eq(refundRequests.customerId, customer.id));
+      .where(eq(customerNotificationPreferences.customerId, id));
     await tx
       .update(paymentRequests)
       .set({ recipientName: null, recipientEmail: null })
-      .where(eq(paymentRequests.customerId, customer.id));
+      .where(eq(paymentRequests.customerId, id));
     await tx
       .update(subscriptions)
       .set({ pendingPermitSignature: null })
-      .where(eq(subscriptions.customerId, customer.id));
-    return [];
+      .where(eq(subscriptions.customerId, id));
+
+    // The customer's own words, and every copy of them.
+    const theirPayments = sql`(select ${payments.id}::text from ${payments} where ${payments.customerId} = ${id})`;
+    await tx.update(refundRequests).set({ reason: null }).where(eq(refundRequests.customerId, id));
+    await tx
+      .update(refunds)
+      .set({ reason: null })
+      .where(sql`${refunds.paymentId}::text in ${theirPayments}`);
+    await tx
+      .update(webhookDeliveries)
+      .set({ payload: sql`jsonb_set(${webhookDeliveries.payload}, '{data,reason}', 'null')` })
+      .where(
+        and(
+          inArray(
+            webhookDeliveries.webhookId,
+            tx
+              .select({ id: webhooks.id })
+              .from(webhooks)
+              .where(eq(webhooks.organizationId, customer.organizationId)),
+          ),
+          gte(webhookDeliveries.createdAt, customer.createdAt),
+          sql`${webhookDeliveries.payload} #>> '{data,reason}' is not null`,
+          sql`${webhookDeliveries.payload} #>> '{data,paymentId}' in ${theirPayments}`,
+        ),
+      );
+    // Notices to the team name the customer. They still go out, without the name.
+    await tx
+      .update(emailOutbox)
+      .set({ data: { line: "Something about a customer whose data was erased since" } })
+      .where(
+        and(
+          eq(emailOutbox.organizationId, customer.organizationId),
+          like(emailOutbox.kind, "merchant-%"),
+          sql`split_part(${emailOutbox.dedupeKey}, ':', 2) in (
+            select ${payments.id}::text from ${payments} where ${payments.customerId} = ${id}
+            union all select ${subscriptions.id}::text from ${subscriptions} where ${subscriptions.customerId} = ${id}
+            union all select ${refundRequests.id}::text from ${refundRequests} where ${refundRequests.customerId} = ${id})`,
+        ),
+      );
+    // Answers kept for a repeated request. The key stays used.
+    await tx
+      .update(idempotencyKeys)
+      .set({ responseBody: null })
+      .where(
+        and(
+          eq(idempotencyKeys.organizationId, customer.organizationId),
+          or(
+            sql`strpos(${idempotencyKeys.responseBody}::text, ${id}) > 0`,
+            sql`${idempotencyKeys.responseBody} ->> 'paymentId' in ${theirPayments}`,
+          ),
+        ),
+      );
+    return { paying, live };
   });
 }

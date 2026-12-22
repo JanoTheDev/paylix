@@ -18,14 +18,19 @@ import {
   customers,
   customerWallets,
   emailOutbox,
+  idempotencyKeys,
   invoices,
   paymentRequests,
   payments,
   refundRequests,
+  refunds,
   subscriptions,
+  webhookDeliveries,
+  webhooks,
 } from "@paylix/db/schema";
-import { eq, getTableColumns, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { acquireRelayLock } from "@/app/api/checkout/[id]/relay/lock";
 import { POST as remove } from "@/app/api/customers/[id]/delete/route";
 import { GET as exportOne } from "@/app/api/customers/[id]/export/route";
 import { GET as portalUrl } from "@/app/api/customers/[id]/portal-url/route";
@@ -101,13 +106,61 @@ describe.skipIf(!TEST_DB)("customers", () => {
     await db
       .insert(customerNotificationPreferences)
       .values({ customerId: customer.id, category: "marketing", optedIn: false });
-    await db.insert(refundRequests).values({
-      ...base,
-      paymentId: payment.id,
-      customerId: customer.id,
-      amount: 5,
-      reason: "privatereason",
+    const [asked] = await db
+      .insert(refundRequests)
+      .values({
+        ...base,
+        paymentId: payment.id,
+        customerId: customer.id,
+        amount: 5,
+        reason: "privatereason",
+      })
+      .returning();
+    const [refund] = await db
+      .insert(refunds)
+      .values({
+        ...base,
+        paymentId: payment.id,
+        amount: 5,
+        reason: "privatereason",
+        txHash: hex(32),
+        networkKey: "base-sepolia",
+      })
+      .returning();
+    const [hook] = await db
+      .insert(webhooks)
+      .values({ ...base, url: "https://example.com/h", secret: "s", events: [] })
+      .returning();
+    for (const event of ["payment.refunded", "refund.requested"]) {
+      await db.insert(webhookDeliveries).values({
+        webhookId: hook.id,
+        livemode: false,
+        event,
+        payload: { event, data: { paymentId: payment.id, amount: 5, reason: "privatereason" } },
+      });
+    }
+    await db.insert(emailOutbox).values({
+      organizationId: team.id,
+      kind: "merchant-refund-requested",
+      dedupeKey: `merchant-refund-requested:${asked.id}:user_1`,
+      recipient: "owner@shop.example",
+      data: { line: `0.05 USDC for Pro by ${PERSONAL.email}: privatereason` },
     });
+    for (const [key, responseBody] of [
+      ["made", { customer: { id: customer.id, email: PERSONAL.email } }],
+      ["refunded", refund],
+    ] as const) {
+      await db.insert(idempotencyKeys).values({
+        organizationId: team.id,
+        livemode: false,
+        key: `test:${key}`,
+        requestHash: "x",
+        responseStatus: 200,
+        responseBody,
+        completedAt: new Date(),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    }
     await db.insert(paymentRequests).values({
       ...base,
       tokenHash: hex(32),
@@ -202,12 +255,16 @@ describe.skipIf(!TEST_DB)("customers", () => {
 
   it("leaves no personal data behind when erased, except on invoices", async () => {
     const { customer, payment } = await fullCustomer();
+    const [left] = await db
+      .select({ id: checkoutSessions.id })
+      .from(checkoutSessions)
+      .where(and(eq(checkoutSessions.organizationId, team.id), eq(checkoutSessions.customerId, "ext-zelda")));
     await db.insert(emailOutbox).values({
       organizationId: team.id,
-      kind: "receipt",
-      dedupeKey: hex(8),
-      recipient: "Zelda.Private@example.com",
-      data: { name: PERSONAL.firstName },
+      kind: "checkout-recovery",
+      dedupeKey: `checkout-recovery:${left.id}`,
+      recipient: PERSONAL.email,
+      data: { sessionId: left.id },
     });
     const response = await call(remove, on("ext-zelda", { body: { erase: true } }));
     expect(await response.json()).toMatchObject({ ok: true, erased: true });
@@ -215,7 +272,7 @@ describe.skipIf(!TEST_DB)("customers", () => {
     // Every table that belongs to a team or a customer, whichever it is.
     const tables = await db.execute<{ table_name: string }>(
       sql`select distinct table_name from information_schema.columns
-          where table_schema = 'public' and column_name in ('organization_id', 'customer_id')`,
+          where table_schema = 'public' and column_name in ('organization_id', 'customer_id', 'webhook_id')`,
     );
     const names = [...tables].map((row) => row.table_name).concat("customers");
     const secrets = [...Object.values(PERSONAL).filter((v) => v !== "NL"), "privatecrm", "privatereason", "ext-zelda"];
@@ -224,7 +281,8 @@ describe.skipIf(!TEST_DB)("customers", () => {
       const rows = await db.execute<{ row: string }>(
         sql`select t::text as row from ${sql.identifier(name)} t`,
       );
-      const text = [...rows].map((row) => row.row).filter((row) => row.includes(team.id) || row.includes(customer.id)).join("\n");
+      const mine = [team.id, customer.id, payment.id];
+      const text = [...rows].map((row) => row.row).filter((row) => mine.some((id) => row.includes(id))).join("\n");
       if (secrets.some((secret) => text.toLowerCase().includes(secret.toLowerCase()))) leaks.push(name);
     }
     expect(leaks).toEqual(["invoices"]);
@@ -245,6 +303,118 @@ describe.skipIf(!TEST_DB)("customers", () => {
     await call(remove, on(customer.id, { method: "POST" }));
     await db.update(subscriptions).set({ status: "cancelled" }).where(eq(subscriptions.id, subscription.id));
     expect((await erase()).status).toBe(200);
+  });
+
+  describe("with a checkout that is still open", () => {
+    const erase = () => call(remove, on("ext-zelda", { body: { erase: true } }));
+    async function openCheckout(values: Partial<typeof checkoutSessions.$inferInsert>) {
+      await makeCustomer(team, { ...PERSONAL, customerId: "ext-zelda" });
+      const product = await makeProduct(team);
+      const [session] = await db
+        .insert(checkoutSessions)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          productId: product.id,
+          customerId: "ext-zelda",
+          merchantWallet: "0x1",
+          amount: 1n,
+          expiresAt: new Date(Date.now() + 3_600_000),
+          ...values,
+        })
+        .returning();
+      return async () =>
+        (await db.select().from(checkoutSessions).where(eq(checkoutSessions.id, session.id)))[0];
+    }
+
+    it.each(["awaiting_currency", "active", "viewed", "abandoned"] as const)(
+      "closes one that is %s",
+      async (status) => {
+        const load = await openCheckout({ status });
+        expect((await erase()).status).toBe(200);
+        // No customer id: a payment that still arrives makes a new customer.
+        expect(await load()).toMatchObject({ status: "expired", customerId: null });
+      },
+    );
+
+    it.each(["completed", "expired"] as const)("leaves one that is %s in its state", async (status) => {
+      const load = await openCheckout({ status, relayTxHash: hex(32) });
+      expect((await erase()).status).toBe(200);
+      expect((await load()).status).toBe(status);
+    });
+
+    it("waits for a payment that is being sent", async () => {
+      const load = await openCheckout({ status: "relaying", relayTxHash: hex(32) });
+      expect(await code(await erase())).toEqual([409, "relay_in_flight"]);
+      expect(await load()).toMatchObject({ status: "relaying", customerId: "ext-zelda" });
+
+      // A request holds the lock, but has not stored its transaction yet.
+      const locked = await load();
+      await db
+        .update(checkoutSessions)
+        .set({ status: "viewed", relayTxHash: null, relayInFlightAt: new Date() })
+        .where(eq(checkoutSessions.id, locked.id));
+      expect(await code(await erase())).toEqual([409, "relay_in_flight"]);
+      // That request died.
+      await db
+        .update(checkoutSessions)
+        .set({ relayInFlightAt: new Date(Date.now() - 600_000) })
+        .where(eq(checkoutSessions.id, locked.id));
+      expect((await erase()).status).toBe(200);
+      expect(await acquireRelayLock(db, locked.id).then(() => load())).toMatchObject({ status: "expired" });
+    });
+
+    it("lets either the erasure or a payment start, not both", async () => {
+      const load = await openCheckout({ status: "viewed" });
+      const { id } = await load();
+      let done!: () => void;
+      const relay = db.transaction(async (tx) => {
+        await acquireRelayLock(tx, id);
+        await new Promise<void>((resolve) => {
+          done = resolve;
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const erasing = erase();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      done();
+      await relay;
+      expect(await code(await erasing)).toEqual([409, "relay_in_flight"]);
+    });
+  });
+
+  it("keeps a notice to the owner that is about somebody else", async () => {
+    await fullCustomer();
+    const notice = {
+      organizationId: team.id,
+      kind: "merchant-renewal-failed",
+      dedupeKey: `merchant-renewal-failed:${hex(8)}:user_1`,
+      recipient: PERSONAL.email,
+      data: { line: "Pro, bob@example.com: the payment could not be collected" },
+    };
+    const [before] = await db.insert(emailOutbox).values(notice).returning();
+    await call(remove, on("ext-zelda", { body: { erase: true } }));
+    const [after] = await db.select().from(emailOutbox).where(eq(emailOutbox.id, before.id));
+    expect(after).toEqual(before);
+  });
+
+  it("does not write to a customer who is erased in the same moment", async () => {
+    const customer = await makeCustomer(team, { customerId: "ext-race" });
+    let done!: () => void;
+    const erasing = db.transaction(async (tx) => {
+      await tx.update(customers).set({ deletedAt: new Date() }).where(eq(customers.id, customer.id));
+      await new Promise<void>((resolve) => {
+        done = resolve;
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const patching = call(update, on(customer.id, { method: "PATCH", body: { email: "back@example.com" } }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    done();
+    await erasing;
+    expect((await patching).status).toBe(404);
+    const [row] = await db.select().from(customers).where(eq(customers.id, customer.id));
+    expect(row.email).toBeNull();
   });
 
   it("does not touch another customer, team or mode", async () => {

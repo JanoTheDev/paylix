@@ -1,5 +1,5 @@
 import { customers, invoices, payments, products, subscriptions } from "@paylix/db/schema";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
@@ -106,7 +106,14 @@ export const PATCH = apiRoute<{ id: string }>(
     const [updated] = await db
       .update(customers)
       .set(values)
-      .where(and(eq(customers.id, customer.id), orgScope(customers, caller)))
+      // It may have been deleted or erased since it was read.
+      .where(
+        and(
+          eq(customers.id, customer.id),
+          orgScope(customers, caller),
+          isNull(customers.deletedAt),
+        ),
+      )
       .returning();
     if (!updated) return notFound();
     return NextResponse.json({ customer: updated });

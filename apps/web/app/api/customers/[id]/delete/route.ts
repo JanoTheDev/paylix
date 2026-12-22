@@ -1,9 +1,9 @@
 import { customers } from "@paylix/db/schema";
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { z } from "zod/v4";
 import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
+import { deleteCustomerSchema } from "@/lib/api-schemas/customers";
 import { recordAudit } from "@/lib/audit";
 import { eraseCustomer, liveSubscriptions } from "@/lib/customer-data";
 import { db } from "@/lib/db";
@@ -12,11 +12,6 @@ import { withIdempotency } from "@/lib/idempotency";
 import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { clientIp } from "../../../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../../../_shared/http";
-
-const schema = z.object({
-  /** Also remove the personal data, which cannot be undone. */
-  erase: z.boolean().optional(),
-});
 
 /**
  * Hides a customer. With `{"erase": true}` their personal data is removed too,
@@ -28,16 +23,23 @@ export const POST = apiRoute<{ id: string }>(
     withIdempotency(request, caller, async (rawBody) => {
       const body = parseJsonBody(rawBody);
       if (!body.ok) return body.response;
-      const parsed = parseWith(schema, body.data ?? {});
+      const parsed = parseWith(deleteCustomerSchema, body.data ?? {});
       if (!parsed.ok) return parsed.response;
       const erase = parsed.data.erase ?? false;
 
       const customer = await findCustomer(caller, id, { includeDeleted: erase });
       if (!customer) return apiError("not_found", "Customer not found", 404);
 
-      const live = erase
+      const { paying, live } = erase
         ? await eraseCustomer(customer)
-        : await liveSubscriptions(db, customer.id);
+        : { paying: false, live: await liveSubscriptions(db, customer.id) };
+      if (paying) {
+        return apiError(
+          "relay_in_flight",
+          "A payment of this customer is being sent. Try again when it is done.",
+          409,
+        );
+      }
       if (erase && live.length > 0) {
         return apiError(
           "invalid_state",
