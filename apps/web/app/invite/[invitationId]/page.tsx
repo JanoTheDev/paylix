@@ -1,99 +1,89 @@
+import { organization, user } from "@paylix/db/schema";
+import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import Link from "next/link";
+import type { ReactNode } from "react";
+import { AuthCard } from "@/components/auth-card";
+import { mailIsSetUp } from "@/lib/account-mail";
+import { openInvitation } from "@/lib/account-rules";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { invitation, organization, user } from "@paylix/db/schema";
-import { eq } from "drizzle-orm";
-import { EmptyState } from "@/components/paykit/empty-state";
+import { ConfirmAddress, JoinTeam, SignOut } from "./invite-actions";
 
-export default async function InviteAcceptPage({
+/** Only shows the invitation. Joining takes a click: links are opened by mail scanners too. */
+export default async function InvitePage({
   params,
 }: {
   params: Promise<{ invitationId: string }>;
 }) {
   const { invitationId } = await params;
-  const [row] = await db
-    .select({
-      invitation,
-      organization,
-      inviter: user,
-    })
-    .from(invitation)
-    .leftJoin(organization, eq(invitation.organizationId, organization.id))
-    .leftJoin(user, eq(invitation.inviterId, user.id))
-    .where(eq(invitation.id, invitationId));
-
-  if (!row) {
-    return (
-      <FullScreen>
-        <EmptyState
-          title="Invitation not found"
-          description="This link is invalid or has been deleted."
-        />
-      </FullScreen>
-    );
-  }
-  if (row.invitation.status !== "pending") {
-    return (
-      <FullScreen>
-        <EmptyState
-          title="Invitation unavailable"
-          description="This invitation has already been used or canceled."
-        />
-      </FullScreen>
-    );
-  }
-  if (row.invitation.expiresAt < new Date()) {
-    return (
-      <FullScreen>
-        <EmptyState
-          title="Invitation expired"
-          description={`Ask ${row.inviter?.name ?? row.inviter?.email ?? "the inviter"} to send you a new one.`}
-        />
-      </FullScreen>
-    );
-  }
-
   const session = await auth.api.getSession({ headers: await headers() });
+  const invitation = await openInvitation(invitationId);
+
+  if (!invitation) {
+    return (
+      <Frame>
+        <AuthCard
+          title="This invitation cannot be used"
+          description="It was used already, cancelled or is too old. Ask the person who invited you for a new one."
+        />
+      </Frame>
+    );
+  }
   if (!session) {
-    const target = new URLSearchParams({
-      invite: invitationId,
-      email: row.invitation.email,
-    });
-    redirect(`/register?${target.toString()}`);
+    redirect(`/register?${new URLSearchParams({ invite: invitationId, email: invitation.email })}`);
   }
 
-  if (session.user.email !== row.invitation.email) {
+  if (session.user.email.toLowerCase() !== invitation.email.toLowerCase()) {
     return (
-      <FullScreen>
-        <EmptyState
-          title="Wrong account"
-          description={`This invite is for ${row.invitation.email}, but you're signed in as ${session.user.email}.`}
-          action={
-            <Link href="/auth/logout" className="text-primary hover:underline text-sm">
-              Sign out
-            </Link>
-          }
-        />
-      </FullScreen>
+      <Frame>
+        <AuthCard
+          title="This invitation is for another account"
+          description={`It is for ${invitation.email}, and you are signed in as ${session.user.email}.`}
+        >
+          <SignOut invitationId={invitationId} email={invitation.email} />
+        </AuthCard>
+      </Frame>
     );
   }
 
-  await auth.api.acceptInvitation({
-    headers: await headers(),
-    body: { invitationId },
-  });
+  const [[team], [inviter]] = await Promise.all([
+    db
+      .select({ name: organization.name })
+      .from(organization)
+      .where(eq(organization.id, invitation.organizationId)),
+    db.select({ name: user.name }).from(user).where(eq(user.id, invitation.inviterId)),
+  ]);
+  const teamName = team?.name ?? "the team";
 
-  redirect("/overview");
+  if (mailIsSetUp() && !session.user.emailVerified) {
+    return (
+      <Frame>
+        <AuthCard
+          title="Confirm your address first"
+          description={`We sent a link to ${session.user.email}. Open it, and you can join ${teamName}.`}
+        >
+          <ConfirmAddress email={session.user.email} invitationId={invitationId} />
+        </AuthCard>
+      </Frame>
+    );
+  }
+  return (
+    <Frame>
+      <AuthCard
+        title={`Join ${teamName}`}
+        description={`${inviter?.name ?? "Somebody"} invited you as ${invitation.role === "admin" ? "an admin" : "a member"}. You are signed in as ${session.user.email}.`}
+      >
+        <JoinTeam invitationId={invitationId} />
+      </AuthCard>
+    </Frame>
+  );
 }
 
-function FullScreen({ children }: { children: React.ReactNode }) {
+function Frame({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center px-4">
-      <div className="max-w-md w-full">
-        {children}
-      </div>
+    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="w-full max-w-[400px]">{children}</div>
     </div>
   );
 }
