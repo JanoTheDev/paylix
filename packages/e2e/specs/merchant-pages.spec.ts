@@ -61,7 +61,8 @@ async function visit(page: Page, address: string) {
 async function sendButton(page: Page, name: RegExp) {
   const connect = page.getByRole("button", { name: "Connect your wallet" });
   const sendIt = page.getByRole("button", { name });
-  await connect.or(sendIt).first().waitFor();
+  // A wallet that was connected before comes back by itself a moment later.
+  await sendIt.waitFor({ timeout: 3000 }).catch(() => connect.or(sendIt).first().waitFor());
   if (await connect.isVisible()) {
     await connect.click();
     await page.getByText("Lab Wallet").first().click();
@@ -206,6 +207,64 @@ describe("the merchant pages", () => {
     await asked.waitForURL(/\/refund-requests$/, { timeout: 60_000 });
     const [done] = await lab.sql`SELECT status FROM refund_requests WHERE id = ${request.id}`;
     expect(done.status).toBe("approved");
+    expect((await shop.balance("USDC", buyer.address)) - before).toBe(7_000_000n);
+  }, 180_000);
+
+  test("a refund page that was open before does not send after others did", async () => {
+    const checkout = await shop.checkout(productId, { token: "USDC", customerId: "cleo" });
+    await buyer.pay(checkout);
+    await buyer.completed(checkout);
+    const [paid] = await lab.sql`
+      SELECT p.id, p.customer_id, p.organization_id, p.livemode FROM payments p
+      JOIN checkout_sessions s ON s.payment_id = p.id WHERE s.id = ${checkout}`;
+    const ask = async () => (await lab.sql`
+      INSERT INTO refund_requests (organization_id, livemode, payment_id, customer_id, amount)
+      VALUES (${paid.organization_id}, ${paid.livemode}, ${paid.id}, ${paid.customer_id}, 300) RETURNING id`)[0].id as string;
+    const decline = (id: string) => lab.sql`UPDATE refund_requests SET status = 'declined', decided_at = now() WHERE id = ${id}`;
+    await lab.live.client.setBalance({ address: shop.wallet, value: 10n ** 18n });
+    const before = await shop.balance("USDC", buyer.address);
+    const { page, wallet, context } = await signedIn(shop);
+    const count = () => wallet.asked.filter((m) => m === "eth_sendTransaction").length;
+    const address = `payments/${paid.id}/refund`;
+    await visit(page, address);
+    await sendButton(page, /^Send \$10\.00/);
+    const old = await context.newPage();
+    await visit(old, address);
+    const late = await sendButton(old, /^Send \$10\.00/);
+
+    // Sent and recorded in one tab, then the button of the other.
+    await page.getByLabel("Amount in US dollars").fill("4.00");
+    await (await sendButton(page, /^Send \$4\.00/)).click();
+    await page.waitForURL(/\/payments$/, { timeout: 60_000 });
+    expect(count()).toBe(1);
+    await late.click();
+    await old.getByText(/refunded in the meantime. Nothing was sent/).waitFor();
+    await old.getByText("From $0.01 to $6.00.").waitFor();
+    expect(count()).toBe(1);
+
+    // A colleague declines the request while its page is open.
+    const first = await ask();
+    await visit(old, `${address}?request=${first}`);
+    const approve = await sendButton(old, /^Send \$3\.00/);
+    await decline(first);
+    await approve.click();
+    await old.getByText(/no longer open/).waitFor();
+    expect(count()).toBe(1);
+
+    // Declined after the money was sent: it is recorded without the request.
+    const second = await ask();
+    await context.route("**/api/refund-requests/*/approve", (route) => route.abort());
+    await visit(old, `${address}?request=${second}`);
+    await (await sendButton(old, /^Send \$3\.00/)).click();
+    await old.getByRole("button", { name: "Record this refund" }).waitFor({ timeout: 30_000 });
+    await decline(second);
+    await visit(old, address);
+    await old.getByText(/The request it was for is closed/).waitFor();
+    await old.getByRole("button", { name: "Record this refund" }).click();
+    await old.waitForURL(/\/payments$/, { timeout: 60_000 });
+    const refunds = await lab.sql`SELECT amount FROM refunds WHERE payment_id = ${paid.id} ORDER BY created_at`;
+    expect(refunds.map((r) => Number(r.amount))).toEqual([400, 300]);
+    expect(count()).toBe(2);
     expect((await shop.balance("USDC", buyer.address)) - before).toBe(7_000_000n);
   }, 180_000);
 
