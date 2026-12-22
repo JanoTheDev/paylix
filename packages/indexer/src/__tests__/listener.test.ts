@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainEvent } from "../events";
 import * as cursor from "../cursor";
 import * as listener from "../listener";
@@ -11,6 +11,9 @@ const chain = vi.hoisted(() => ({
   logs: [] as unknown[],
   version: () => "2",
   failLogs: 0,
+  pollMs: 5,
+  /** What a read of events waits for. */
+  hold: async (_url: string) => {},
 }));
 
 vi.mock("../config", async () => {
@@ -27,7 +30,7 @@ vi.mock("../config", async () => {
   return {
     deployments: [deployment("base", true), deployment("base-sepolia", false)],
     parsePositiveIntEnv: (name: string, fallback: number) =>
-      name === "RPC_POLL_INTERVAL_MS" ? 5 : fallback,
+      name === "RPC_POLL_INTERVAL_MS" ? chain.pollMs : fallback,
     parseNonNegativeIntEnv: (name: string, fallback: number) =>
       name === "BACKFILL_DELAY_MS" ? 0 : fallback,
   };
@@ -58,6 +61,7 @@ vi.mock("viem", async (original) => ({
         to: args.toBlock,
         address: args.address,
       });
+      await chain.hold(transport);
       if (chain.failLogs-- > 0) throw new Error("bad gateway");
       return [];
     },
@@ -148,5 +152,64 @@ describe("the listener", () => {
     expect(listener.getChainHealth()[0].contractVersion).toBeNull();
     answers = true;
     await vi.waitFor(() => expect(listener.getChainHealth()[0].contractVersion).toBe("2"));
+  });
+
+  describe("when a call never answers", () => {
+    const MINUTE = 60_000;
+    let exit: ReturnType<typeof vi.spyOn>;
+    let letGo: () => void;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      chain.pollMs = 5_000;
+      exit = vi.spyOn(process, "exit").mockImplementation((() => {}) as never);
+      chain.heads = { base: () => 1_000n, "base-sepolia": () => 500n };
+      letGo = () => {};
+    });
+    afterEach(async () => {
+      chain.pollMs = 5;
+      chain.hold = async () => {};
+      listener.stopListener();
+      letGo();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      vi.useRealTimers();
+      exit.mockRestore();
+    });
+
+    it("says so after three minutes and ends the process after ten", async () => {
+      start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      chain.hold = (url) =>
+        url === "base" ? new Promise<void>((resolve) => (letGo = resolve)) : Promise.resolve();
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      expect(listener.getChainHealth()[0].status).toBe("ok");
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      expect(listener.getChainHealth()).toMatchObject([{ status: "degraded" }, { status: "ok" }]);
+      expect(listener.isChainCaughtUp("base")).toBe(false);
+      expect(exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(7 * MINUTE);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(vi.mocked(console.error).mock.calls.join()).toMatch(/base\].*blocks \d+-\d+/);
+    });
+
+    it("goes on when the RPC only answers with errors", async () => {
+      chain.heads.base = () => {
+        throw new Error("connect ECONNREFUSED");
+      };
+      start();
+      await vi.advanceTimersByTimeAsync(30 * MINUTE);
+      expect(exit).not.toHaveBeenCalled();
+      expect(listener.isChainCaughtUp("base-sepolia")).toBe(true);
+    });
+
+    it("lets a long catch-up go on while it moves", async () => {
+      chain.cursors.set("base", 700n);
+      chain.hold = (url) =>
+        url === "base" ? new Promise((resolve) => setTimeout(resolve, MINUTE)) : Promise.resolve();
+      start();
+      await vi.advanceTimersByTimeAsync(25 * MINUTE);
+      expect(exit).not.toHaveBeenCalled();
+      expect(listener.getChainHealth()[0].status).toBe("starting");
+      expect(chain.cursors.get("base")).toBeGreaterThan(900n);
+    });
   });
 });

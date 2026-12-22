@@ -55,6 +55,12 @@ const REREAD_BLOCKS = 8n;
 
 const FAILURES_UNTIL_DEGRADED = 3;
 
+// Neither a database query nor the body of an RPC answer has a time limit. A
+// loop that waits for one says nothing, so somebody else has to look.
+const WATCH_MS = 10_000;
+const QUIET_UNTIL_DEGRADED = (3 * 60_000) / WATCH_MS;
+const QUIET_UNTIL_EXIT = (10 * 60_000) / WATCH_MS;
+
 const VERSION_ABI = parseAbi(["function version() view returns (string)"]);
 
 /** What runs for one network. */
@@ -68,6 +74,10 @@ interface ChainState {
   failures: number;
   lastError: string | null;
   contractVersion: string | null;
+  /** What the loop does now, for the log when it hangs. */
+  step: string;
+  /** Looks since the loop last got on. Counted, so a computer that slept is no hang. */
+  quiet: number;
 }
 
 export type ChainStatus = "starting" | "ok" | "degraded";
@@ -85,8 +95,26 @@ export interface ChainHealth {
 const chains: ChainState[] = [];
 const loops = new Set<Promise<void>>();
 let stopped = false;
+let watch: ReturnType<typeof setInterval> | undefined;
+
+function gotOn(chain: ChainState, step: string): void {
+  chain.step = step;
+  chain.quiet = 0;
+}
+
+/** Docker restarts a process that ended, not one that hangs. */
+function endIfHung(): void {
+  for (const chain of chains) {
+    if (++chain.quiet < QUIET_UNTIL_EXIT) continue;
+    console.error(
+      `[Listener ${chain.tag}] No answer for 10 minutes while ${chain.step}. Ending the process, so that it is started again.`,
+    );
+    process.exit(1);
+  }
+}
 
 function statusOf(chain: ChainState): ChainStatus {
+  if (chain.quiet >= QUIET_UNTIL_DEGRADED) return "degraded";
   if (chain.failures >= FAILURES_UNTIL_DEGRADED) return "degraded";
   return chain.caughtUp ? "ok" : "starting";
 }
@@ -99,7 +127,10 @@ export function getChainHealth(): ChainHealth[] {
     head: chain.head?.toString() ?? null,
     cursor: chain.cursor?.toString() ?? null,
     contractVersion: chain.contractVersion,
-    error: chain.lastError,
+    error:
+      chain.quiet >= QUIET_UNTIL_DEGRADED
+        ? `No answer for minutes while ${chain.step}`
+        : chain.lastError,
   }));
 }
 
@@ -128,16 +159,21 @@ export function startListener(): void {
       failures: 0,
       lastError: null,
       contractVersion: null,
+      step: "starting",
+      quiet: 0,
     };
     chains.push(chain);
     const loop = runChain(chain);
     loops.add(loop);
     void loop.finally(() => loops.delete(loop));
   }
+  clearInterval(watch);
+  watch = setInterval(endIfHung, WATCH_MS);
 }
 
 export function stopListener(): void {
   stopped = true;
+  clearInterval(watch);
 }
 
 export async function waitForListenerDrain(): Promise<void> {
@@ -148,6 +184,9 @@ export function createChainClient(deployment: Deployment): PublicClient {
   return createPublicClient({
     chain: deployment.chain,
     transport: http(deployment.rpcUrl),
+    // viem keeps the block number for some seconds by the system clock. Set
+    // back an hour, it would keep it for an hour, and no payment would be seen.
+    cacheTime: 0,
   }) as PublicClient;
 }
 
@@ -206,7 +245,10 @@ async function runChain(chain: ChainState): Promise<void> {
   while (!stopped) {
     try {
       const complete = await pollOnce(chain, client);
-      if (chain.contractVersion === null) await checkVersion(chain, client);
+      if (chain.contractVersion === null) {
+        gotOn(chain, "reading the contract version");
+        await checkVersion(chain, client);
+      }
       if (complete) {
         if (chain.failures >= FAILURES_UNTIL_DEGRADED) console.log(`[Listener ${tag}] Recovered`);
         if (!chain.caughtUp) console.log(`[Listener ${tag}] Caught up at block ${chain.cursor}`);
@@ -224,6 +266,7 @@ async function runChain(chain: ChainState): Promise<void> {
         `[Listener ${tag}] Poll failed (${chain.failures} in a row): ${chain.lastError}`,
       );
     }
+    gotOn(chain, "waiting for the next look");
     const wait =
       chain.failures > 0
         ? Math.min(60_000, pollMs * 2 ** Math.min(chain.failures, 4))
@@ -236,7 +279,9 @@ async function runChain(chain: ChainState): Promise<void> {
 async function pollOnce(chain: ChainState, client: PublicClient): Promise<boolean> {
   const { deployment } = chain;
   const { networkKey } = deployment;
+  gotOn(chain, "reading the newest block");
   const head = await confirmedHead(client, deployment);
+  gotOn(chain, "reading the cursor from the database");
   chain.head = head;
   chain.cursor = await getLastBlock(networkKey);
 
@@ -258,12 +303,17 @@ async function pollOnce(chain: ChainState, client: PublicClient): Promise<boolea
       chunkSize: CHUNK_BLOCKS,
       delayMs: CHUNK_DELAY_MS,
       isStopped: () => stopped,
-      getEvents: (fromBlock, toBlock) => fetchEvents(client, deployment, fromBlock, toBlock),
+      getEvents: (fromBlock, toBlock) => {
+        gotOn(chain, `reading blocks ${fromBlock}-${toBlock}`);
+        return fetchEvents(client, deployment, fromBlock, toBlock);
+      },
       apply: async (event) => {
+        gotOn(chain, `recording ${event.type} ${event.txHash}`);
         await applyOrKeep(event);
       },
       describe: (event) => `${event.type} ${event.txHash}`,
       setLastBlock: async (block) => {
+        gotOn(chain, `storing the cursor ${block} in the database`);
         await setLastBlock(networkKey, block);
         if (chain.cursor === null || block > chain.cursor) chain.cursor = block;
       },
