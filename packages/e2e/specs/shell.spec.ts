@@ -176,8 +176,10 @@ describe("the dashboard frame", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the status line needs a login and does not wait for a dead chain", async () => {
+  test("the status line needs a login and answers in time", async () => {
     expect((await fetch(`${lab.url}/api/system/status`)).status).toBe(401);
+    const both = { cookie: await shop.cookie(), authorization: "Bearer sk_live_unknown" };
+    expect((await fetch(`${lab.url}/api/system/status`, { headers: both })).status).toBe(401);
     await lab.sql`INSERT INTO system_status (key, value, updated_at) VALUES ('indexer_heartbeat', 'ok', now())`;
     const started = Date.now();
     const res = await fetch(`${lab.url}/api/system/status`, { headers: { cookie: await shop.cookie() } });
