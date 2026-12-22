@@ -4,6 +4,8 @@ import { getAddress } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  checkoutSessions,
+  customers,
   emailOutbox,
   payments,
   type PendingPermitSignature,
@@ -252,6 +254,58 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
     const offline = await makeSub();
     chain.node.down = true;
     expect((await act(offline.id, "pause")).status).toBe(200);
+  });
+
+  it("a paused subscription stands in the way of a second one and of another free trial", async () => {
+    const { checkExistingSubscription } = await import("@/app/api/checkout/[id]/relay/dedup");
+    const sub = await makeSub({ status: "paused", productId: (await makeProduct(team, { type: "subscription" })).id });
+    for (const intent of ["subscription", "trial"] as const) {
+      const found = await checkExistingSubscription({
+        organizationId: team.id,
+        livemode: team.livemode,
+        productId: sub.productId,
+        buyerWallet: sub.subscriberAddress as `0x${string}`,
+        customerIdentifier: null,
+        buyerEmail: null,
+        intent,
+      });
+      expect(found.exists, intent).toBe(true);
+    }
+  });
+
+  it("subscribing again starts from a normal checkout, and never from a replaced one", async () => {
+    const { loadPortal } = await import("@/app/portal/[customerId]/load-portal");
+    const first = await makeSub({ status: "cancelled" });
+    const second = await makeSub({
+      status: "cancelled",
+      customerId: first.customerId,
+      replacesSubscriptionId: first.id,
+    });
+    const checkout = async (sub: Sub, replacesSubscriptionId: string | null) => {
+      const [made] = await db
+        .insert(checkoutSessions)
+        .values({
+          organizationId: team.id,
+          livemode: team.livemode,
+          productId,
+          subscriptionId: sub.id,
+          replacesSubscriptionId,
+          merchantWallet: hex(20),
+          amount: 10n,
+          type: "subscription",
+          status: "completed",
+          expiresAt: inDays(1),
+        })
+        .returning();
+      return made.id;
+    };
+    const normal = await checkout(first, null);
+    await checkout(second, first.id);
+    const [customer] = await db.select().from(customers).where(eq(customers.id, first.customerId));
+    const shown = (await loadPortal(customer)).subscriptions;
+    const startOf = (id: string) => shown.find((s) => s.id === id)!.checkoutId;
+    expect(startOf(first.id)).toBeNull();
+    expect(startOf(second.id)).toBe(normal);
   });
 
   it("a pause moves the next charge and the end of the period alike", async () => {
