@@ -45,10 +45,15 @@ test("the quickstart leads to a paid order", async () => {
   // Step 4: a product and test money.
   const print = vi.spyOn(console, "log").mockImplementation(() => {});
   await import("../../../apps/docs/samples/quickstart/setup");
+  // The file does not export its promise: readers run it with tsx, as a plain script.
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(2), { timeout: 60_000, interval: 250 });
   const productId = print.mock.calls[0][1] as string;
   print.mockRestore();
   vi.stubEnv("PAYLIX_PRODUCT_ID", productId);
-  expect(await buyer.balance("USDC")).toBe(1_000_000_000n);
+  await vi.waitFor(async () => expect(await buyer.balance("USDC")).toBe(1_000_000_000n), {
+    timeout: 60_000,
+    interval: 500,
+  });
 
   // Step 7 comes before paying here: the endpoint has to hear about it.
   const { POST: receive } = await import("../../../apps/docs/samples/quickstart/app/api/webhooks/paylix/route");
