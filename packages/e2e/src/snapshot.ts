@@ -157,7 +157,8 @@ export function webBuild(publicEnv: Record<string, string>) {
     fs.writeFileSync(
       path.join(web, "next.config.ts"),
       `import config from "./next.config.app";
-export default { ...config, output: undefined, typescript: { ignoreBuildErrors: true }, eslint: { ignoreDuringBuilds: true } };
+// One worker per CPU thread takes many gigabytes on a large machine.
+export default { ...config, experimental: { ...config.experimental, cpus: 4 }, output: undefined, typescript: { ignoreBuildErrors: true }, eslint: { ignoreDuringBuilds: true } };
 `,
     );
     const { BUILD_ENV } = await import("./env");
@@ -166,7 +167,7 @@ export default { ...config, output: undefined, typescript: { ignoreBuildErrors: 
       env: { ...cleanEnv(), ...BUILD_ENV, ...publicEnv, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
       maxBuffer: 1 << 28,
     }).catch((err) => {
-      throw new Error(`next build failed:\n${err.stdout}\n${err.stderr}`);
+      throw new Error(`next build failed (${err.signal ?? err.code}):\n${err.stdout}\n${err.stderr}`);
     });
     // Over a gigabyte, and never read again.
     fs.rmSync(path.join(web, ".next/cache"), { recursive: true, force: true });

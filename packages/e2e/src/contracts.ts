@@ -218,6 +218,8 @@ async function deploy(box: string, port: number, networkKey: NetworkKey, tokenCo
 export const hasKeeperRole = (managerAbi: Abi) =>
   managerAbi.some((e) => e.type === "function" && e.name === "setKeeper");
 
+const sending = new Map<string, Promise<unknown>>();
+
 /** Sends a transaction, waits for it, and fails when it reverted. */
 export async function write(
   chain: ChainClient,
@@ -227,9 +229,13 @@ export async function write(
   functionName: string,
   args: readonly unknown[],
 ) {
-  const hash = await chain.writeContract({
-    account, address, abi: abi as Abi, functionName, args, chain: chain.chain,
-  });
+  // One after the other per sender, or two would take the same nonce.
+  const key = `${chain.uid} ${account.address}`;
+  const sent = (sending.get(key) ?? Promise.resolve()).then(() =>
+    chain.writeContract({ account, address, abi: abi as Abi, functionName, args, chain: chain.chain }),
+  );
+  sending.set(key, sent.catch(() => {}));
+  const hash = await sent;
   const receipt = await chain.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error(`${functionName} reverted (${hash})`);
   return receipt;

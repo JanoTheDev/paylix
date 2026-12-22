@@ -76,7 +76,8 @@ export async function sweep(all = false) {
   const list = await docker("ps", "-a", "--filter", `label=${OWNER_LABEL}`, "--format", `{{.ID}} {{.Label "${OWNER_LABEL}"}}`);
   const ids = list.split("\n").filter(Boolean).map((l) => l.split(" "))
     .filter(([, pid]) => all || !alive(Number(pid))).map(([id]) => id);
-  if (ids.length > 0) await docker("rm", "-f", ...ids);
+  // Labs that start together find the same ones; whoever comes second gets an error.
+  if (ids.length > 0) await docker("rm", "-f", ...ids).catch(() => {});
 }
 
 async function freePort(): Promise<number> {
@@ -246,9 +247,11 @@ export async function startLab(options: LabOptions = {}) {
       const name = ++indexers === 1 ? "indexer" : `indexer-${indexers}`;
       const s = service(name, path.join(app, "packages/indexer"), path.join(app, "packages/indexer/src/index.ts"), [], extra);
       await ready(s, async () => {
-        const [row] = await database.sql`
-          SELECT 1 FROM system_status WHERE key = 'indexer_heartbeat' AND value = 'ok' AND updated_at >= ${since}`;
-        return Boolean(row);
+        const rows = await database.sql`SELECT key, value FROM system_status WHERE key LIKE 'indexer\\_%' AND updated_at >= ${since}`;
+        const value = (key: string) => rows.find((r) => r.key === key)?.value;
+        // A chain whose RPC the test broke cannot be watched; the others must be.
+        return value("indexer_heartbeat") === "ok" || chains.filter((c) => c.rpc.mode === "ok").every((c) =>
+          JSON.parse(value(`indexer_chain_${c.networkKey}`) ?? "{}").status === "ok");
       });
       return s;
     };
@@ -258,7 +261,7 @@ export async function startLab(options: LabOptions = {}) {
           if (s.process.exitCode !== null) return "exited";
           return (await check()) && "ready";
         }).then((state) => {
-          if (state === "exited") throw new Error("it exited");
+          if (state === "exited") throw new Error(`it exited with code ${s.process.exitCode}`);
         });
       } catch (err) {
         const tail = fs.readFileSync(s.log, "utf8").slice(-3000);

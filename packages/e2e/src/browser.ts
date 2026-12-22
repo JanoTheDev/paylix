@@ -3,8 +3,11 @@
  * and everything it asks of the internet is answered here: chain calls go to
  * the lab's chain, the rest is refused.
  */
+import fs from "node:fs";
+import path from "node:path";
+import { onTestFailed } from "vitest";
 import { type Browser, type BrowserContextOptions, chromium, type Page } from "playwright-core";
-import { APP_PORT, APP_URL } from "./snapshot";
+import { APP_PORT, APP_URL, LAB_DIR } from "./snapshot";
 import type { Buyer } from "./buyer";
 import type { Lab } from "./lab";
 
@@ -154,6 +157,14 @@ export async function openBrowser(lab: Lab) {
         });
       };
       context.on("page", watch);
+      onTestFailed(async ({ task }) => {
+        for (const [i, page] of context.pages().entries()) {
+          const file = path.join(LAB_DIR, "logs", `${task.name.replace(/\W+/g, "-").slice(0, 60)}-${i}`);
+          await page.screenshot({ path: `${file}.png` }).catch(() => {});
+          const text = await page.locator("body").innerText({ timeout: 2000 }).catch(() => "");
+          fs.writeFileSync(`${file}.txt`, [page.url().split("?")[0], text, ...errors].join("\n"));
+        }
+      });
 
       return {
         context,

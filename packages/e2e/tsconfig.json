@@ -4,6 +4,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "allowImportingTsExtensions": false,
+    "paths": {
+      "@paylix/sdk": ["../sdk/src/index.ts"],
+      "@paylix/sdk/webhooks": ["../sdk/src/webhooks.ts"]
+    },
     "noEmit": true,
     "declaration": false,
     "declarationMap": false
