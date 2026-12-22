@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { config, middleware } from "./middleware";
 
 const COOKIE = "better-auth.session_token=x";
@@ -55,6 +55,8 @@ it("guards every dashboard page", async () => {
     .filter((entry) => entry.isDirectory())
     .map((entry) => `/${entry.name}/:path*`);
   expect(config.matcher).toEqual(expect.arrayContaining(pages));
+  vi.stubEnv("BETTER_AUTH_URL", "https://public.test");
   const res = await send("/user/settings", {}, "GET");
-  expect(res.headers.get("location")).toBe("https://app.test/login");
+  expect(res.headers.get("location")).toBe("https://public.test/login");
+  vi.unstubAllEnvs();
 });

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
+import { securityHeaders } from "./lib/security-headers";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,6 +18,7 @@ const nextConfig: NextConfig = {
   // switching team or mode load the site anew (components/workspace.tsx), so
   // a kept page never outlives the person or team it was made for.
   experimental: { staleTimes: { dynamic: 30 } },
+  headers: async () => securityHeaders(),
   webpack: (config, { webpack }) => {
     config.externals.push("pino-pretty", "lokijs", "encoding");
     // @wagmi/connectors statically imports several optional peer deps

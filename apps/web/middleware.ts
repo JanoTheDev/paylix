@@ -140,7 +140,8 @@ export async function middleware(request: NextRequest) {
 
   // Dashboard pages require a session cookie.
   if (!hasSessionCookie(request)) {
-    return NextResponse.redirect(new URL("/login", request.url));
+    // Behind a proxy `request.url` holds the address inside the server.
+    return NextResponse.redirect(new URL("/login", process.env.BETTER_AUTH_URL || request.url));
   }
 
   return NextResponse.next();
