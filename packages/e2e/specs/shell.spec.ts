@@ -197,9 +197,17 @@ describe("the dashboard frame", () => {
     const rows = page.getByRole("row", { name: /Beans of the first/ });
     const before = await rows.count();
     await menu(page).getByRole("link", { name: "Products" }).click();
+    const refreshed = page.waitForResponse((r) =>
+      new URL(r.url()).pathname === "/products" && r.request().headers().rsc === "1" && !r.request().headers()["next-router-prefetch"]);
     await page.getByRole("button", { name: "Generate checkout link" }).first().click();
-    await page.getByRole("dialog").getByRole("button", { name: /copy/i }).waitFor();
-    await page.keyboard.press("Escape");
+    const copy = page.getByRole("dialog").getByRole("button", { name: /copy/i });
+    await copy.waitFor();
+    // The page fetches itself anew behind the dialog, which must stay.
+    await (await refreshed).finished();
+    await page.waitForTimeout(500);
+    expect(await copy.isVisible()).toBe(true);
+    await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+    await copy.waitFor({ state: "hidden" });
     await menu(page).getByRole("link", { name: "Checkout Links" }).click();
     await rows.nth(before).waitFor();
   });

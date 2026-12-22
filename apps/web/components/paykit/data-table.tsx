@@ -2,8 +2,8 @@
 
 import {
   type ColumnDef,
+  type ColumnDefTemplate,
   type SortingState,
-  flexRender,
   getCoreRowModel,
   getSortedRowModel,
   useReactTable,
@@ -38,6 +38,15 @@ export interface DataTableProps<TData> {
 const ROW_ACTION =
   "-mx-1 rounded-sm px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+// Not flexRender: it makes a component of the function, and views make new
+// functions at every render, so an open dialog in a cell would close each time.
+function draw<TContext extends object>(
+  part: ColumnDefTemplate<TContext> | undefined,
+  context: TContext,
+): ReactNode {
+  return typeof part === "function" ? part(context) : part;
+}
+
 export function DataTable<TData>({
   columns,
   data,
@@ -52,6 +61,8 @@ export function DataTable<TData>({
   const table = useReactTable({
     data,
     columns,
+    // What is open in a row stays with its item when a new row comes in above.
+    getRowId: (row, index) => (row as { id?: string }).id ?? String(index),
     state: { sorting: paged ? [] : sorting },
     onSortingChange: setSorting,
     // Sorting one page would pass for sorting the whole list.
@@ -130,7 +141,7 @@ export function DataTable<TData>({
                 {group.headers.map((header) => {
                   const label = header.isPlaceholder
                     ? null
-                    : flexRender(
+                    : draw(
                         header.column.columnDef.header,
                         header.getContext(),
                       );
@@ -187,7 +198,7 @@ export function DataTable<TData>({
                 }
               >
                 {row.getVisibleCells().map((cell, i) => {
-                  const content = flexRender(
+                  const content = draw(
                     cell.column.columnDef.cell,
                     cell.getContext(),
                   );
