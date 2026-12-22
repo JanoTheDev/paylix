@@ -21,20 +21,47 @@ Recurring USDC billing with keeper-driven charges.
 
 - **Direct flow** — buyer calls `createSubscription`, first charge is processed immediately
 - **Gasless flow** — relayer calls `createSubscriptionWithPermit` with buyer's permit (sized for many cycles) + EIP-712 SubscriptionIntent signature
-- `chargeSubscription` is called by the keeper/relayer when `nextChargeDate` is reached
+- `chargeSubscription` may be called by the subscriber, the merchant, the relayer or the keeper once `nextChargeDate` is reached
+- **Every charge pays for one interval, and intervals nobody charged are waived.** The next date is the old date plus one interval; when that is not in the future, it is now plus one interval. A merchant can therefore never collect missed periods back to back. A charge made shortly before the next date is still followed by the next charge on its normal date.
 - Charge failures split two ways. **Pre-checkable** ones — no balance, no/expired allowance — are detected by view calls before any transfer, so `chargeSubscription` flips the subscription to `PastDue` and returns normally. **Token-level** ones the views cannot see — a blacklisted subscriber (USDC on Base implements blacklisting), a paused token — revert the whole transaction, leaving the subscription `Active` with an unchanged `nextChargeDate`. That is the price of making partial charges impossible; **the keeper must escalate a reverting charge to dunning rather than retrying it forever**. No funds are at risk in either case, and cancellation works in both.
-- `PastDue` is **terminal** — there is no path back to `Active`. This is a deliberate product decision, not an oversight: re-activation would let a subscription resume charging after an arbitrary gap without fresh consent. A subscriber who recovers signs a new subscription.
-- Subscribers can request wallet updates (two-step: request → accept by new wallet). The new wallet must already hold an allowance, and Permit2-backed subscriptions cannot be migrated.
-- Relayer-scoped cancel helpers for gasless cancellation on behalf of subscribers or merchants
+- **`PastDue` recovers.** The relayer or the keeper can charge again; a charge that goes through emits `SubscriptionReactivated` followed by `PaymentReceived`, takes one payment and makes the subscription `Active`. A retry that fails again changes nothing and emits nothing. The subscriber and the merchant cannot charge a past-due subscription. How often to retry, and when to give up and cancel, is decided off-chain.
+- Subscribers can request wallet updates (two-step: request → accept by new wallet). The new wallet must already hold an allowance, and Permit2-backed subscriptions can neither be migrated nor have backup payers. Both work while the subscription is past due.
+- Relayer-scoped cancel helpers for gasless cancellation on behalf of subscribers or merchants, at most `relayerCancelLimit` per UTC day (100 after deployment, `setRelayerCancelLimit` changes it, 0 stops them). The contract cannot see whether a relayed cancel was asked for, so the limit is what bounds a stolen relayer key. Subscribers and merchants can always cancel themselves. `gaslessPaused` does not stop cancels.
 - Per-subscription fee ceiling: the `maxFeeBps` the subscriber signed is stored at creation and clamps `platformFee` on every future charge.
 - **Backup payers** — a subscription can list up to `MAX_BACKUP_PAYERS` fallback wallets. Adding one needs *two* signatures: the primary's `BackupPayerAuth` and the backup wallet's own `BackupPayerConsent` (binding subscription id + subscriber + token + a per-charge `maxAmount` + nonce + deadline). A backup can remove itself at any time, and migrating the subscription to a new wallet clears the whole backup list — consent named the *old* subscriber.
 
-  > **`maxAmount` is a per-charge cap, not a lifetime cap.** `nextChargeDate` advances by exactly one interval per successful charge and is never clamped to `block.timestamp`, so if a subscription goes unbilled for N intervals it becomes chargeable N times back to back — in the same block, by the merchant. A backup payer consenting to `maxAmount` is therefore exposed to `N × maxAmount` in the worst case, bounded by their token allowance. Size the ERC-20 allowance you grant accordingly, and prefer a `maxAmount` close to the subscription amount.
+  > **`maxAmount` is a cap per charge, not in total.** A backup wallet can pay every cycle for as long as the subscription runs, at most once per interval. Size the ERC-20 allowance you grant accordingly, and prefer a `maxAmount` close to the subscription amount.
 - `Status.None` is the enum zero value, so an id that was never issued can never read back as active.
 
 ### MockUSDC
 
 ERC-20 + ERC-2612 permit token for testnet. 6 decimals, owner-only minting.
+
+## Roles
+
+| Role | Can | Cannot |
+|------|-----|--------|
+| Owner (multisig) | Set the fee (max 10%), fee wallet, accepted tokens, relayer, keeper and cancel limit; pause; sweep stray tokens | Take money from a buyer, or raise the fee of a running subscription above what its subscriber signed |
+| Relayer | Submit intents buyers signed, add backup payers both sides signed, charge due subscriptions, cancel up to the daily limit | Change any signed term |
+| Keeper | Charge due and past-due subscriptions | Anything else |
+
+Relayer and keeper may be the same address, but two keys are better: the process that renews subscriptions then does not hold the key that can cancel them.
+
+## Signed intents and nonces
+
+Buyers sign EIP-712 intents. Domain: name `Paylix PaymentVault` or `Paylix SubscriptionManager`, version `1`. `version()` is something else: the version of the contract interface, now `"2"`.
+
+Intent nonces are **unordered**: any `uint256` the buyer has not used on that contract. Two checkouts, or a trial that converts in two weeks and a purchase in between, no longer void each other. Take a random 256-bit number, or call `getIntentNonce(buyer)`, which returns a fresh value per block. `intentNonceUsed(buyer, nonce)` tells whether an intent was settled.
+
+The nonce is sent at the end of the `intentSignature` argument, which is always 97 bytes:
+
+```
+intentSignature = r (32) || s (32) || v (1) || nonce (32)
+```
+
+`BackupPayerAuth` and `BackupPayerConsent` are plain 65-byte signatures with a counter each: `getBackupAuthNonce(subscriber)` and `getBackupConsentNonce(backup)`.
+
+The token's own EIP-2612 permit still has a counter that the contracts cannot change. For a trial, submit the permit directly on the token when the trial starts: the contract accepts an already used permit if the allowance is there.
 
 ## Security Model
 
@@ -43,6 +70,7 @@ ERC-20 + ERC-2612 permit token for testnet. 6 decimals, owner-only minting.
 - **Consent, not allowance**: an ERC-20 allowance is never treated as agreement to fund a specific subscription. Backup payers must sign `BackupPayerConsent` themselves.
 - **Permit front-run safety**: permit calls are wrapped in `try/catch` so an already-consumed permit doesn't revert the entire transaction if allowance is sufficient. On the backup-payer path the failure is *not* swallowed: if the permit reverts, the wallet must already carry at least `permitValue` of allowance or the whole call reverts.
 - **Access control**: admin functions use `Ownable2Step` (two-step ownership transfer). Emergency `pause`/`unpause` is owner-only. `renounceOwnership` reverts on both contracts — renouncing would permanently brick relayer rotation and the pause switch.
+- **Accepted tokens**: accept only plain ERC-20 tokens. Fee-on-transfer and rebasing tokens would pay the merchant less than was signed; only the one-time Permit2 path detects them. Removing a token stops new payments and subscriptions, not the charges of running subscriptions.
 - **Known residual approval**: `createPaymentWithDaiPermit` uses DAI's legacy `allowed = true` permit, which grants the vault an *unlimited standing allowance* on the buyer's DAI. Nothing in the vault can move it without a fresh buyer intent signature, but it survives the checkout; buyers who want it gone must revoke on the token.
 
 ## Development
@@ -59,7 +87,7 @@ forge fmt
 On Windows (via WSL):
 
 ```shell
-wsl bash -lc "cd /mnt/c/path/to/paykit/packages/contracts && ~/.foundry/bin/forge test"
+wsl bash -lc "cd /mnt/c/path/to/paylix/packages/contracts && ~/.foundry/bin/forge test"
 ```
 
 ### Test Suite
@@ -69,20 +97,22 @@ wsl bash -lc "cd /mnt/c/path/to/paykit/packages/contracts && ~/.foundry/bin/forg
 | `PaymentVault.t.sol` | Core payment flows, fee math, access control |
 | `PaymentVaultPause.t.sol` | Pause/unpause behavior |
 | `PaymentVaultPermit.t.sol` | Gasless permit + intent verification, relayer restrictions |
-| `PaymentVaultPermit2.t.sol` | Permit2 settlement path (stubbed Permit2) |
+| `PaymentVaultPermit2.t.sol` | Permit2 settlement path, against the real Permit2 code |
 | `PaymentVaultDaiPermit.t.sol` | DAI legacy-permit settlement path |
 | `SubscriptionManager.t.sol` | Subscription lifecycle, charging, cancellation, wallet updates |
 | `SubscriptionManagerPause.t.sol` | Pause/unpause behavior |
 | `SubscriptionManagerPermit.t.sol` | Gasless subscription creation, intent binding |
-| `SubscriptionManagerPermit2.t.sol` | Permit2 recurring-charge path |
+| `SubscriptionManagerPermit2.t.sol` | Permit2 recurring-charge path, against the real Permit2 code |
 | `SubscriptionManagerDiscount.t.sol` | On-chain coupon shapes |
 | `SubscriptionManagerBackup.t.sol` | Wallet-walk, two-sided backup consent, self-removal |
 | `SubscriptionManagerPhantom.t.sol` | Nonexistent subscription ids, migration preconditions |
+| `SubscriptionManagerRecovery.t.sol` | Keeper role, past-due recovery, waived periods, relayer cancel limit |
 | `PlatformFeeBinding.t.sol` | Signed fee ceilings vs. mid-lifecycle `setPlatformFee` |
 | `Ownership.t.sol` | `Ownable2Step` handoff, disabled renounce, onlyOwner revert paths |
 | `Reentrancy.t.sol` | Malicious-token reentrancy against both contracts |
-| `FeeMath.t.sol` | Fuzzed fee split, non-custody / value-conservation invariants, and a deterministic reachability test proving the invariant handler visits PastDue, wallet-walk, discount and Permit2 states |
+| `FeeMath.t.sol` | Fuzzed fee split; invariants: no custody, value conservation, never above the signed amount or fee, never twice in a period, cancelled stays cancelled; and a deterministic reachability test proving the invariant handler visits PastDue, wallet-walk, discount and Permit2 states |
 | `HostileTokens.t.sol` | Fee-on-transfer token rejection, residual-balance safety, rescue |
+| `Deploy.t.sol` | Both deploy scripts set relayer, keeper, tokens and owner |
 | `MockUSDC.t.sol` | Token minting, decimals |
 | `mainnet-fork/PaymentVaultMainnetFork.t.sol` | Fork tests against real USDC on Base |
 
@@ -90,7 +120,9 @@ wsl bash -lc "cd /mnt/c/path/to/paykit/packages/contracts && ~/.foundry/bin/forg
 
 Slither runs in CI with `fail-on: medium`. Config is in `slither.config.json`. Low and informational detectors are **enabled** (they surface in the SARIF upload and PR annotations without blocking the build); only optimization detectors are excluded.
 
-> Slither is not installed in this repo's WSL toolchain, so the current changes have **not** been statically analysed. The EIP-712 `BackupPayerConsent` verification is new signature-handling code; run Slither and an external review of the EIP-712 additions before any mainnet deploy.
+There are no open findings of medium or higher. False positives are silenced on the line itself, with the reason. What remains is low or informational and accepted: time comparisons (billing dates are days apart), the loop over at most five backup payers, state written after a permit (every entry point is `nonReentrant`), and naming.
+
+Contract size limit is 24,576 bytes: `forge build --sizes` shows what is left. The new signature handling has not had an external review; get one before a mainnet deployment.
 
 ### Deployment
 
@@ -98,13 +130,69 @@ Slither runs in CI with `fail-on: medium`. Config is in `slither.config.json`. L
 # Testnet (Base Sepolia) — MULTISIG_OWNER optional
 forge script script/DeployTestnet.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
 
-# Mainnet (Base) — MULTISIG_OWNER required
+# Mainnet — MULTISIG_OWNER required
 forge script script/DeployMainnet.s.sol --rpc-url $BASE_RPC_URL --broadcast
 ```
 
-`DeployMainnet` requires `DEPLOYER_PRIVATE_KEY`, `PLATFORM_WALLET`, `RELAYER_ADDRESS`, `USDC_ADDRESS` and `MULTISIG_OWNER`. It asserts `USDC_ADDRESS` is a contract before deploying, and after deploying asserts the accepted token, relayer, platform wallet, fee, and that `transferOwnership(MULTISIG_OWNER)` is pending.
+`DeployMainnet` requires `DEPLOYER_PRIVATE_KEY`, `PLATFORM_WALLET`, `RELAYER_ADDRESS`, `KEEPER_ADDRESS`, `USDC_ADDRESS` and `MULTISIG_OWNER`. `DeployTestnet` needs the same without the last two. `ACCEPTED_TOKENS` is optional in both: a comma-separated list of further tokens to accept, for example USDT. The script asserts that every token is a contract before deploying, and after deploying asserts the accepted token, relayer, keeper, platform wallet, fee, and that `transferOwnership(MULTISIG_OWNER)` is pending.
 
 **The deploy is not finished until the multisig calls `acceptOwnership()` on both contracts** — `Ownable2Step` keeps the deployer EOA as owner until it does.
+
+### Replacing contracts that are in use
+
+The contracts are not upgradeable. A new deployment starts empty, and subscriptions **cannot be moved**: each one lives, with its allowance and its signed fee ceiling, in the `SubscriptionManager` that created it. The old one therefore keeps charging until its last subscription has ended. In this order:
+
+1. Deploy both contracts, let the multisig call `acceptOwnership()` on both, and check `version()`, `relayer()`, `keeper()`, `acceptedTokens(...)`, `platformFee()` and `platformWallet()`.
+2. Let open checkouts expire. An intent is signed for one contract address, so one signed for the old contract cannot be settled on the new one. A trial that has not converted yet was signed for the old contract too: wait for its conversion, or ask the buyer to sign again.
+3. In the configuration of the web app and the indexer, set `<NETWORK>_PAYMENT_VAULT` and `<NETWORK>_SUBSCRIPTION_MANAGER` to the new addresses and add the old manager to `<NETWORK>_RETIRED_SUBSCRIPTION_MANAGERS` (comma-separated). Without that last line nobody renews the existing subscriptions. Restart both.
+4. Contracts of version 1 have no keeper role: only their relayer can renew. As long as one of them has subscribers, use the key of its relayer for both the relayer and the keeper.
+5. When no trial or checkout for the old contracts is open any more, call `setGaslessPaused(true)` on the old manager and `pause()` on the old vault. **Do not `pause()` the old manager**: that stops the charges too.
+6. In contracts of version 1 a failed payment is final (`PastDue` cannot recover) and missed periods can be collected afterwards, by the merchant as well. Those subscribers need a new subscription on the new contract after a failed payment.
+7. When the old manager has no active subscription left, remove it from the list and `pause()` it. Buyers who want to can then revoke their allowance to it.
+
+### Storage
+
+For operators who read state directly. The first slots are inherited: owner (0), pending owner (1), reentrancy status (2), paused (3), EIP-712 fallbacks (4, 5). `forge inspect <contract> storage-layout` prints the full table.
+
+| Slot | PaymentVault | SubscriptionManager |
+|------|--------------|---------------------|
+| 6 | `intentNonceUsed` | `intentNonceUsed` |
+| 7 | `platformWallet` | `platformWallet` |
+| 8 | `platformFee` | `platformFee` |
+| 9 | `acceptedTokens` | `acceptedTokens` |
+| 10 | `relayer`, `gaslessPaused` | `nextSubscriptionId` |
+| 11 | | `subscriptions` |
+| 12 | | `pendingWalletUpdates` |
+| 13 | | `relayer`, `gaslessPaused` |
+| 14 | | `keeper` |
+| 15 | | `relayerCancelLimit` |
+| 16 | | `relayerCancels` (by UTC day) |
+| 17 | | `subscriptionDiscounts` |
+| 18 | | `subscriptionBackups` |
+| 19 | | `isPermit2Subscription` |
+| 20 | | `subscriptionMaxFeeBps` |
+| 21 | | `backupPayerMaxAmount` |
+| 22 | | `backupConsentNonces` |
+| 23 | | `backupAuthNonces` |
+
+### Events
+
+Both contracts: `PaymentReceived` (different fields per contract), `AcceptedTokenUpdated`, `PlatformFeeUpdated`, `PlatformWalletUpdated`, `RelayerUpdated`, `GaslessPausedUpdated`, `TokenRescued`, and OpenZeppelin's `Paused`, `Unpaused`, `OwnershipTransferStarted`, `OwnershipTransferred`.
+
+| SubscriptionManager | When |
+|------|------|
+| `SubscriptionCreated`, `SubscriptionTermsSet` | Creation, after the `PaymentReceived` of the first charge |
+| `PaymentReceived` | Every charge; `subscriber` is the subscriber, also when a backup paid |
+| `SubscriptionPaymentFunded` | A backup wallet paid; names it |
+| `SubscriptionDiscountConsumed` | A discounted charge |
+| `SubscriptionPastDue` | A charge could not be paid. Only on the change from active |
+| `SubscriptionReactivated` | A past-due subscription was charged. Comes before `PaymentReceived` |
+| `SubscriptionCancelled` | Cancelled by anyone |
+| `SubscriptionWalletUpdateRequested`, `SubscriptionWalletUpdated` | Wallet migration |
+| `SubscriptionBackupPayerAdded`, `SubscriptionBackupPayerRemoved` | Backup payers |
+| `KeeperUpdated`, `RelayerCancelLimitUpdated` | Owner changes |
+
+New in version 2: `SubscriptionReactivated`, `KeeperUpdated`, `RelayerCancelLimitUpdated`. All others are unchanged.
 
 ### ABIs
 
@@ -114,7 +202,7 @@ forge script script/DeployMainnet.s.sol --rpc-url $BASE_RPC_URL --broadcast
 ./export-abi.sh
 ```
 
-`script/check-abi-drift.sh` regenerates and then runs `git diff --exit-code abi/`, so drift fails loudly. **This still needs wiring into `.github/workflows/forge-test.yml`** as a step after the test run — the ABIs went three releases stale once precisely because regeneration is a manual step with no gate.
+`script/check-abi-drift.sh` regenerates them and fails if they differ from what is committed. CI runs it.
 
 ## License
 
