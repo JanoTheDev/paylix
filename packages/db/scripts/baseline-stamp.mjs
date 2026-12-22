@@ -17,13 +17,17 @@
  *
  * The fix is to record migrations 0000-0031 as already applied — which they
  * effectively are, since `db:push` built the schema those migrations describe —
- * and then let `db:migrate` run only the genuinely new work, 0032 and 0033.
+ * and then let `db:migrate` run only the genuinely new work, 0032 onwards.
+ *
+ * That is only true if the last `db:push` was recent enough. The script compares
+ * the database with baseline-schema.json (every column and enum value that
+ * 0000-0031 produce) and refuses if anything is missing, because no later
+ * migration would add it.
  *
  * ── WHY THE CUTOFF IS 0031 ─────────────────────────────────────────────────
- * 0032 and 0033 are fully guarded (`IF NOT EXISTS`, `pg_constraint` checks), so
- * they are safe to run against a push-built database and are the only
- * migrations carrying changes push has not already made (the new indexes,
- * the FK-behaviour changes, and the requested indexer columns).
+ * Everything from 0032 on is guarded (`IF NOT EXISTS`, `pg_constraint` checks),
+ * so it is safe to run against a push-built database, and carries the changes
+ * push has not already made (indexes, FK behaviour, data repairs, new columns).
  *
  * 0031 must NOT run here. It is guarded against re-renaming, but its backfill
  * inserts one `organization` row per `user`, keyed by the user id. On a
@@ -118,15 +122,33 @@ try {
     );
   }
 
-  // ── Guard 3: don't double-stamp ──────────────────────────────────────────
-  await sql`CREATE SCHEMA IF NOT EXISTS "drizzle"`;
-  await sql`
-    CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
-      id SERIAL PRIMARY KEY,
-      hash text NOT NULL,
-      created_at bigint
-    )`;
-  const existing = await sql`SELECT hash, created_at FROM "drizzle"."__drizzle_migrations"`;
+  // ── Guard 3: everything 0000-0031 create must be there ───────────────────
+  const expected = JSON.parse(fs.readFileSync(path.join(HERE, "baseline-schema.json"), "utf8"));
+  const present = new Set([
+    ...(await sql`SELECT table_name || '.' || column_name AS name FROM information_schema.columns
+                  WHERE table_schema = 'public'`).map((r) => r.name),
+    ...(await sql`SELECT t.typname || '=' || e.enumlabel AS name FROM pg_enum e
+                  JOIN pg_type t ON t.oid = e.enumtypid
+                  JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public'`).map((r) => r.name),
+  ]);
+  const missing = [
+    ...Object.entries(expected.columns).flatMap(([t, cols]) => cols.map((c) => `${t}.${c}`)),
+    ...Object.entries(expected.enums).flatMap(([t, values]) => values.map((v) => `${t}=${v}`)),
+  ].filter((name) => !present.has(name));
+  if (missing.length > 0) {
+    fail(
+      "This database is older than migration 0031, so it cannot be marked as up to date.\n" +
+        "         Nothing was changed. No later migration would add these:\n" +
+        missing.map((m) => `           - ${m}`).join("\n") +
+        "\n         Back up, run `db:push` once from the release whose newest migration is 0034,\n" +
+        "         then run this script again.",
+    );
+  }
+
+  // ── Guard 4: don't double-stamp ──────────────────────────────────────────
+  // Read only: --dry-run must not create anything.
+  const [{ managed }] = await sql`SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS managed`;
+  const existing = managed ? await sql`SELECT 1 FROM "drizzle"."__drizzle_migrations"` : [];
   if (existing.length > 0 && !FORCE) {
     fail(
       `"drizzle"."__drizzle_migrations" already has ${existing.length} row(s), so this\n` +
@@ -144,6 +166,13 @@ try {
     console.log("\n  --dry-run: no changes written.\n");
   } else {
     await sql.begin(async (tx) => {
+      await tx`CREATE SCHEMA IF NOT EXISTS "drizzle"`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
+          id SERIAL PRIMARY KEY,
+          hash text NOT NULL,
+          created_at bigint
+        )`;
       for (const e of toStamp) {
         await tx`INSERT INTO "drizzle"."__drizzle_migrations" ("hash","created_at")
                  VALUES (${e.hash}, ${e.when})`;
