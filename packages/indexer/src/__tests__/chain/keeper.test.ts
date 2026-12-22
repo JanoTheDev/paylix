@@ -330,7 +330,7 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
 
   it("keeps a cancel for tomorrow when the contract's daily limit is reached", async () => {
     if (!lab.isV2) return;
-    const alerts = vi.spyOn(await import("../../operator-alert"), "alertOperator").mockResolvedValue(true);
+    const alerts = vi.spyOn(await import("../../operator-alert"), "alertOperator").mockResolvedValue(undefined);
     const sub = await lab.subscribe(await lab.makeBuyer(), { cancelRequestedAt: new Date(0) });
     await lab.send("setRelayerCancelLimit", [0n]);
     await keeper.sweepLongPastDue();
