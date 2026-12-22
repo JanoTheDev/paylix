@@ -315,7 +315,10 @@ Two things to know before you start, if your server is from before December 2026
 
 - **With contracts of version 1 the new version refuses every checkout.** Subscriptions go
   on. `cast call <PaymentVault> "version()(string)" --rpc-url "$RPC_URL"` answers `"2"`,
-  or fails on an older one. Then [deploy new contracts](#replace-the-contracts) first.
+  or fails on an older one. Then do steps 1 to 4 of
+  [Replace the contracts](#replace-the-contracts) **after `git pull` and before
+  `docker compose build`**: only the new code has the new contracts. The running server
+  does not change by a pull.
 - Do what [Once](#once-for-a-server-from-before-december-2026) says, at the places it names.
 
 ```bash
@@ -399,7 +402,8 @@ last subscriber is gone. In this order:
    be that old wallet. So deploy with its address as `RELAYER_ADDRESS` and
    `KEEPER_ADDRESS`, and use its key for `RELAYER_PRIVATE_KEY` and `KEEPER_PRIVATE_KEY`.
    With other addresses the new contracts accept neither key, and nothing is charged.
-2. Deploy new contracts as in step 3, up to `acceptOwnership()`.
+2. `git pull`, if you have not: older code deploys the older contracts. Then deploy new
+   ones as in step 3, up to `acceptOwnership()`. `version()` of both must answer `"2"`.
 3. Wait until open checkouts have expired and trials have started to pay: they were
    signed for the old contracts.
 4. In `.env`, set the new addresses, and add the old ones to the retired contracts.
