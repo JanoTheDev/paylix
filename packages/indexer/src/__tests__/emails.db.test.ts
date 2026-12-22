@@ -8,10 +8,10 @@ const { renderToStaticMarkup } = createRequire(
   new URL("../../../mailer/package.json", import.meta.url),
 )("react-dom/server");
 
-// The web app reads the links, so its own code checks them.
-const { verifyPortalToken, verifyUnsubscribeToken } = await import(
-  new URL("../../../../apps/web/lib/portal-tokens.ts", import.meta.url).href
-);
+// The web app reads the links, so its own code checks them. In a variable,
+// because the typecheck of this package ends at its own folder.
+const webTokens = "@/lib/portal-tokens";
+const { verifyPortalToken, verifyUnsubscribeToken } = await import(webTokens);
 
 const mailer = vi.hoisted(() => ({
   sent: [] as Array<{
