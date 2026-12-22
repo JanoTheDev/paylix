@@ -35,6 +35,7 @@ import {
   useMerchantNetworks,
   type PaymentType,
 } from "@/components/networks/use-merchant-networks";
+import { useWorkspace } from "@/components/workspace";
 import { errorMessage } from "@/lib/error-message";
 
 const billingIntervals = [
@@ -165,6 +166,8 @@ interface ProductFormProps {
 export function ProductForm({ initialData, mode }: ProductFormProps) {
   const router = useRouter();
   const [error, setError] = useState("");
+  // What exists for trying things out is shown in test mode, or when it is in use.
+  const testMode = useWorkspace().mode === "test";
 
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
@@ -504,11 +507,18 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        {billingIntervals.map((i) => (
-                          <SelectItem key={i.value} value={i.value}>
-                            {i.label}
-                          </SelectItem>
-                        ))}
+                        {billingIntervals
+                          .filter(
+                            (i) =>
+                              i.value !== "minutely" ||
+                              testMode ||
+                              initialData?.billingInterval === "minutely",
+                          )
+                          .map((i) => (
+                            <SelectItem key={i.value} value={i.value}>
+                              {i.label}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                     <FormMessage />
@@ -549,7 +559,7 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
               />
             )}
 
-            {type === "subscription" && (
+            {type === "subscription" && (testMode || !!initialData?.trialMinutes) && (
               <FormField
                 control={form.control}
                 name="trialMinutes"
