@@ -91,6 +91,8 @@ export default async function RefundPage({
     ? "Only owners and admins of the team can refund."
     : payment.status !== "confirmed"
       ? "Only a confirmed payment can be refunded."
+      : payment.amount <= 0
+        ? "This payment was free, so there is nothing to refund."
       : left <= 0
         ? "This payment is refunded in full."
         : request && request.amount > left
@@ -111,6 +113,8 @@ export default async function RefundPage({
         <ErrorState title="No refund possible" description={refused ?? undefined} />
       ) : (
         <RefundForm
+          // Another job on the same payment starts afresh.
+          key={request?.id ?? "payment"}
           payment={{
             id: payment.id,
             amount: payment.amount,

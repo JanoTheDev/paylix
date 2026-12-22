@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { baseUnitsPerCent } from "@/lib/amounts";
 import { formatAmount } from "@/lib/format";
 import type { RefundPayment, RefundToken } from "./refund-form";
+import { whileAlone } from "./sent-refund";
 
 interface Props {
   payment: RefundPayment;
@@ -18,9 +19,9 @@ interface Props {
   cents: number | null;
   recording: boolean;
   onError: (message: string | null) => void;
-  /** Before the wallet opens. False: this browser cannot remember it. */
-  onStart: () => boolean;
-  /** Nothing was sent. */
+  /** Right before the wallet opens. Gives the reason when it must stay closed. */
+  onStart: () => string | null;
+  /** This try sent nothing. */
   onCancelled: () => void;
   onSent: (txHash: string) => void;
   onMined: (txHash: string) => void;
@@ -75,12 +76,25 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
   }
 
   async function send() {
-    if (sending.current || cents === null || !client || !address) return;
+    if (sending.current) return;
     sending.current = true;
     on.onError(null);
+    try {
+      if (!(await whileAlone(payment.id, transfer))) {
+        on.onError("A refund of this payment is being sent in another tab. Finish it there.");
+      }
+    } finally {
+      sending.current = false;
+      setStep(null);
+    }
+  }
+
+  async function transfer() {
+    if (cents === null || !client || !address) return;
     const value = BigInt(cents) * baseUnitsPerCent(token.decimals);
     // Until the wallet is asked nothing can have been sent.
     let asked = false;
+    let sent = false;
     try {
       if (chainId !== token.chainId) {
         setStep(`Switch your wallet to ${token.networkName}`);
@@ -106,10 +120,9 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
         );
         return;
       }
-      if (!on.onStart()) {
-        on.onError(
-          "This browser does not let the page remember a sent refund. Allow site data, or send it another way and enter the transaction.",
-        );
+      const stop = on.onStart();
+      if (stop) {
+        on.onError(stop);
         return;
       }
       asked = true;
@@ -122,6 +135,7 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
         chainId: token.chainId,
         account: address,
       });
+      sent = true;
       on.onSent(hash);
       setStep("Waiting for the network…");
       // A wallet can speed a transfer up, which gives it another hash.
@@ -131,7 +145,11 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
     } catch (err) {
       if (rejected(err)) {
         if (asked) on.onCancelled();
-        on.onError("You cancelled the request in your wallet. Nothing was sent.");
+        on.onError("You cancelled in your wallet, so this transfer was not sent.");
+      } else if (sent) {
+        on.onError(
+          "The transfer was sent, but the network has not confirmed it yet. Do not send it again. Record it here in a moment.",
+        );
       } else if (asked) {
         on.onError(
           "The wallet gave no clear answer. Look in your wallet whether the transfer was sent before you try again.",
@@ -139,9 +157,6 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
       } else {
         on.onError(`The network did not answer. Nothing was sent. Please try again.`);
       }
-    } finally {
-      sending.current = false;
-      setStep(null);
     }
   }
 

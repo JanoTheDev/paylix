@@ -11,9 +11,11 @@ export interface SentRefund {
   /** NULL while the wallet has not answered. */
   txHash: string | null;
   at: string;
+  /** The customer's request it was sent for. NULL: started from the payment itself. */
+  requestId: string | null;
 }
 
-const keyOf = (paymentId: string) => `paylix:refund:${paymentId}`;
+export const keyOf = (paymentId: string) => `paylix:refund:${paymentId}`;
 
 export function readSentRefund(paymentId: string): SentRefund | null {
   try {
@@ -33,6 +35,52 @@ export function saveSentRefund(paymentId: string, refund: SentRefund | null): bo
   } catch {
     return false;
   }
+}
+
+/**
+ * Writes down a refund right before the wallet opens. `shown` is what the page
+ * told the merchant about an earlier one: when another tab has changed that
+ * since, nothing is written and nothing may be sent.
+ */
+export function startRefund(
+  paymentId: string,
+  shown: SentRefund | null,
+  next: SentRefund,
+): "started" | "changed" | "not_kept" {
+  const now = readSentRefund(paymentId);
+  if (now?.txHash || now?.at !== shown?.at) return "changed";
+  return saveSentRefund(paymentId, next) ? "started" : "not_kept";
+}
+
+/** Runs `work` unless another tab is sending a refund of this payment. False: it is. */
+export async function whileAlone(paymentId: string, work: () => Promise<void>): Promise<boolean> {
+  // Browsers have locks only on https and localhost. Without them startRefund() still looks.
+  if (!globalThis.navigator?.locks) {
+    await work();
+    return true;
+  }
+  return navigator.locks.request(keyOf(paymentId), { ifAvailable: true }, async (lock) => {
+    if (!lock) return false;
+    await work();
+    return true;
+  });
+}
+
+/** What an answer to "record this transfer" means. */
+export function readAnswer(answer: {
+  ok: boolean;
+  code?: string;
+  forRequest: boolean;
+  /** Does this payment have a refund with that transaction? */
+  recorded: boolean;
+}): "recorded" | "already" | "other_job" | "wait" | "reverted" | "refused" {
+  if (answer.ok) return "recorded";
+  // The answer to an earlier try got lost. An approved request is no longer found.
+  if (answer.recorded) {
+    return !answer.forRequest || answer.code === "not_found" ? "already" : "other_job";
+  }
+  if (answer.code === "tx_not_found") return "wait";
+  return answer.code === "tx_reverted" ? "reverted" : "refused";
 }
 
 /** "12.5" as 1250, or null when it is not an amount of at most `max` cents. */

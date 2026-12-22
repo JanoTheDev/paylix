@@ -5,14 +5,22 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AddressText, HashText, KeyValueList } from "@/components/paykit";
+import { AddressText, ConfirmDialog, HashText, KeyValueList } from "@/components/paykit";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-message";
 import { formatAmount, formatDate, formatDateTime } from "@/lib/format";
-import { readCents, readSentRefund, type SentRefund, saveSentRefund } from "./sent-refund";
+import {
+  keyOf,
+  readAnswer,
+  readCents,
+  readSentRefund,
+  type SentRefund,
+  saveSentRefund,
+  startRefund,
+} from "./sent-refund";
 
 export interface RefundToken {
   symbol: string;
@@ -47,6 +55,17 @@ const RefundWallet = dynamic(() => import("./refund-wallet"), {
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** Whether this payment has a refund with that transaction. False when nobody can tell. */
+async function isRecorded(paymentId: string, txHash: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/payments/${paymentId}/detail`, { cache: "no-store" });
+    const body: { refunds?: { txHash: string }[] } = await res.json();
+    return body.refunds?.some((row) => row.txHash === txHash.toLowerCase()) ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export function RefundForm({
   payment,
   token,
@@ -66,18 +85,43 @@ export function RefundForm({
   const [hash, setHash] = useState("");
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const busy = useRef(false);
+  const here = useRef(true);
+  const requestId = request?.id ?? null;
 
   useEffect(() => {
+    here.current = true;
     const found = readSentRefund(payment.id);
     setSent(found);
-    if (found) {
+    // The amount of a request is the customer's, whatever was sent before.
+    if (found && !requestId && !found.requestId) {
       setAmount((found.cents / 100).toFixed(2));
       setReason(found.reason);
     }
-  }, [payment.id]);
+    // Recorded, but the answer never arrived.
+    if (found?.txHash && !(requestId && found.requestId === requestId)) {
+      void isRecorded(payment.id, found.txHash).then((recorded) => {
+        if (!recorded || readSentRefund(payment.id)?.txHash !== found.txHash) return;
+        saveSentRefund(payment.id, null);
+        if (here.current) setSent(null);
+      });
+    }
+    const follow = (event: StorageEvent) => {
+      if (event.key === keyOf(payment.id)) setSent(readSentRefund(payment.id));
+    };
+    window.addEventListener("storage", follow);
+    return () => {
+      here.current = false;
+      window.removeEventListener("storage", follow);
+    };
+  }, [payment.id, requestId]);
 
-  const cents = readCents(amount, left);
+  const cents = request ? request.amount : readCents(amount, left);
+  /** What was sent belongs to another request, or to the payment itself. */
+  const otherJob = sent !== null && (sent.requestId ?? null) !== requestId;
+  /** What the browser knew before this try, to go back to when the wallet refuses. */
+  const before = useRef<SentRefund | null>(null);
   const back = request ? "/refund-requests" : "/payments";
 
   function keep(next: SentRefund | null) {
@@ -105,21 +149,44 @@ export function RefundForm({
           },
         );
         const body = await res.json().catch(() => null);
-        const code = body?.error?.code;
-        // An answer that got lost: the first try has recorded it.
-        if (res.ok || (code === "duplicate" && attempt > 1)) {
-          keep(null);
-          toast.success("Refund recorded");
-          router.push(back);
-          router.refresh();
+        const code: string | undefined = body?.error?.code;
+        const meaning = readAnswer({
+          ok: res.ok,
+          code,
+          forRequest: request !== null,
+          recorded: !res.ok && (await isRecorded(payment.id, txHash)),
+        });
+        // An old transaction entered by mistake says nothing about the one sent last.
+        const isLast = readSentRefund(payment.id)?.txHash?.toLowerCase() === txHash.toLowerCase();
+        if (meaning === "recorded" || meaning === "already") {
+          if (meaning === "recorded" || isLast) keep(null);
+          toast.success(
+            meaning === "recorded" ? "Refund recorded" : "This transfer is already recorded",
+          );
+          if (here.current) {
+            router.push(back);
+            router.refresh();
+          }
           return;
         }
-        if (code === "tx_not_found" && attempt < 6) {
-          await wait(3_000);
-          continue;
+        if (meaning === "other_job") {
+          setError(
+            "This transfer is already recorded as a refund of this payment, but not for this request. Do not send it again. Decline the request if it is settled.",
+          );
+          return;
         }
-        // The transfer failed on the network: no money moved, so it may be sent again.
-        if (code === "tx_reverted") keep(null);
+        if (meaning === "wait") {
+          if (attempt < 6) {
+            await wait(3_000);
+            continue;
+          }
+          setError(
+            "The network does not know this transaction yet. Try again in a moment. If you sped it up in your wallet, it has a new transaction: enter that one.",
+          );
+          return;
+        }
+        // It failed on the network: no money moved, so it may be sent again.
+        if (meaning === "reverted" && isLast) keep(null);
         setError(errorMessage(body, "The refund could not be recorded. Please try again."));
         return;
       }
@@ -130,6 +197,38 @@ export function RefundForm({
       setRecording(false);
     }
   }
+
+  const startAgain = (
+    <Button variant="ghost" size="sm" disabled={recording} onClick={() => setConfirming(true)}>
+      The transfer failed. Start again
+    </Button>
+  );
+  const hashForm = (sum: number | null, why: string) => (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (sum === null) return;
+        if (!TX_HASH.test(hash.trim())) {
+          setError("A transaction starts with 0x and has 64 more characters.");
+          return;
+        }
+        void record(hash.trim(), sum, why);
+      }}
+    >
+      <Label htmlFor="refund-hash">Transaction of the transfer</Label>
+      <Input
+        id="refund-hash"
+        value={hash}
+        placeholder="0x…"
+        className="font-mono"
+        onChange={(e) => setHash(e.target.value)}
+      />
+      <Button type="submit" disabled={recording || sum === null}>
+        {recording ? "Checking the transfer…" : "Record refund"}
+      </Button>
+    </form>
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -158,7 +257,32 @@ export function RefundForm({
         </Alert>
       )}
 
-      {sent?.txHash ? (
+      {sent && otherJob ? (
+        <div className="flex flex-col gap-4">
+          <Alert>
+            <AlertDescription>
+              A refund of {formatAmount(sent.cents)}{" "}
+              {sent.requestId ? "for a request of the customer" : "without a request"} was started
+              here on {formatDateTime(sent.at)}
+              {sent.txHash && (
+                <>
+                  {" "}
+                  (<HashText hash={sent.txHash} networkKey={payment.networkKey} />)
+                </>
+              )}{" "}
+              and is not recorded yet. Finish that one first.
+            </AlertDescription>
+          </Alert>
+          <Button asChild>
+            <Link
+              href={`/payments/${payment.id}/refund${sent.requestId ? `?request=${sent.requestId}` : ""}`}
+            >
+              Go to that refund
+            </Link>
+          </Button>
+          {startAgain}
+        </div>
+      ) : sent?.txHash ? (
         <div className="flex flex-col gap-4">
           <Alert>
             <AlertDescription>
@@ -173,9 +297,19 @@ export function RefundForm({
           >
             {recording ? "Checking the transfer…" : "Record this refund"}
           </Button>
-          <Button variant="ghost" size="sm" disabled={recording} onClick={() => keep(null)}>
-            The transfer failed or was replaced. Start again
-          </Button>
+          {manual ? (
+            hashForm(sent.cents, sent.reason)
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={recording}
+              onClick={() => setManual(true)}
+            >
+              I sped it up or replaced it: enter the new transaction
+            </Button>
+          )}
+          {startAgain}
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -193,7 +327,7 @@ export function RefundForm({
             <Input
               id="refund-amount"
               inputMode="decimal"
-              value={amount}
+              value={request ? (request.amount / 100).toFixed(2) : amount}
               readOnly={request !== null}
               aria-invalid={cents === null}
               aria-describedby="refund-amount-hint"
@@ -218,30 +352,7 @@ export function RefundForm({
             </div>
           )}
           {manual ? (
-            <form
-              className="flex flex-col gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (cents === null) return;
-                if (!TX_HASH.test(hash.trim())) {
-                  setError("A transaction starts with 0x and has 64 more characters.");
-                  return;
-                }
-                void record(hash.trim(), cents, reason);
-              }}
-            >
-              <Label htmlFor="refund-hash">Transaction of the transfer</Label>
-              <Input
-                id="refund-hash"
-                value={hash}
-                placeholder="0x…"
-                className="font-mono"
-                onChange={(e) => setHash(e.target.value)}
-              />
-              <Button type="submit" disabled={recording || cents === null}>
-                {recording ? "Checking the transfer…" : "Record refund"}
-              </Button>
-            </form>
+            hashForm(cents, reason)
           ) : (
             <RefundWallet
               payment={payment}
@@ -249,14 +360,25 @@ export function RefundForm({
               cents={cents}
               recording={recording}
               onError={setError}
-              onStart={() =>
-                cents !== null &&
-                keep({ cents, reason, txHash: null, at: new Date().toISOString() })
-              }
-              onCancelled={() => keep(null)}
+              onStart={() => {
+                if (cents === null) return "Enter an amount.";
+                const next = { cents, reason, txHash: null, at: new Date().toISOString(), requestId };
+                const started = startRefund(payment.id, sent, next);
+                if (started === "changed") {
+                  setSent(readSentRefund(payment.id));
+                  return "Another tab has sent or started a refund of this payment. Nothing was sent here.";
+                }
+                if (started === "not_kept") {
+                  return "This browser does not let the page remember a sent refund. Allow site data, or send it another way and enter the transaction.";
+                }
+                before.current = sent;
+                setSent(next);
+                return null;
+              }}
+              onCancelled={() => keep(before.current)}
               onSent={(txHash) => {
                 if (cents === null) return;
-                keep({ cents, reason, txHash, at: new Date().toISOString() });
+                keep({ cents, reason, txHash, at: new Date().toISOString(), requestId });
               }}
               onMined={(txHash) => cents !== null && void record(txHash, cents, reason)}
             />
@@ -270,6 +392,19 @@ export function RefundForm({
       <Button variant="outline" asChild>
         <Link href={back}>Back</Link>
       </Button>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Are you sure that no money was sent?"
+        description="A transfer that you sped up in your wallet has a new transaction, but it did pay. Look in your wallet first. If you send again after it paid, the customer gets the money twice."
+        confirmLabel="Nothing was sent, start again"
+        variant="destructive"
+        onConfirm={() => {
+          keep(null);
+          setManual(false);
+          setError(null);
+        }}
+      />
     </div>
   );
 }
