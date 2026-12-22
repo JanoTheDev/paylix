@@ -218,9 +218,18 @@ export async function POST(request: Request) {
     case 'payment.confirmed':
       await fulfil(event.data.checkoutId, event.data.metadata)
       break
+    case 'subscription.created':
+    case 'subscription.trial_started':
+      await giveAccess(event.data.customerId)
+      break
     case 'subscription.cancelled':
       // "replaced": the customer changed plan or wallet and goes on paying.
       if (event.data.reason !== 'replaced') await endAccess(event.data.customerId)
+      break
+    // The first charge failed: after a trial, or after a change of plan or wallet.
+    case 'subscription.trial_conversion_failed':
+    case 'subscription.trial_cancelled':
+      await endAccess(event.data.customerId)
       break
   }
 
