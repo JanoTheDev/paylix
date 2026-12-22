@@ -13,6 +13,8 @@ export async function collectRenewalReminders(): Promise<void> {
   const isDue = and(
     eq(subscriptions.status, "active"),
     eq(subscriptions.cancelAtPeriodEnd, false),
+    // Ends by itself and charges nobody.
+    eq(subscriptions.isGift, false),
     isNull(subscriptions.cancelRequestedAt),
     gte(subscriptions.intervalSeconds, 28 * 86_400),
     gt(subscriptions.nextChargeDate, new Date(now)),

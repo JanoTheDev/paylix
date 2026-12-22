@@ -4,7 +4,7 @@ import { BrandedEmail, EMPTY_BRANDING, EmailButton, type EmailBranding } from ".
 export interface PastDueReminderEmailProps {
   productName: string;
   tokenSymbol: string;
-  amountLabel: string;
+  amountLabel: string | null;
   fixUrl: string | null;
   branding?: EmailBranding;
 }
@@ -17,7 +17,7 @@ export function PastDueReminderEmail(props: PastDueReminderEmailProps) {
     createElement(
       "p",
       null,
-      `We couldn't collect ${props.amountLabel} for your ${props.productName} subscription. Please make sure your wallet holds enough ${props.tokenSymbol}. We will try again, and your subscription ends if the payment keeps failing.`,
+      `We couldn't collect ${props.amountLabel ?? "the payment"} for your ${props.productName} subscription. Please make sure your wallet holds enough ${props.tokenSymbol}. We will try again, and your subscription ends if the payment keeps failing.`,
     ),
     props.fixUrl ? createElement(EmailButton, { href: props.fixUrl }, "Fix payment") : null,
   );

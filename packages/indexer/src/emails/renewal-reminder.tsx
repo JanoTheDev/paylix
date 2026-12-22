@@ -4,7 +4,7 @@ import { BrandedEmail, EmailButton, type EmailBranding } from "./branding";
 export interface RenewalReminderEmailProps {
   productName: string;
   tokenSymbol: string;
-  amountLabel: string;
+  amountLabel: string | null;
   chargeDate: string;
   portalUrl: string | null;
   branding: EmailBranding;
@@ -18,7 +18,7 @@ export function RenewalReminderEmail(props: RenewalReminderEmailProps) {
     createElement(
       "p",
       null,
-      `On ${props.chargeDate} we'll charge ${props.amountLabel} for your ${props.productName} subscription. Make sure your wallet has enough ${props.tokenSymbol}, or cancel before then.`,
+      `On ${props.chargeDate} we'll charge ${props.amountLabel ? `${props.amountLabel} for ` : ""}your ${props.productName} subscription. Make sure your wallet has enough ${props.tokenSymbol}, or cancel before then.`,
     ),
     props.portalUrl
       ? createElement(EmailButton, { href: props.portalUrl }, "Manage subscription")

@@ -1,8 +1,9 @@
 import { createDb } from "@paylix/db/client";
 import { subscriptions, systemStatus, unmatchedEvents, webhookDeliveries } from "@paylix/db/schema";
-import { and, eq, gte, lt, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { createPublicClient, formatEther, http, parseEther } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { getKeeperProblems } from "./billing";
 import { config, deployments } from "./config";
 import { alertOperator } from "./operator-alert";
 
@@ -23,7 +24,7 @@ const ago = (ms: number) => new Date(Date.now() - ms);
 
 /**
  * Tells the operator when something goes wrong, and again every `repeatMs`
- * while it stays wrong. Not marked as told when the mail did not go out.
+ * while it stays wrong.
  */
 async function report(
   key: string,
@@ -36,7 +37,7 @@ async function report(
   const told = row?.value === "true";
   if (isWrong) {
     if (told && Date.now() - row.updatedAt.getTime() < repeatMs) return;
-    if (!(await alertOperator(event, data))) return;
+    await alertOperator(event, data);
   } else {
     if (!told) return;
     console.log(`[Alert] ${key} is over`);
@@ -76,19 +77,36 @@ async function checkBalance(
   );
 }
 
-/** Renewals that wait because of us, not because the customer cannot pay. */
+/**
+ * Charges that are late because of us. A customer who cannot pay is past due or
+ * failed at the first try, so a row that is still active or in trial was never
+ * tried: a key without its role, a dead RPC, a listener that is behind.
+ */
 async function checkKeeper(): Promise<void> {
+  const late = ago(30 * MINUTE_MS);
   const waiting = await db.$count(
     subscriptions,
     and(
-      sql`${subscriptions.status} IN ('active', 'past_due')`,
-      eq(subscriptions.lastChargeError, "operator_error"),
-      lt(subscriptions.nextChargeDate, ago(30 * MINUTE_MS)),
+      inArray(
+        subscriptions.networkKey,
+        deployments.map((d) => d.networkKey),
+      ),
+      eq(subscriptions.isGift, false),
+      or(
+        and(eq(subscriptions.status, "active"), lt(subscriptions.nextChargeDate, late)),
+        and(eq(subscriptions.status, "trialing"), lt(subscriptions.trialEndsAt, late)),
+        and(
+          eq(subscriptions.status, "past_due"),
+          eq(subscriptions.lastChargeError, "operator_error"),
+          lt(subscriptions.lastChargeAttemptAt, late),
+        ),
+      ),
     ),
   );
   await report("keeper_failure_rate_high_fired", waiting > 0, "system.keeper_failure_rate_high", {
     waiting,
-    dueForMinutes: 30,
+    lateForMinutes: 30,
+    problems: getKeeperProblems(),
   });
 }
 

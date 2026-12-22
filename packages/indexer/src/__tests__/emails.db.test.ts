@@ -21,6 +21,20 @@ const mailer = vi.hoisted(() => ({
   }>,
   answer: { ok: true } as Record<string, unknown>,
 }));
+const chain = vi.hoisted(() => ({ caughtUp: true, discount: [0n, 0n] as bigint[] | Error }));
+vi.mock("../listener", () => ({ isChainCaughtUp: () => chain.caughtUp }));
+vi.mock("../chain-subscription", () => ({
+  findRoute: () => ({
+    manager: "0x2",
+    client: {
+      readContract: async () => {
+        if (chain.discount instanceof Error) throw chain.discount;
+        return chain.discount;
+      },
+    },
+  }),
+  readSubscription: async () => ({ amount: 10_500_000n }),
+}));
 vi.mock("@paylix/mailer", () => ({
   sendMail: async (mail: (typeof mailer.sent)[number]) => {
     if (mailer.answer.ok) mailer.sent.push(mail);
@@ -44,16 +58,20 @@ describe.skipIf(!testServerUrl)("mails", () => {
     process.env.PUBLIC_APP_URL = "https://pay.example.com/";
     process.env.INVOICE_FROM_EMAIL = "operator@example.com";
     process.env.BETTER_AUTH_SECRET = "a-test-secret-that-is-long-enough-000000";
+    process.env.MAIL_DAILY_LIMIT_PER_TEAM = "15";
+    process.env.OPERATOR_EMAIL = "operator@example.com";
     mail = await import("../mail");
     outbox = await import("../emails/outbox");
     customerMails = await import("../emails/customer-emails");
     abandonment = await import("../abandonment");
     invoiceMails = await import("../invoices/send-email");
   }, 60_000);
-  afterAll(() => t?.drop());
+  afterAll(() => t?.drop(), 60_000);
   beforeEach(async () => {
     mailer.sent = [];
     mailer.answer = { ok: true };
+    chain.caughtUp = true;
+    chain.discount = [0n, 0n];
     await t.sql`TRUNCATE organization, "user", email_outbox CASCADE`;
   });
 
@@ -144,6 +162,7 @@ describe.skipIf(!testServerUrl)("mails", () => {
     const id = await subscription(m, { next_charge_date: inDays(2) });
     await subscription(m, { next_charge_date: inDays(2), interval_seconds: 7 * 86_400 });
     await subscription(m, { next_charge_date: inDays(2), cancel_at_period_end: true });
+    await subscription(m, { next_charge_date: inDays(2), is_gift: true, amount: null });
     await run();
     await run();
     expect(mailer.sent).toHaveLength(1);
@@ -177,6 +196,73 @@ describe.skipIf(!testServerUrl)("mails", () => {
     expect(mailer.sent[0].subject).toMatch(/^Pro renews on /);
     expect(html()).toContain("10.50 USDC");
     expect(html()).not.toMatch(/trial (ends|of)/i);
+  });
+
+  it("names what the coupon leaves to pay, or no amount when nobody knows", async () => {
+    const m = await team();
+    const [coupon] = await t.sql`INSERT INTO coupons (organization_id, code, type, percent_off, duration, livemode)
+      VALUES (${m.org}, 'HALF', 'percent', 50, 'repeating', true) RETURNING id`;
+    const add = (on_chain_id: string) =>
+      subscription(m, { next_charge_date: inDays(2), applied_coupon_id: coupon.id, on_chain_id });
+    chain.discount = [5_250_000n, 2n];
+    await add("1");
+    await run();
+    chain.discount = [5_250_000n, 0n];
+    await add("2");
+    await run();
+    chain.discount = new Error("rpc down");
+    await add("3");
+    await run();
+    expect(html(0)).toContain("charge 5.25 USDC for your Pro");
+    expect(html(1)).toContain("charge 10.50 USDC for your Pro");
+    expect(html(2)).toContain("charge your Pro subscription");
+  });
+
+  it("one team's thousands do not hold up another team, and end at the daily limit", async () => {
+    const big = await team();
+    const small = await team();
+    await t.sql`INSERT INTO email_outbox (kind, dedupe_key, organization_id, data)
+      SELECT 'subscription-created', 'x' || i, ${big.org},
+        jsonb_build_object('subscriptionId', ${await subscription(big)}::text) FROM generate_series(1, 40) i`;
+    await customerMails.enqueueSubscriptionEmail({
+      kind: "subscription-cancelled",
+      subscriptionId: await subscription(small),
+    });
+    await outbox.sendDueEmails();
+    const at = mailer.sent.findIndex((x) => x.subject.includes("cancelled"));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(10);
+    // Ten go out together, so the limit of 15 can be passed by less than that.
+    expect(mailer.sent.length - 1).toBeGreaterThanOrEqual(15);
+    expect(mailer.sent.length - 1).toBeLessThan(25);
+    const waiting = await t.sql`SELECT attempts FROM email_outbox WHERE next_attempt_at > now() + interval '50 minutes'`;
+    expect(waiting.length).toBe(41 - mailer.sent.length);
+    expect(waiting.every((row) => row.attempts === 0)).toBe(true);
+  });
+
+  it("does not write to an admin who has left", async () => {
+    const m = await team();
+    await subscription(m, { status: "past_due", past_due_since: new Date() });
+    await mail.collectEmails();
+    await t.sql`UPDATE member SET role = 'member'`;
+    await outbox.sendDueEmails();
+    expect(mailer.sent).toEqual([]);
+    expect((await rows())[0].last_error).toBe("no longer an owner or admin");
+  });
+
+  it("keeps an operator alert until the mail server takes it", async () => {
+    const { alertOperator } = await import("../operator-alert");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mailer.answer = { ok: false, error: "down" };
+    await alertOperator("system.test", { wei: 5n, note: "<b>" });
+    log.mockRestore();
+    await outbox.sendDueEmails();
+    mailer.answer = { ok: true };
+    await makeDue();
+    await outbox.sendDueEmails();
+    expect(mailer.sent).toHaveLength(1);
+    expect(mailer.sent[0].subject).toBe("Paylix alert: system.test");
+    expect(html()).toContain("&lt;b&gt;");
   });
 
   it("puts what happens within an hour into one mail for owners and admins", async () => {
@@ -263,6 +349,8 @@ describe.skipIf(!testServerUrl)("mails", () => {
 
   it("tries again when the mail server is down, then gives up", async () => {
     const m = await team();
+    await t.sql`INSERT INTO webhooks (organization_id, url, secret, events, livemode)
+      VALUES (${m.org}, 'https://shop.example/hook', 's', '{invoice.email_failed}', true)`;
     await invoice(m);
     mailer.answer = { ok: false, error: "connection refused" };
     await run();
@@ -276,7 +364,12 @@ describe.skipIf(!testServerUrl)("mails", () => {
     }
     [row] = await rows();
     expect(row).toMatchObject({ attempts: 7, next_attempt_at: null });
-    expect((await t.sql`SELECT email_status FROM invoices`)[0].email_status).toBe("failed");
+    const [failed] = await t.sql`SELECT email_status, email_error FROM invoices`;
+    expect(failed.email_status).toBe("failed");
+    // Our mail server's words are not for the merchant.
+    const events = await t.sql`SELECT payload FROM webhook_deliveries`;
+    expect(events).toHaveLength(1);
+    expect(JSON.stringify([failed, events])).not.toContain("connection refused");
   });
 
   it("closes mails quietly when no mail server is set up", async () => {
@@ -325,9 +418,10 @@ describe.skipIf(!testServerUrl)("mails", () => {
         amount: "1",
         buyer_email: "Buyer@example.com",
         status: "abandoned",
+        network_key: "base-sepolia",
         viewed_at: new Date(Date.now() - 2 * 3_600_000),
         created_at: new Date(Date.now() - 2 * 3_600_000),
-        expires_at: new Date(),
+        expires_at: new Date(Date.now() + 60_000),
         livemode: true,
         ...values,
       };
@@ -369,12 +463,52 @@ describe.skipIf(!testServerUrl)("mails", () => {
         });
       const old = await relaying(3);
       const young = await relaying(1);
+      // The payment may be on a part of the chain that was not read yet.
+      chain.caughtUp = false;
+      await abandonment.runCheckoutRecoveryTick();
+      expect(await t.sql`SELECT 1 FROM checkout_sessions WHERE status <> 'relaying'`).toHaveLength(0);
+      chain.caughtUp = true;
       await abandonment.runCheckoutRecoveryTick();
       const found = await t.sql`SELECT id, status FROM checkout_sessions`;
       expect(Object.fromEntries(found.map((s) => [s.id, s.status]))).toEqual({
-        [old]: "expired",
+        [old]: "viewed",
         [young]: "relaying",
       });
+    });
+
+    it("closes what ran out of time and tells the shop once", async () => {
+      const m = await team();
+      await t.sql`INSERT INTO webhooks (organization_id, url, secret, events, livemode)
+        VALUES (${m.org}, 'https://shop.example/hook', 's', '{checkout.expired}', true)`;
+      const over = { expires_at: new Date(Date.now() - 20 * 60_000), buyer_email: null };
+      const names: Record<string, string> = {};
+      const add = async (name: string, values: Record<string, unknown>) => {
+        names[await session(m, { ...over, ...values })] = name;
+      };
+      await add("viewed", { status: "viewed", customer_id: "user_1" });
+      await add("no currency", { status: "awaiting_currency", network_key: null });
+      await add("left, reminded", { buyer_email: "a@b.example", recovery_email_sent_at: new Date() });
+      await add("ancient", { status: "active", expires_at: inDays(-30) });
+      await add("left, not reminded", { buyer_email: "a@b.example", viewed_at: new Date() });
+      await add("just over", { status: "viewed", expires_at: new Date() });
+      await add("being paid", { status: "viewed", relay_tx_hash: "0x1" });
+      await add("bitcoin", { status: "viewed", btc_receive_address: "bc1q" });
+      await add("paid", { status: "completed" });
+      const expired = async () =>
+        (await t.sql`SELECT id FROM checkout_sessions WHERE status = 'expired'`)
+          .map((s) => names[s.id])
+          .sort();
+
+      chain.caughtUp = false;
+      await abandonment.runCheckoutRecoveryTick();
+      expect(await expired()).toEqual(["no currency"]);
+      chain.caughtUp = true;
+      await abandonment.runCheckoutRecoveryTick();
+      await abandonment.runCheckoutRecoveryTick();
+      expect(await expired()).toEqual(["ancient", "left, reminded", "no currency", "viewed"]);
+      const events = await t.sql`SELECT payload->'data' AS data FROM webhook_deliveries`;
+      expect(events).toHaveLength(3);
+      expect(events.some((e) => e.data.customerId === "user_1" && e.data.metadata)).toBe(true);
     });
   });
 

@@ -1,17 +1,18 @@
-import { sendMail } from "@paylix/mailer";
+import { randomUUID } from "node:crypto";
+import { createElement } from "react";
+import { createDb } from "@paylix/db/client";
 import { config } from "./config";
+import { enqueueEmail, registerEmailKind } from "./emails/outbox";
+
+const db = createDb(config.databaseUrl);
 
 /**
- * Tells the person who runs this server. Always written to the log, and mailed
- * to OPERATOR_EMAIL when that is set. Never sent to a team: it holds wallet
- * addresses, balances and numbers of every team.
- *
- * Answers false when the mail should have gone out and did not.
+ * Tells the person who runs this server: in the log, and by mail when
+ * OPERATOR_EMAIL is set. Never a team: it holds wallet addresses, balances and
+ * numbers of every team. The mail waits in the outbox until the mail server
+ * takes it.
  */
-export async function alertOperator(
-  event: string,
-  data: Record<string, unknown>,
-): Promise<boolean> {
+export async function alertOperator(event: string, data: Record<string, unknown>): Promise<void> {
   const details = JSON.stringify(
     data,
     (_key, value) => (typeof value === "bigint" ? value.toString() : value),
@@ -19,14 +20,29 @@ export async function alertOperator(
   );
   console.error(`[Alert] ${event} ${details}`);
   const to = process.env.OPERATOR_EMAIL?.trim();
-  if (!to) return true;
-  const text = `${event} on ${config.publicAppUrl}\n\n${details}\n`;
-  const result = await sendMail({
-    to,
-    from: config.defaultFromEmail,
-    subject: `Paylix alert: ${event}`,
-    html: `<pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`,
-    text,
+  if (!to) return;
+  await enqueueEmail(db, {
+    kind: "operator-alert",
+    dedupeKey: `operator-alert:${randomUUID()}`,
+    recipient: to,
+    data: { event, details },
   });
-  return result.ok || result.notConfigured === true;
 }
+
+registerEmailKind("operator-alert", {
+  async prepare(row) {
+    if (!row.recipient) return { skip: "nobody to send to" };
+    const { event, details } = row.data;
+    return {
+      mail: {
+        to: row.recipient,
+        subject: `Paylix alert: ${event}`,
+        body: createElement(
+          "pre",
+          { style: { whiteSpace: "pre-wrap" } },
+          `${event} on ${config.publicAppUrl}\n${row.createdAt.toISOString()}\n\n${details}`,
+        ),
+      },
+    };
+  },
+});

@@ -1,7 +1,10 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../config", () => ({ config: { databaseUrl: "postgres://x@127.0.0.1:9/x" } }));
+vi.mock("../config", () => ({
+  parsePositiveIntEnv: (_name: string, fallback: number) => fallback,
+  config: { databaseUrl: "postgres://x@127.0.0.1:9/x" },
+}));
 const { getNextRetryTime, signWebhookPayload } = await import("../webhook-dispatch");
 
 describe("signWebhookPayload", () => {

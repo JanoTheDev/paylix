@@ -8,12 +8,15 @@ import {
   type NotificationKind,
   payments,
   products,
+  type Subscription,
   subscriptions,
 } from "@paylix/db/schema";
 import { desc, eq } from "drizzle-orm";
 import { formatUnits } from "viem";
 import { appUrl } from "../app-url";
+import { findRoute, readSubscription } from "../chain-subscription";
 import { config } from "../config";
+import { SUBSCRIPTION_MANAGER_ABI } from "../subscription-abi";
 import { customerOptedIn, portalUrl, unsubscribeUrl } from "./customer-prefs";
 import { loadEmailBranding } from "./load-branding";
 import { isNotificationEnabled } from "./notifications-enabled";
@@ -133,6 +136,38 @@ export function intervalLabel(seconds: number | null): string {
   return every(days, "day");
 }
 
+/** What the next charge takes, with a coupon that still counts. */
+async function readNextAmount(
+  networkKey: string,
+  manager: string,
+  id: string,
+): Promise<bigint> {
+  const route = findRoute(networkKey, manager);
+  if (!route) throw new Error(`No deployment for ${manager} on ${networkKey}`);
+  const [sub, [discount, cycles]] = await Promise.all([
+    readSubscription(route, BigInt(id)),
+    route.client.readContract({
+      address: route.manager,
+      abi: SUBSCRIPTION_MANAGER_ABI,
+      functionName: "subscriptionDiscounts",
+      args: [BigInt(id)],
+    }),
+  ]);
+  return cycles > 0n ? sub.amount - discount : sub.amount;
+}
+
+/** NULL when it cannot be known now: no amount is better than a wrong one. */
+async function nextAmount(sub: Subscription): Promise<string | null> {
+  let amount = sub.amount;
+  // Only the contract knows how many discounted charges are left.
+  if (sub.appliedCouponId) {
+    amount = sub.onChainId
+      ? await readNextAmount(sub.networkKey, sub.contractAddress, sub.onChainId).catch(() => null)
+      : null;
+  }
+  return amount === null ? null : units(amount, sub.networkKey, sub.tokenSymbol);
+}
+
 async function prepare(mail: SubscriptionEmail): Promise<Prepared> {
   const [row] = await db
     .select({ subscription: subscriptions, product: products, customer: customers })
@@ -166,10 +201,7 @@ async function prepare(mail: SubscriptionEmail): Promise<Prepared> {
     ? await db.select().from(payments).where(eq(payments.id, paymentId))
     : [];
   const paid = payment ? cents(payment.amount, subscription.tokenSymbol) : null;
-  const perPeriod =
-    subscription.amount !== null
-      ? units(subscription.amount, subscription.networkKey, subscription.tokenSymbol)
-      : (paid ?? subscription.tokenSymbol);
+  const perPeriod = await nextAmount(subscription);
   const nextCharge = subscription.nextChargeDate && formatDate(subscription.nextChargeDate);
 
   const trialEndsAt = subscription.trialEndsAt ?? new Date();
@@ -180,7 +212,7 @@ async function prepare(mail: SubscriptionEmail): Promise<Prepared> {
         signed.priceSnapshot.networkKey,
         signed.priceSnapshot.tokenSymbol,
       )
-    : perPeriod;
+    : (perPeriod ?? product.name);
 
   let subject: string;
   let body: ReactElement;
@@ -201,7 +233,7 @@ async function prepare(mail: SubscriptionEmail): Promise<Prepared> {
       subject = `Payment receipt for ${product.name}`;
       body = createElement(PaymentReceiptEmail, {
         ...common,
-        amountLabel: paid ?? perPeriod,
+        amountLabel: paid ?? perPeriod ?? product.name,
         nextChargeDate: nextCharge,
       });
       break;

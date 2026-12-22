@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { createDb } from "@paylix/db/client";
-import { type EmailOutbox, emailOutbox, type NotificationKind } from "@paylix/db/schema";
+import { type EmailOutbox, emailOutbox, member, type NotificationKind, user } from "@paylix/db/schema";
 import { and, asc, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import { appUrl } from "../app-url";
 import { config } from "../config";
@@ -43,6 +43,9 @@ const NOTICES = {
 >;
 type Notice = keyof typeof NOTICES;
 
+const isPrivileged = (role: SQL) =>
+  sql`string_to_array(replace(${role}, ' ', ''), ',') && ARRAY['owner', 'admin']`;
+
 /**
  * Writes one row per owner and admin for every row of `found`, which has the
  * columns organization_id, subject_key, line and livemode. What was written
@@ -56,7 +59,7 @@ const notify = (kind: Notice, found: SQL) => sql`
     jsonb_build_object('line', found.line || CASE WHEN found.livemode THEN '' ELSE ' (test mode)' END)
   FROM found
   JOIN member m ON m.organization_id = found.organization_id
-    AND string_to_array(replace(m.role, ' ', ''), ',') && ARRAY['owner', 'admin']
+    AND ${isPrivileged(sql`m.role`)}
   JOIN "user" u ON u.id = m.user_id
   ON CONFLICT (dedupe_key) DO NOTHING`;
 
@@ -133,6 +136,20 @@ async function prepare(row: EmailOutbox): Promise<Prepared> {
   if (!(await isNotificationEnabled(row.organizationId, setting))) {
     return { skip: "switched off" };
   }
+  // The row may have waited for hours, and its reader may have left the team.
+  const [reader] = await db
+    .select({ id: member.id })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        eq(member.organizationId, row.organizationId),
+        eq(user.email, row.recipient),
+        isPrivileged(sql`${member.role}`),
+      ),
+    )
+    .limit(1);
+  if (!reader) return { skip: "no longer an owner or admin" };
   const sameMail = and(
     eq(emailOutbox.organizationId, row.organizationId),
     eq(emailOutbox.kind, kind),

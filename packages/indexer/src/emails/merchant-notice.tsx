@@ -16,7 +16,7 @@ export function MerchantNoticeEmail(props: MerchantNoticeEmailProps) {
     createElement("h1", { style: { fontSize: 18 } }, props.title),
     createElement(
       "ul",
-      { style: { paddingLeft: 20 } },
+      { style: { paddingLeft: 20, overflowWrap: "anywhere" } },
       props.lines.map((line, i) => createElement("li", { key: i }, line)),
     ),
     props.more > 0 ? createElement("p", null, `And ${props.more} more.`) : null,

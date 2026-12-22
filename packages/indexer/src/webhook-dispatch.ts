@@ -1,7 +1,6 @@
 import { createHmac } from "node:crypto";
 import { createDb } from "@paylix/db/client";
 import { webhookDeliveries, webhooks } from "@paylix/db/schema";
-import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { config } from "./config";
 import { postWebhook } from "./post-webhook";
@@ -201,13 +200,14 @@ export async function giveUpOnInactiveEndpoints(): Promise<void> {
 }
 
 let ticks = 0;
+let cleaning: Promise<void> | null = null;
 
 export function startWebhookSender(): void {
   if (timer) return;
   timer = setInterval(() => {
     void sendDueWebhooks();
     if (ticks++ % 3600 === 0) {
-      giveUpOnInactiveEndpoints().catch((err) =>
+      cleaning = giveUpOnInactiveEndpoints().catch((err) =>
         console.error("[Webhook] Clean-up failed:", err),
       );
     }
@@ -219,17 +219,8 @@ export function startWebhookSender(): void {
 export async function stopWebhookSender(): Promise<void> {
   if (timer) clearInterval(timer);
   timer = null;
+  await cleaning;
   while (inFlight.size > 0) await Promise.allSettled(inFlight);
-}
-
-/** For callers that are not inside a transaction. Prefer `enqueueWebhook`. */
-export async function dispatchWebhooks(
-  organizationId: string,
-  event: string,
-  data: Record<string, unknown>,
-  livemode: boolean,
-): Promise<void> {
-  await enqueueWebhook(db, { organizationId, event, data, livemode });
 }
 
 /**
@@ -237,8 +228,3 @@ export async function dispatchWebhooks(
  * operator only.
  */
 export { alertOperator as dispatchSystemWebhook } from "./operator-alert";
-
-// Until index.ts starts the sender itself.
-export async function retryFailedWebhooks(): Promise<void> {
-  startWebhookSender();
-}

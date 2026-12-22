@@ -3,7 +3,7 @@ import { createDb, type Database } from "@paylix/db/client";
 import { emailOutbox, type EmailOutbox, type NewEmailOutbox } from "@paylix/db/schema";
 import { sendMail } from "@paylix/mailer";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { config } from "../config";
+import { config, parsePositiveIntEnv } from "../config";
 
 /**
  * Every mail is a row first, written with the change it reports where the
@@ -14,9 +14,14 @@ import { config } from "../config";
 const db = createDb(config.databaseUrl);
 
 const TICK_MS = 5_000;
-const BATCH = 5;
+const BATCH = 10;
+const COLLECT_MS = 60_000;
+/** Then it is time to look for news again; what is left waits for the next tick. */
+const MAX_RUN_MS = 30_000;
 // sendMail gives up after one minute.
 const LOCK_SECONDS = 120;
+/** All mails come from the operator's address, so one team must not ruin its name. */
+const DAILY_LIMIT_PER_TEAM = parsePositiveIntEnv("MAIL_DAILY_LIMIT_PER_TEAM", 2_000);
 const RETRY_DELAYS_SECONDS = [60, 300, 1_800, 7_200, 21_600, 43_200];
 
 export async function enqueueEmail(
@@ -45,7 +50,10 @@ export type Prepared =
   /** Not now: another row speaks for it, or its team was written to just before. */
   | { waitUntil: Date };
 
-export type Outcome = { status: "sent" } | { status: "skipped" | "failed"; reason: string };
+export type Outcome =
+  | { status: "sent" }
+  /** `reason` may be shown to the merchant, `detail` names our mail server. */
+  | { status: "skipped" | "failed"; reason: string; detail?: string };
 
 export interface EmailKind {
   prepare(row: EmailOutbox): Promise<Prepared>;
@@ -60,6 +68,11 @@ export function registerEmailKind(kind: string, handler: EmailKind): void {
 
 const EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 
+/**
+ * One mail of every team first, then the second of each, and so on.
+ *
+ * shortcut: ranks every due row for each batch, fine up to some 100,000.
+ */
 async function claim(): Promise<EmailOutbox[]> {
   // Another sender that waits for the same row reads it again afterwards and
   // finds it locked.
@@ -71,9 +84,13 @@ async function claim(): Promise<EmailOutbox[]> {
         sql`${emailOutbox.nextAttemptAt} <= now()`,
         sql`(${emailOutbox.lockedUntil} IS NULL OR ${emailOutbox.lockedUntil} <= now())`,
         sql`${emailOutbox.id} IN (
-          SELECT id FROM email_outbox
-          WHERE next_attempt_at <= now() AND (locked_until IS NULL OR locked_until <= now())
-          ORDER BY next_attempt_at LIMIT ${BATCH})`,
+          SELECT id FROM (
+            SELECT id, next_attempt_at,
+              row_number() OVER (PARTITION BY organization_id ORDER BY next_attempt_at, id) AS place
+            FROM email_outbox
+            WHERE next_attempt_at <= now() AND (locked_until IS NULL OR locked_until <= now())
+          ) due
+          ORDER BY place, next_attempt_at LIMIT ${BATCH})`,
       ),
     )
     .returning();
@@ -88,11 +105,40 @@ async function finish(row: EmailOutbox, outcome: Outcome, covers: string[] = [])
         nextAttemptAt: null,
         lockedUntil: null,
         sentAt: outcome.status === "sent" ? new Date() : null,
-        lastError: outcome.status === "sent" ? null : outcome.reason.slice(0, 500),
+        lastError:
+          outcome.status === "sent" ? null : (outcome.detail ?? outcome.reason).slice(0, 500),
       })
-      .where(inArray(emailOutbox.id, [row.id, ...covers]));
+      .where(eq(emailOutbox.id, row.id));
+    const others = covers.filter((id) => id !== row.id);
+    if (others.length > 0) {
+      // Without `sent_at`: that counts mails.
+      await tx
+        .update(emailOutbox)
+        .set({ nextAttemptAt: null, lockedUntil: null, lastError: `part of ${row.id}` })
+        .where(inArray(emailOutbox.id, others));
+    }
     await kinds.get(row.kind)?.settled?.(tx as unknown as Database, row, outcome);
   });
+}
+
+async function postpone(row: EmailOutbox, until: Date): Promise<void> {
+  await db
+    .update(emailOutbox)
+    .set({ nextAttemptAt: until, lockedUntil: null })
+    // Another row may have closed this one by now.
+    .where(and(eq(emailOutbox.id, row.id), isNotNull(emailOutbox.nextAttemptAt)));
+}
+
+async function isOverDailyLimit(organizationId: string | null): Promise<boolean> {
+  if (!organizationId) return false;
+  const sent = await db.$count(
+    emailOutbox,
+    and(
+      eq(emailOutbox.organizationId, organizationId),
+      sql`${emailOutbox.sentAt} > now() - interval '1 day'`,
+    ),
+  );
+  return sent >= DAILY_LIMIT_PER_TEAM;
 }
 
 async function send(row: EmailOutbox): Promise<void> {
@@ -101,16 +147,13 @@ async function send(row: EmailOutbox): Promise<void> {
 
   let error: string;
   try {
+    if (await isOverDailyLimit(row.organizationId)) {
+      console.warn(`[Mail] Team ${row.organizationId} reached its ${DAILY_LIMIT_PER_TEAM} mails a day`);
+      return postpone(row, new Date(Date.now() + 3_600_000));
+    }
     const prepared = await kind.prepare(row);
     if ("skip" in prepared) return finish(row, { status: "skipped", reason: prepared.skip });
-    if ("waitUntil" in prepared) {
-      await db
-        .update(emailOutbox)
-        .set({ nextAttemptAt: prepared.waitUntil, lockedUntil: null })
-        // The other row may have closed this one by now.
-        .where(and(eq(emailOutbox.id, row.id), isNotNull(emailOutbox.nextAttemptAt)));
-      return;
-    }
+    if ("waitUntil" in prepared) return postpone(row, prepared.waitUntil);
     const { mail, covers } = prepared;
     if (!EMAIL_RE.test(mail.to)) {
       return finish(row, { status: "failed", reason: "not a valid mail address" });
@@ -146,7 +189,13 @@ async function send(row: EmailOutbox): Promise<void> {
     `[Mail] ${row.kind} ${row.id} attempt ${row.attempts + 1} failed: ${error}` +
       (delay ? "" : ", giving up"),
   );
-  if (!delay) return finish(row, { status: "failed", reason: error });
+  if (!delay) {
+    return finish(row, {
+      status: "failed",
+      reason: "the mail server did not take the message",
+      detail: error,
+    });
+  }
   await db
     .update(emailOutbox)
     .set({
@@ -158,9 +207,12 @@ async function send(row: EmailOutbox): Promise<void> {
     .where(eq(emailOutbox.id, row.id));
 }
 
-/** Sends everything that is due, a few at a time. */
+let stopping = false;
+
+/** Sends what is due, a few at a time, for half a minute at most. */
 export async function sendDueEmails(): Promise<void> {
-  for (;;) {
+  const started = Date.now();
+  while (!stopping && Date.now() - started < MAX_RUN_MS) {
     const rows = await claim();
     if (rows.length === 0) return;
     await Promise.all(
@@ -181,18 +233,25 @@ async function forgetOldEmails(): Promise<void> {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running: Promise<void> | null = null;
-let ticks = 0;
+let collectedAt = 0;
+let cleanedAt = 0;
 
 /** `collect` finds what happened since the last look and writes rows for it. Runs once a minute. */
 export function startSender(collect: () => Promise<void>): void {
   if (timer) return;
+  stopping = false;
   timer = setInterval(() => {
     if (running) return;
     running = (async () => {
-      const tick = ticks++;
-      if (tick % 12 === 0) await collect();
+      if (Date.now() - collectedAt >= COLLECT_MS) {
+        collectedAt = Date.now();
+        await collect();
+      }
       await sendDueEmails();
-      if (tick % 720 === 0) await forgetOldEmails();
+      if (Date.now() - cleanedAt >= 3_600_000) {
+        cleanedAt = Date.now();
+        await forgetOldEmails();
+      }
     })()
       .catch((err) => console.error("[Mail] Sender failed:", err))
       .finally(() => {
@@ -202,8 +261,10 @@ export function startSender(collect: () => Promise<void>): void {
   console.log("[Mail] Sender started");
 }
 
+/** Waits for the mails that are being sent, not for the ones behind them. */
 export async function stopSender(): Promise<void> {
   if (timer) clearInterval(timer);
   timer = null;
+  stopping = true;
   await running;
 }

@@ -5,7 +5,6 @@ import { createTestDatabase, type TestDatabase, testServerUrl } from "./test-db"
 const world = vi.hoisted(() => ({
   balances: {} as Record<string, bigint | Error>,
   told: [] as Array<{ event: string; data: Record<string, unknown> }>,
-  mailWorks: true,
 }));
 const network = vi.hoisted(() => (key: string, symbol: string, livemode: boolean) => ({
   networkKey: key,
@@ -37,8 +36,7 @@ vi.mock("viem", async (original) => ({
 }));
 vi.mock("../operator-alert", () => ({
   alertOperator: async (event: string, data: Record<string, unknown>) => {
-    if (world.mailWorks) world.told.push({ event, data });
-    return world.mailWorks;
+    world.told.push({ event, data });
   },
 }));
 
@@ -52,11 +50,10 @@ describe.skipIf(!testServerUrl)("operator alerts", () => {
     t = await createTestDatabase();
     ({ runAlertChecks } = await import("../alerts"));
   }, 60_000);
-  afterAll(() => t?.drop());
+  afterAll(() => t?.drop(), 60_000);
   beforeEach(async () => {
     world.balances = { "base-sepolia": RICH, base: RICH, polygon: RICH };
     world.told = [];
-    world.mailWorks = true;
     await t.sql`TRUNCATE organization, system_status, unmatched_events CASCADE`;
   });
   const events = () => world.told.map((x) => x.event);
@@ -88,15 +85,6 @@ describe.skipIf(!testServerUrl)("operator alerts", () => {
     log.mockRestore();
   });
 
-  it("tries again when the mail did not go out", async () => {
-    world.balances.base = EMPTY;
-    world.mailWorks = false;
-    await runAlertChecks();
-    world.mailWorks = true;
-    await runAlertChecks();
-    expect(events()).toEqual(["system.keeper_balance_low"]);
-  });
-
   it("fires for stuck renewals, webhooks, unmatched events and trials", async () => {
     const org = `org_${randomUUID()}`;
     await t.sql`INSERT INTO organization (id, name, slug, created_at) VALUES (${org}, 'Shop', ${org}, now())`;
@@ -123,7 +111,14 @@ describe.skipIf(!testServerUrl)("operator alerts", () => {
     await runAlertChecks();
     expect(events()).toEqual([]);
 
-    await sub({ status: "active", last_charge_error: "operator_error", next_charge_date: hourAgo });
+    await sub({ status: "active", is_gift: true, next_charge_date: hourAgo });
+    await sub({ status: "active", network_key: "gone", next_charge_date: hourAgo });
+    await runAlertChecks();
+    expect(events()).toEqual([]);
+
+    // Never tried, so there is no error on the row.
+    await sub({ status: "active", next_charge_date: hourAgo });
+    await sub({ status: "trialing", trial_ends_at: hourAgo });
     for (const status of ["active", "active", "trial_conversion_failed"]) {
       await sub({ status, trial_ends_at: hourAgo });
     }
@@ -134,6 +129,7 @@ describe.skipIf(!testServerUrl)("operator alerts", () => {
     await t.sql`INSERT INTO unmatched_events (event_type, tx_hash, payload, livemode, created_at)
       SELECT 'PaymentReceived', i::text, '{}', true, now() - interval '1 hour' FROM generate_series(1, 51) i`;
     await runAlertChecks();
+    expect(world.told.find((x) => x.event.includes("keeper"))?.data.waiting).toBe(2);
     expect(events().sort()).toEqual([
       "system.keeper_failure_rate_high",
       "system.trial_conversion_failure_rate_high",
