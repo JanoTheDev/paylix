@@ -23,7 +23,9 @@ import { E2E, snapshot } from "./snapshot";
 import { labAccount, labKey } from "./env";
 
 const exec = promisify(execFile);
-export const FOUNDRY = "ghcr.io/foundry-rs/foundry:stable";
+export const FOUNDRY = "ghcr.io/foundry-rs/foundry:v1.5.1";
+export const POSTGRES = "postgres:16-alpine";
+export const MAILPIT = "axllent/mailpit:v1.35.1";
 export const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 
 /** The live chain has every kind of token, the test chain the repo's own MockUSDC. */
@@ -78,7 +80,7 @@ export async function hostPort(container: string, port: number): Promise<number>
 }
 
 export async function waitFor<T>(
-  what: string,
+  what: string | (() => string | Promise<string>),
   check: () => Promise<T | false | null | undefined>,
   timeoutMs = 30_000,
   everyMs = 100,
@@ -96,13 +98,18 @@ export async function waitFor<T>(
     await new Promise((r) => setTimeout(r, everyMs));
   }
   const why = last instanceof Error ? `: ${last.message}` : "";
-  throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}${why}`, { cause: last });
+  throw new Error(`timed out after ${timeoutMs} ms waiting for ${typeof what === "string" ? what : await what()}${why}`, { cause: last });
 }
 
 export async function contracts(): Promise<Contracts> {
+  // Now, because it can take longer than a lab may take to start.
+  await Promise.all([POSTGRES, MAILPIT, FOUNDRY].map((image) =>
+    docker("image", "inspect", image).catch(() => docker("pull", image))));
   // The lab's own part always comes from the working tree, also with LAB_REF.
-  const own = ["contracts/LabToken.sol", "contracts/permit2.hex", "contracts/multicall3.hex", "src/contracts.ts"]
-    .map((f) => fs.readFileSync(path.join(E2E, f), "utf8")).join();
+  const own = ["contracts/LabToken.sol", "contracts/permit2.hex", "contracts/multicall3.hex", "src/contracts.ts", "src/env.ts"]
+    .map((f) => fs.readFileSync(path.join(E2E, f), "utf8"))
+    .concat(JSON.stringify([LIVE, TEST].map((key) => [NETWORKS[key].chainId, NETWORKS[key].environment, NETWORKS[key].tokens])))
+    .join();
   const dir = await snapshot("contracts", ["packages/contracts"], own, build);
   return JSON.parse(fs.readFileSync(path.join(dir, "deployed.json"), "utf8"));
 }

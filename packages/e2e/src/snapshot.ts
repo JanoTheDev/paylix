@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { BUILD_ENV } from "./env";
 
 const exec = promisify(execFile);
 export const E2E = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -100,7 +101,7 @@ export async function snapshot(
   fs.mkdirSync(LAB_DIR, { recursive: true });
   for (;;) {
     if (fs.existsSync(ready)) {
-      fs.utimesSync(ready, new Date(), new Date());
+      touch(dir);
       return dir;
     }
     try {
@@ -135,33 +136,39 @@ export async function snapshot(
   }
 }
 
-/** Removes copies nobody used for a day. Links in them go, what they point to stays. */
+/** Says that a copy is in use, so `prune` leaves it alone for another day. */
+export const touch = (dir: string) => fs.utimesSync(path.join(dir, ".ready"), new Date(), new Date());
+
+/**
+ * Removes copies nobody used for a day, and those whose build failed that long
+ * ago. Links in them go, what they point to stays.
+ */
 function prune() {
   for (const entry of fs.readdirSync(LAB_DIR)) {
-    const used = fs.statSync(path.join(LAB_DIR, entry, ".ready"), { throwIfNoEntry: false });
+    if (!/^[a-z]+-[0-9a-f]{12}$/.test(entry)) continue;
+    const dir = path.join(LAB_DIR, entry);
+    const used = fs.statSync(path.join(dir, ".ready"), { throwIfNoEntry: false }) ?? fs.statSync(dir, { throwIfNoEntry: false });
     if (used && Date.now() - used.mtimeMs > 86_400_000) {
-      fs.rmSync(path.join(LAB_DIR, entry), { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 }
 
 const WEB_PATHS = ["apps/web", "packages/config", "packages/db", "packages/mailer", "pnpm-lock.yaml"];
 
+const NEXT_CONFIG = `import config from "./next.config.app";
+// One worker per CPU thread takes many gigabytes on a large machine.
+export default { ...config, experimental: { ...config.experimental, cpus: 4 }, output: undefined, typescript: { ignoreBuildErrors: true }, eslint: { ignoreDuringBuilds: true } };
+`;
+
 /** A production build of the web app. `publicEnv` is compiled into it. */
 export function webBuild(publicEnv: Record<string, string>) {
-  return snapshot("web", WEB_PATHS, JSON.stringify(publicEnv), async (dir) => {
+  return snapshot("web", WEB_PATHS, JSON.stringify([publicEnv, BUILD_ENV, NEXT_CONFIG]), async (dir) => {
     for (const w of WEB_PATHS.slice(0, 4)) linkModules(dir, w);
     const web = path.join(dir, "apps/web");
     // Types and lint have their own checks; here they would only cost time.
     fs.renameSync(path.join(web, "next.config.ts"), path.join(web, "next.config.app.ts"));
-    fs.writeFileSync(
-      path.join(web, "next.config.ts"),
-      `import config from "./next.config.app";
-// One worker per CPU thread takes many gigabytes on a large machine.
-export default { ...config, experimental: { ...config.experimental, cpus: 4 }, output: undefined, typescript: { ignoreBuildErrors: true }, eslint: { ignoreDuringBuilds: true } };
-`,
-    );
-    const { BUILD_ENV } = await import("./env");
+    fs.writeFileSync(path.join(web, "next.config.ts"), NEXT_CONFIG);
     await exec(process.execPath, [path.join(web, "node_modules/next/dist/bin/next"), "build"], {
       cwd: web,
       env: { ...cleanEnv(), ...BUILD_ENV, ...publicEnv, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
