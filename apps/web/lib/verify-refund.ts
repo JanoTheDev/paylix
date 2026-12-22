@@ -146,9 +146,9 @@ export function verifyRefund(input: VerifyRefundInput): VerifyResult {
     const to = log.to.toLowerCase();
     if (from !== expectedFrom || to !== expectedTo) continue;
     sawDirection = true;
-    if (log.value >= expectedBaseUnits) {
+    // The smallest that is enough, so a larger one stays free for its own refund.
+    if (log.value >= expectedBaseUnits && (!proof || log.value < proof.value)) {
       proof = log;
-      break;
     }
   }
 

@@ -95,6 +95,13 @@ describe.skipIf(!TEST_DB)("refunds", () => {
     expect(await refunded()).toBe(600);
   });
 
+  it("takes the transfer that fits best when they differ in size", async () => {
+    const hash = rpc.mine([back(500), back(300)]);
+    expect((await send(hash, 300)).status).toBe(201);
+    expect((await send(hash, 500)).status).toBe(201);
+    expect((await rows()).map((row) => row.logIndex).sort()).toEqual([3, 4]);
+  });
+
   it("treats a refund from before positions were kept as the whole transaction", async () => {
     const hash = rpc.mine([back(300), back(300)]);
     await db.insert(refunds).values({
