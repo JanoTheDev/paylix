@@ -280,6 +280,20 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     expect(await lab.events(closed.id)).toHaveLength(0);
   });
 
+  it("ends a replaced subscription at once when the new one is on the chain", async () => {
+    const asked = { status: "past_due" as const, cancelRequestedAt: new Date() };
+    const replaced = await lab.subscribe(await lab.makeBuyer(), asked);
+    const waiting = await lab.subscribe(await lab.makeBuyer(), asked);
+    await lab.subscribe(await lab.makeBuyer(), { replacesSubscriptionId: replaced.id });
+    // A change of plan whose new trial is not on the chain: the web request cancels.
+    await lab.insert({ status: "trialing", replacesSubscriptionId: waiting.id });
+    await keeper.sweepLongPastDue();
+    expect((await lab.onChain(replaced.onChainId as string)).status).toBe("cancelled");
+    expect((await lab.reload(replaced.id)).status).toBe("cancelled");
+    expect((await lab.onChain(waiting.onChainId as string)).status).toBe("active");
+    expect((await lab.reload(waiting.id)).status).toBe("past_due");
+  });
+
   it("does not send when the customer cancels after the checks", async () => {
     const sub = await lab.subscribe(await lab.makeBuyer());
     await lab.travel(MONTH);

@@ -102,7 +102,12 @@ const toCancel = (route: Route) =>
         isNotNull(subscriptions.cancelRequestedAt),
         // Whatever the status: a trial cancelled while its first charge was on
         // the way is closed here and open on the chain.
-        lte(subscriptions.cancelRequestedAt, fromNow(-CANCEL_GRACE_MS)),
+        or(
+          lte(subscriptions.cancelRequestedAt, fromNow(-CANCEL_GRACE_MS)),
+          // Replaced by one on the chain: the listener asked, nobody else ends
+          // it, and until then the customer could be charged for both.
+          sql`exists (select 1 from subscriptions successor where successor.replaces_subscription_id = "subscriptions"."id" and successor.on_chain_id is not null)`,
+        ),
       ),
       and(
         eq(subscriptions.cancelAtPeriodEnd, true),
