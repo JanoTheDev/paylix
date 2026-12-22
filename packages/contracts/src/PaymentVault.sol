@@ -7,8 +7,7 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
-import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "./IntentNonces.sol";
 import "./interfaces/IPermit2.sol";
 
 /// @dev DAI's legacy permit interface. Different shape from EIP-2612 —
@@ -33,13 +32,13 @@ interface IDaiLikePermit {
 ///         payments and gasless (relayer + permit) flows with EIP-712 intent binding.
 /// @dev Funds move directly from buyer to merchant via safeTransferFrom —
 ///      this contract never holds token balances.
-contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
+contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, IntentNonces {
     using SafeERC20 for IERC20;
 
     // ---- EIP-712 PaymentIntent ----
     // Binds the buyer's signature to the exact merchant/amount/token/etc. so a
     // compromised relayer cannot redirect a signed permit to a different payee.
-    // nonce is per-buyer and strictly increments on use (replay protection).
+    // The nonce is single-use (replay protection), see IntentNonces.
     //
     // `maxFeeBps` is the highest platform fee the signer agreed to. The owner
     // can raise `platformFee` at any time; binding the ceiling into the signature
@@ -62,8 +61,6 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
     uint8 public constant FLOW_EIP2612 = 1;
     uint8 public constant FLOW_PERMIT2 = 2;
     uint8 public constant FLOW_DAI_PERMIT = 3;
-
-    mapping(address => uint256) public intentNonces;
 
     address public platformWallet;
     uint256 public platformFee; // basis points (50 = 0.5%, max 1000 = 10%)
@@ -111,13 +108,6 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         return _domainSeparatorV4();
     }
 
-    /// @notice Current payment-intent nonce for a buyer. Off-chain signers
-    /// must read this and use it in the PaymentIntent struct, then increment
-    /// by 1 for the next signature.
-    function getIntentNonce(address buyer) external view returns (uint256) {
-        return intentNonces[buyer];
-    }
-
     /// @dev Fields of the EIP-712 PaymentIntent, grouped so the settlement
     /// entry points stay under the EVM stack-depth limit.
     struct PaymentIntentData {
@@ -146,7 +136,7 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         // An owner fee raise voids outstanding signatures instead of silently
         // repricing them.
         require(platformFee <= d.maxFeeBps, "Fee above signed max");
-        uint256 nonce = intentNonces[d.buyer];
+        uint256 nonce = _intentNonce(intentSignature);
         bytes32 structHash = keccak256(
             abi.encode(
                 PAYMENT_INTENT_TYPEHASH,
@@ -162,11 +152,7 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
                 d.deadline
             )
         );
-        bytes32 digest = _hashTypedDataV4(structHash);
-        address recovered = ECDSA.recover(digest, intentSignature);
-        require(recovered != address(0), "Invalid signer");
-        require(recovered == d.buyer, "Invalid intent signature");
-        unchecked { intentNonces[d.buyer] = nonce + 1; }
+        _consumeIntent(d.buyer, nonce, structHash, intentSignature);
     }
 
     /// @dev Platform fee for `amount` at the current rate. Rounds down, i.e.
@@ -223,7 +209,8 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
     ///         EIP-712 PaymentIntent signature. Buyer never needs ETH.
     /// @param d          Signed PaymentIntent fields (deadline must equal permitSig.deadline)
     /// @param permitSig  EIP-2612 permit signature components
-    /// @param intentSignature EIP-712 PaymentIntent signature from the buyer
+    /// @param intentSignature EIP-712 PaymentIntent signature from the buyer,
+    ///        followed by its nonce (see IntentNonces)
     function createPaymentWithPermit(
         PaymentIntentData calldata d,
         PermitSig calldata permitSig,
@@ -239,7 +226,7 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         require(block.timestamp <= permitSig.deadline, "Intent expired");
 
         // Verify the buyer signed an EIP-712 PaymentIntent committing to this
-        // exact merchant/amount/fee-ceiling. Consumes the per-buyer nonce. A
+        // exact merchant/amount/fee-ceiling. Consumes the signed nonce. A
         // compromised relayer cannot swap any field — recover() will fail.
         _consumePaymentIntent(d, FLOW_EIP2612, intentSignature);
 
@@ -266,10 +253,10 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         // maxFeeBps, nonce, deadline)` tuple. A compromised relayer cannot vary
         // any field — recover() would fail. See test_reverts_if_relayer_swaps_merchant
         // in test/PaymentVaultPermit.t.sol.
-        // slither-disable-next-line arbitrary-send-erc20
+        // slither-disable-next-line arbitrary-send-erc20,arbitrary-send-erc20-permit
         IERC20(d.token).safeTransferFrom(d.buyer, d.merchant, merchantAmount);
         if (fee > 0) {
-            // slither-disable-next-line arbitrary-send-erc20
+            // slither-disable-next-line arbitrary-send-erc20,arbitrary-send-erc20-permit
             IERC20(d.token).safeTransferFrom(d.buyer, platformWallet, fee);
         }
 
@@ -335,7 +322,7 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         require(block.timestamp <= p.permit2Deadline, "Intent expired");
 
         // Verify the buyer signed an EIP-712 PaymentIntent over the active
-        // merchant/amount/token/fee-ceiling. Consumes the per-buyer nonce so a
+        // merchant/amount/token/fee-ceiling. Consumes the signed nonce so a
         // compromised relayer cannot swap the merchant or amount.
         _consumePaymentIntent(
             PaymentIntentData({
@@ -355,9 +342,15 @@ contract PaymentVault is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
         // This is the one path where the vault takes temporary custody, so
         // measure what actually arrived. A fee-on-transfer or rebasing token
         // would otherwise let the split drain a residual balance (SC-12).
+        // The balance read before the pull cannot be misused: this function is
+        // nonReentrant, and a balance that moves otherwise fails the check below.
+        // slither-disable-next-line reentrancy-balance
         uint256 balanceBefore = IERC20(p.token).balanceOf(address(this));
         _pullViaPermit2(p.token, p.buyer, p.amount, p.permit2Nonce, p.permit2Deadline, p.permit2Signature);
         uint256 received = IERC20(p.token).balanceOf(address(this)) - balanceBefore;
+        // Equality is meant: `received` is the change within this transaction, so
+        // tokens sent here beforehand cannot make it fail.
+        // slither-disable-next-line incorrect-equality
         require(received == p.amount, "Fee-on-transfer token");
 
         uint256 fee = _feeFor(p.amount);

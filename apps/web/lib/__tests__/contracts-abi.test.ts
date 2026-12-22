@@ -183,7 +183,7 @@ describe("SUBSCRIPTION_MANAGER_ABI matches packages/contracts/abi/SubscriptionMa
     ]);
   });
 
-  it("exposes the three independent nonce counters", () => {
+  it("exposes the intent nonce and both backup nonce counters", () => {
     const names = (SUBSCRIPTION_MANAGER_ABI as readonly AbiFn[]).map(
       (e) => e.name,
     );

@@ -396,7 +396,7 @@ export const SUBSCRIPTION_MANAGER_ABI = [
     outputs: [{ name: "", type: "address[]" }],
   },
   {
-    // SubscriptionIntent / SubscriptionIntentDiscount nonces only.
+    // A fresh nonce, not a counter: any unused value is accepted.
     name: "getIntentNonce",
     type: "function",
     stateMutability: "view",
@@ -404,8 +404,8 @@ export const SUBSCRIPTION_MANAGER_ABI = [
     outputs: [{ name: "", type: "uint256" }],
   },
   {
-    // BackupPayerAuth nonces are a SEPARATE counter from getIntentNonce.
-    // Signing a BackupPayerAuth with an intent nonce yields a digest the
+    // BackupPayerAuth nonces are a counter, unlike intent nonces. Signing a
+    // BackupPayerAuth with an intent nonce yields a digest the
     // contract cannot verify ("Bad subscriber auth").
     name: "getBackupAuthNonce",
     type: "function",
@@ -414,13 +414,34 @@ export const SUBSCRIPTION_MANAGER_ABI = [
     outputs: [{ name: "", type: "uint256" }],
   },
   {
-    // BackupPayerConsent nonces — a third, independent counter, keyed by the
+    // BackupPayerConsent nonces — a second, independent counter, keyed by the
     // backup wallet rather than the subscriber.
     name: "getBackupConsentNonce",
     type: "function",
     stateMutability: "view",
     inputs: [{ name: "backup", type: "address" }],
     outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    // The chain's own view of a subscription. `status` is an
+    // ON_CHAIN_SUBSCRIPTION_STATUS value.
+    name: "subscriptions",
+    type: "function",
+    stateMutability: "view",
+    inputs: [{ name: "", type: "uint256" }],
+    outputs: [
+      { name: "subscriber", type: "address" },
+      { name: "merchant", type: "address" },
+      { name: "token", type: "address" },
+      { name: "amount", type: "uint256" },
+      { name: "interval", type: "uint256" },
+      { name: "nextChargeDate", type: "uint256" },
+      { name: "productId", type: "bytes32" },
+      { name: "customerId", type: "bytes32" },
+      { name: "createdAt", type: "uint256" },
+      { name: "status", type: "uint8" },
+      { name: "totalCharged", type: "uint256" },
+    ],
   },
   {
     name: "cancelSubscription",
@@ -448,6 +469,26 @@ export const SUBSCRIPTION_MANAGER_ABI = [
       { name: "merchant", type: "address" },
     ],
     outputs: [],
+  },
+] as const;
+
+// Permit2's stored allowance. Its `nonce` is the one the buyer's next
+// PermitSingle for the same token and spender must carry.
+export const PERMIT2_ALLOWANCE_ABI = [
+  {
+    name: "allowance",
+    type: "function",
+    stateMutability: "view",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+      { name: "spender", type: "address" },
+    ],
+    outputs: [
+      { name: "amount", type: "uint160" },
+      { name: "expiration", type: "uint48" },
+      { name: "nonce", type: "uint48" },
+    ],
   },
 ] as const;
 

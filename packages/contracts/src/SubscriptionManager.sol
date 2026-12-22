@@ -7,8 +7,7 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
-import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "./IntentNonces.sol";
 import "./interfaces/IPermit2.sol";
 
 /// @title SubscriptionManager
@@ -17,13 +16,13 @@ import "./interfaces/IPermit2.sol";
 ///         automatic past-due handling, and subscriber wallet migration.
 /// @dev Like PaymentVault, this contract never holds token balances — all
 ///      transfers are direct buyer-to-merchant via safeTransferFrom.
-contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 {
+contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, IntentNonces {
     using SafeERC20 for IERC20;
 
     // ---- EIP-712 SubscriptionIntent ----
     // Binds the subscriber's signature to the exact merchant/token/amount/interval/
     // etc. so a compromised relayer cannot redirect a signed permit to a different
-    // subscription merchant. nonce is per-buyer and strictly increments.
+    // subscription merchant. The nonce is single-use, see IntentNonces.
     //
     // `maxFeeBps` is the highest platform fee the subscriber agreed to. It is
     // stored per subscription and clamps the fee on every future charge, so an
@@ -78,8 +77,6 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         uint256 discountCyclesRemaining;
     }
 
-    mapping(address => uint256) public intentNonces;
-
     /// @dev `None` MUST stay the zero value. Any unwritten `subscriptions[id]`
     /// slot decodes as `status = None`, so a nonexistent id can never pass an
     /// `== Status.Active` check (SC-05).
@@ -112,6 +109,19 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     address public relayer;
     bool public gaslessPaused;
 
+    /// @notice May charge due subscriptions and nothing else, so the process
+    ///         that renews subscriptions does not need the relayer key.
+    address public keeper;
+
+    /// @notice How many subscriptions the relayer may cancel per UTC day.
+    ///         Bounds what a stolen relayer key can end before the owner reacts.
+    ///         Zero stops relayer cancels; subscribers and merchants can always
+    ///         cancel themselves.
+    uint256 public relayerCancelLimit = 100;
+
+    /// @notice Relayer cancels so far, by UTC day (`block.timestamp / 1 days`).
+    mapping(uint256 day => uint256 count) public relayerCancels;
+
     /// @dev New in the discount release. Appended at the end so existing
     /// storage slots are untouched — a redeploy gets the same layout for
     /// everything that was there before.
@@ -142,14 +152,10 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     /// (subscriptionId, backup). Zero means "not an authorized backup".
     mapping(uint256 => mapping(address => uint256)) public backupPayerMaxAmount;
 
-    /// @dev Nonce counter for BackupPayerConsent signatures. Kept separate from
-    /// `intentNonces` so consenting to be someone's backup does not invalidate
-    /// the backup wallet's own outstanding subscription intents.
+    /// @dev Nonce counter for BackupPayerConsent signatures.
     mapping(address => uint256) public backupConsentNonces;
 
-    /// @dev Nonce counter for BackupPayerAuth signatures, separate from
-    /// `intentNonces` for the same reason (SC-10): authorizing a backup payer
-    /// must not silently void the subscriber's pending checkout intent.
+    /// @dev Nonce counter for BackupPayerAuth signatures.
     mapping(address => uint256) public backupAuthNonces;
 
     event SubscriptionCreated(uint256 indexed subscriptionId, address indexed subscriber, address indexed merchant, address token, uint256 amount, uint256 interval, bytes32 productId, bytes32 customerId);
@@ -162,6 +168,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     /// correct (SC-11); this event exposes the actual funding wallet.
     event SubscriptionPaymentFunded(uint256 indexed subscriptionId, address indexed payer, uint256 amount);
     event SubscriptionPastDue(uint256 indexed subscriptionId, address indexed subscriber, address indexed merchant);
+    /// @dev A charge of a past-due subscription went through.
+    event SubscriptionReactivated(uint256 indexed subscriptionId);
     event SubscriptionCancelled(uint256 indexed subscriptionId);
     event SubscriptionWalletUpdateRequested(uint256 indexed subscriptionId, address indexed oldSubscriber, address indexed newSubscriber);
     event SubscriptionWalletUpdated(uint256 indexed subscriptionId, address indexed oldSubscriber, address indexed newSubscriber);
@@ -169,6 +177,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     event PlatformFeeUpdated(uint256 oldFee, uint256 newFee);
     event PlatformWalletUpdated(address oldWallet, address newWallet);
     event RelayerUpdated(address indexed oldRelayer, address indexed newRelayer);
+    event KeeperUpdated(address indexed oldKeeper, address indexed newKeeper);
+    event RelayerCancelLimitUpdated(uint256 oldLimit, uint256 newLimit);
     event GaslessPausedUpdated(bool paused);
     event SubscriptionBackupPayerAdded(uint256 indexed subscriptionId, address indexed backup, uint256 maxAmount);
     event SubscriptionBackupPayerRemoved(uint256 indexed subscriptionId, address indexed backup);
@@ -189,11 +199,6 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     /// @notice EIP-712 domain separator — exposed for off-chain signers.
     function domainSeparator() external view returns (bytes32) {
         return _domainSeparatorV4();
-    }
-
-    /// @notice Current subscription-intent nonce for a buyer.
-    function getIntentNonce(address buyer) external view returns (uint256) {
-        return intentNonces[buyer];
     }
 
     /// @notice Current BackupPayerConsent nonce for a wallet.
@@ -262,14 +267,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         bytes calldata intentSignature
     ) internal {
         _checkSignedTerms(p.deadline, p.maxFeeBps);
-        _consumeIntent(p.buyer, _hashSubIntent(p, intentNonces[p.buyer]), intentSignature);
-    }
-
-    /// @dev Requires that `buyer` signed `structHash`, then moves the counter on.
-    function _consumeIntent(address buyer, bytes32 structHash, bytes calldata signature) internal {
-        address recovered = ECDSA.recover(_hashTypedDataV4(structHash), signature);
-        require(recovered == buyer, "Invalid intent signature");
-        unchecked { intentNonces[buyer]++; }
+        uint256 nonce = _intentNonce(intentSignature);
+        _consumeIntent(p.buyer, nonce, _hashSubIntent(p, nonce), intentSignature);
     }
 
     /// @dev Checked wherever an intent is consumed, so an entry point cannot
@@ -384,7 +383,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     ///         EIP-712 SubscriptionIntent signature. The permit value is typically
     ///         amount * N to cover many billing cycles without re-signing.
     /// @param p Struct with token, buyer, merchant, amount, interval, permit components
-    /// @param intentSignature EIP-712 SubscriptionIntent signature from the buyer
+    /// @param intentSignature EIP-712 SubscriptionIntent signature from the
+    ///        buyer, followed by its nonce (see IntentNonces)
     /// @return Subscription ID
     function createSubscriptionWithPermit(
         CreateSubPermitParams calldata p,
@@ -503,7 +503,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         require(p.discountCycles > 0, "Zero discount cycles");
 
         _checkSignedTerms(p.deadline, p.maxFeeBps);
-        _consumeIntent(p.buyer, _hashDiscountIntent(p, intentNonces[p.buyer]), intentSignature);
+        uint256 nonce = _intentNonce(intentSignature);
+        _consumeIntent(p.buyer, nonce, _hashDiscountIntent(p, nonce), intentSignature);
 
         // A failed permit is handled as in createSubscriptionWithPermit.
         // slither-disable-next-line unused-return
@@ -555,7 +556,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     /// @param p                 Packed subscription params
     /// @param permit2Permit     Permit2 PermitSingle (spender must be this contract)
     /// @param permit2Signature  Buyer's Permit2 signature
-    /// @param intentSignature   EIP-712 SubscriptionIntent signature
+    /// @param intentSignature   EIP-712 SubscriptionIntent signature, followed
+    ///                          by its nonce (see IntentNonces)
     function createSubscriptionWithPermit2(
         CreateSubPermit2Params calldata p,
         IPermit2.PermitSingle calldata permit2Permit,
@@ -594,9 +596,18 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         );
         _consumeSubscriptionIntent(terms, intentSignature);
 
-        // Grant Permit2 allowance from buyer to this contract. Permit2 verifies
-        // the signature over its own EIP-712 domain and reverts on failure.
-        PERMIT2.permit(p.buyer, permit2Permit, permit2Signature);
+        // Permit2.permit is public, so anyone can submit the buyer's signature
+        // first and use up its nonce. Then the allowance is already stored, and
+        // it has to pass the same checks as the permit itself.
+        try PERMIT2.permit(p.buyer, permit2Permit, permit2Signature) {} catch {
+            // slither-disable-next-line unused-return -- the nonce does not matter here
+            (uint160 allowed, uint48 expiration,) =
+                PERMIT2.allowance(p.buyer, p.token, address(this));
+            require(
+                allowed >= p.amount && uint256(expiration) >= block.timestamp + p.interval,
+                "Permit2 permit failed"
+            );
+        }
 
         uint256 subId = _storeSubscription(terms);
         isPermit2Subscription[subId] = true;
@@ -637,16 +648,24 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     {
         if (amount == 0 || amount > type(uint160).max) return false;
         Subscription storage sub = subscriptions[subscriptionId];
-        (uint160 allowed, uint48 expiration, ) =
+        // slither-disable-next-line unused-return -- the nonce does not matter here
+        (uint160 allowed, uint48 expiration,) =
             PERMIT2.allowance(sub.subscriber, sub.token, address(this));
         if (uint256(expiration) < block.timestamp) return false;
         if (uint256(allowed) < amount) return false;
-        if (IERC20(sub.token).balanceOf(sub.subscriber) < amount) return false;
-        return true;
+        // Permit2 itself pulls with the token's own allowance. Revoking that is
+        // the usual way to switch Permit2 off.
+        IERC20 token = IERC20(sub.token);
+        return token.allowance(sub.subscriber, address(PERMIT2)) >= amount
+            && token.balanceOf(sub.subscriber) >= amount;
     }
 
     /// @notice Charge a subscription that is due. Callable by subscriber, merchant,
-    ///         or relayer.
+    ///         relayer or keeper. Once it is past due, only relayer and keeper can
+    ///         charge it; a charge that goes through makes it active again.
+    ///
+    ///         Each charge pays for one interval. Intervals that passed without a
+    ///         charge are waived: they can never be collected later.
     ///
     /// @dev Strict checks-effects-interactions: payability is decided with view
     ///      calls only, then every state write happens, then the transfers.
@@ -655,11 +674,13 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     ///
     ///      1. **Pre-checkable failures flip the subscription to PastDue and
     ///         return normally** — insufficient balance, insufficient ERC-20 or
-    ///         Permit2 allowance, an expired Permit2 allowance, and a charge
+    ///         Permit2 allowance, an expired Permit2 allowance, a revoked token
+    ///         approval to Permit2, and a charge
     ///         amount that rounds to nothing. `_selectPayer` / `_permit2CanPay`
     ///         detect all of these before any transfer is attempted, so the
     ///         keeper sees a successful transaction and a `SubscriptionPastDue`
-    ///         event.
+    ///         event. The event marks the change: a retry that fails again leaves
+    ///         the subscription PastDue and emits nothing.
     ///
     ///      2. **Token-level failures revert the whole transaction.** Once
     ///         payability is established the settlement legs are called without
@@ -678,13 +699,15 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     function chargeSubscription(uint256 subscriptionId) external nonReentrant whenNotPaused {
         _requireExists(subscriptionId);
         Subscription storage sub = subscriptions[subscriptionId];
+        bool operator = msg.sender == relayer || msg.sender == keeper;
         require(
             msg.sender == sub.subscriber ||
             msg.sender == sub.merchant ||
-            msg.sender == relayer,
+            operator,
             "Not authorized to charge"
         );
-        require(sub.status == Status.Active, "Not active");
+        bool pastDue = sub.status == Status.PastDue;
+        require(sub.status == Status.Active || (pastDue && operator), "Not active");
         require(block.timestamp >= sub.nextChargeDate, "Not due yet");
 
         // ---- checks ----
@@ -693,7 +716,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         bool viaPermit2 = isPermit2Subscription[subscriptionId];
         uint256 amount = _previewChargeAmount(subscriptionId);
         uint256 fee = _feeFor(subscriptionId, amount);
-        address payer;
+        address payer = address(0);
         if (amount > 0 && amount - fee > 0) {
             payer = viaPermit2
                 ? (_permit2CanPay(subscriptionId, amount) ? sub.subscriber : address(0))
@@ -701,14 +724,21 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         }
 
         if (payer == address(0)) {
-            sub.status = Status.PastDue;
-            emit SubscriptionPastDue(subscriptionId, sub.subscriber, sub.merchant);
+            if (!pastDue) {
+                sub.status = Status.PastDue;
+                emit SubscriptionPastDue(subscriptionId, sub.subscriber, sub.merchant);
+            }
             return;
         }
 
         // ---- effects ----
-        require(sub.nextChargeDate <= type(uint256).max - sub.interval, "Interval overflow");
-        sub.nextChargeDate = sub.nextChargeDate + sub.interval;
+        uint256 next = sub.nextChargeDate + sub.interval;
+        // `<=`: a date equal to now would allow a second charge in this block.
+        sub.nextChargeDate = next <= block.timestamp ? block.timestamp + sub.interval : next;
+        if (pastDue) {
+            sub.status = Status.Active;
+            emit SubscriptionReactivated(subscriptionId);
+        }
         _bookCharge(subscriptionId, sub, amount, fee);
         if (payer != sub.subscriber) {
             emit SubscriptionPaymentFunded(subscriptionId, payer, amount);
@@ -772,28 +802,40 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         _cancel(subscriptionId);
     }
 
-    /// @notice Gasless cancellation on behalf of a subscriber. Relayer-only.
+    /// @notice Gasless cancellation on behalf of a subscriber. Relayer-only,
+    ///         at most `relayerCancelLimit` per day.
     function cancelSubscriptionByRelayerForSubscriber(
         uint256 subscriptionId,
         address subscriber
     ) external nonReentrant {
-        require(msg.sender == relayer, "Only relayer");
+        _countRelayerCancel();
         _requireExists(subscriptionId);
         require(subscriber != address(0), "Invalid subscriber");
         require(subscriptions[subscriptionId].subscriber == subscriber, "Not the subscriber");
         _cancel(subscriptionId);
     }
 
-    /// @notice Gasless cancellation on behalf of a merchant. Relayer-only.
+    /// @notice Gasless cancellation on behalf of a merchant. Relayer-only, at
+    ///         most `relayerCancelLimit` per day.
     function cancelSubscriptionByRelayerForMerchant(
         uint256 subscriptionId,
         address merchant
     ) external nonReentrant {
-        require(msg.sender == relayer, "Only relayer");
+        _countRelayerCancel();
         _requireExists(subscriptionId);
         require(merchant != address(0), "Invalid merchant");
         require(subscriptions[subscriptionId].merchant == merchant, "Not the merchant");
         _cancel(subscriptionId);
+    }
+
+    /// @dev The contract cannot see whether a relayed cancel was asked for, so
+    /// the damage of a stolen relayer key is capped instead.
+    function _countRelayerCancel() internal {
+        require(msg.sender == relayer, "Only relayer");
+        require(
+            ++relayerCancels[block.timestamp / 1 days] <= relayerCancelLimit,
+            "Relayer cancel limit"
+        );
     }
 
     function _isLive(Subscription storage sub) internal view returns (bool) {
@@ -815,7 +857,7 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         Subscription storage sub = subscriptions[subscriptionId];
         require(msg.sender == sub.subscriber, "Not subscriber");
         require(newSubscriber != address(0), "Invalid address");
-        require(sub.status == Status.Active, "Not active");
+        require(_isLive(sub), "Not active");
 
         pendingWalletUpdates[subscriptionId] = newSubscriber;
         emit SubscriptionWalletUpdateRequested(subscriptionId, sub.subscriber, newSubscriber);
@@ -825,11 +867,8 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
     function acceptSubscriptionWalletUpdate(uint256 subscriptionId) external nonReentrant {
         require(pendingWalletUpdates[subscriptionId] == msg.sender, "Not pending for caller");
 
+        // Cancelling clears the request, so the subscription is still live here.
         Subscription storage sub = subscriptions[subscriptionId];
-        if (sub.status != Status.Active) {
-            delete pendingWalletUpdates[subscriptionId];
-            revert("Subscription no longer active");
-        }
 
         // A Permit2 allowance is keyed on the old owner inside Permit2 and
         // cannot be re-granted from here, so migration would silently guarantee
@@ -883,6 +922,21 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         address old = relayer;
         relayer = _relayer;
         emit RelayerUpdated(old, _relayer);
+    }
+
+    /// @notice Set the address that may charge due subscriptions.
+    function setKeeper(address _keeper) external onlyOwner {
+        require(_keeper != address(0), "Invalid keeper address");
+        address old = keeper;
+        keeper = _keeper;
+        emit KeeperUpdated(old, _keeper);
+    }
+
+    /// @notice Set how many subscriptions the relayer may cancel per UTC day.
+    function setRelayerCancelLimit(uint256 limit) external onlyOwner {
+        uint256 old = relayerCancelLimit;
+        relayerCancelLimit = limit;
+        emit RelayerCancelLimitUpdated(old, limit);
     }
 
     /// @notice Toggle gasless paths without pausing the entire contract.
@@ -1089,9 +1143,10 @@ contract SubscriptionManager is Ownable2Step, ReentrancyGuard, Pausable, EIP712 
         _requireExists(p.subscriptionId);
 
         Subscription storage sub = subscriptions[p.subscriptionId];
-        // PastDue subscriptions can never be charged, so a backup added to one
-        // would do nothing but burn a nonce (SC-17).
-        require(sub.status == Status.Active, "Not active");
+        // A past-due subscription can recover, and a backup payer is one way to.
+        require(_isLive(sub), "Not active");
+        // Permit2 charges only ever pull from the subscriber.
+        require(!isPermit2Subscription[p.subscriptionId], "Backup unsupported for Permit2 subs");
         require(
             p.backup != address(0) && p.backup != sub.subscriber,
             "Invalid backup"
