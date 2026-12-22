@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   }
 
   // A retry carries the same id: do the work once.
-  if (!(await events.isNew(event.id))) return new Response("ok");
+  if (await events.isHandled(event.id)) return new Response("ok");
 
   switch (event.event) {
     case "payment.confirmed":
@@ -25,8 +25,11 @@ export async function POST(request: Request) {
       await access.grant(event.data.customerId);
       break;
     case "subscription.cancelled":
-      await access.end(event.data.customerId);
+      // "replaced": the customer changed plan or wallet and goes on paying.
+      if (event.data.reason !== "replaced") await access.end(event.data.customerId);
       break;
   }
+  // After the work: when it failed, Paylix has to send the event again.
+  await events.markHandled(event.id);
   return new Response("ok");
 }

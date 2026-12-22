@@ -20,8 +20,8 @@ export const access = {
 };
 
 export const events = {
-  /** Saves the id; false when it was there already. */
-  async isNew(_eventId: string): Promise<boolean> {
-    return true;
+  async isHandled(_eventId: string): Promise<boolean> {
+    return false;
   },
+  async markHandled(_eventId: string): Promise<void> {},
 };

@@ -21,8 +21,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).end("Invalid signature");
   }
 
-  if (event.event === "payment.confirmed" && (await events.isNew(event.id))) {
+  if (event.event === "payment.confirmed" && !(await events.isHandled(event.id))) {
     await orders.markPaid(event.data.metadata.orderId, event.data.paymentId);
+    await events.markHandled(event.id);
   }
   return res.status(200).end("ok");
 }

@@ -22,8 +22,9 @@ app.post("/webhooks/paylix", express.raw({ type: "application/json" }), async (r
     if (!(err instanceof WebhookVerificationError)) throw err;
     return res.status(400).send("Invalid signature");
   }
-  if (event.event === "payment.confirmed" && (await events.isNew(event.id))) {
+  if (event.event === "payment.confirmed" && !(await events.isHandled(event.id))) {
     await orders.markPaid(event.data.metadata.orderId, event.data.paymentId);
+    await events.markHandled(event.id);
   }
   res.send("ok");
 });

@@ -32,6 +32,7 @@ export default function Page() {
           "`metadata` is what you gave to the checkout.",
           "`interval` is in seconds: 2592000 is 30 days.",
           "Fields without a value are null.",
+          "`reason` of `subscription.cancelled` is `requested`, `scheduled`, `past_due_dunning`, `gift_expired`, `cancelled_on_chain` or `replaced`. With `replaced` the customer goes on in a [new subscription](/plan-changes).",
         ]}
       />
       <SectionHeading>Events</SectionHeading>

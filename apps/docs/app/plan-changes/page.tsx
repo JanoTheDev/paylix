@@ -22,6 +22,7 @@ export default function Page() {
           "They sign the new subscription. It starts at the next period, so no period is paid twice and nothing is paid now.",
           "The old subscription is cancelled on chain in the same step.",
           "You get `subscription.changed` with the new `subscriptionId` and the `previousSubscriptionId`. Move your own record to the new id.",
+          "The old subscription also sends `subscription.cancelled`, with reason `replaced`. Do not end the customer's access on that one.",
         ]}
       />
       <P>

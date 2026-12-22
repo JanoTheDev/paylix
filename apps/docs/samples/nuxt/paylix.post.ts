@@ -15,8 +15,9 @@ export default defineEventHandler(async (h3Event) => {
     throw createError({ statusCode: 400, message: "Invalid signature" });
   }
 
-  if (event.event === "payment.confirmed" && (await events.isNew(event.id))) {
+  if (event.event === "payment.confirmed" && !(await events.isHandled(event.id))) {
     await orders.markPaid(event.data.metadata.orderId, event.data.paymentId);
+    await events.markHandled(event.id);
   }
   return "ok";
 });

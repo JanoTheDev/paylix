@@ -32,6 +32,7 @@ PAYLIX_WEBHOOK_SECRET=whsec_...        # of the live endpoint`}</CodeBlock>
           "The customer id comes from the session on your server.",
           "Orders are fulfilled by the webhook, not by the success page.",
           "The webhook checks the signature and does its work once per event id.",
+          "Your live server skips events with `livemode` false. **Send test** sends those to a live endpoint too.",
           "A failed call to Paylix shows the buyer a message and gives you a line in the log with `code` and `requestId`.",
           "If you give prices by network and token, they name the live network, such as `base` for `base-sepolia`.",
         ]}
