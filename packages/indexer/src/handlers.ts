@@ -896,7 +896,12 @@ async function retireUnpaid(
     .returning({ id: subscriptions.id });
   const [old] = await tx
     .update(subscriptions)
-    .set({ cancelRequestedAt: new Date() })
+    .set({
+      cancelRequestedAt: new Date(),
+      // The relay kept the keeper away until this payment landed. A charge that
+      // was sent keeps its lease.
+      chargeLeaseUntil: sql`case when ${subscriptions.lastChargeTxHash} is null then null else ${subscriptions.chargeLeaseUntil} end`,
+    })
     .where(and(same, eq(subscriptions.status, "past_due")))
     .returning({ id: subscriptions.id });
   return old?.id ?? trial?.id ?? null;

@@ -840,6 +840,29 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect(cancelled?.data.reason).toBe("replaced");
     });
 
+    it("lets the old one be cancelled at once, unless a charge was sent for it", async () => {
+      const lease = new Date(Date.now() + 600_000);
+      for (const [lastChargeTxHash, left] of [
+        [null, null],
+        [hex(32), lease],
+      ] as const) {
+        const old = await makeSubscription(team, {
+          status: "past_due",
+          chargeLeaseUntil: lease,
+          lastChargeTxHash,
+        });
+        const session = await makeSession(team, {
+          type: "subscription",
+          customerId: old.externalCustomerId,
+          replacesSubscriptionId: old.id,
+        });
+        await handleEvent(creationFor(session));
+        const after = await reloadSubscription(old.id);
+        expect(after.cancelRequestedAt).toBeInstanceOf(Date);
+        expect(after.chargeLeaseUntil).toEqual(left);
+      }
+    });
+
     it("never reaches into another team", async () => {
       const foreign = await makeSubscription(await makeTeam(), { status: "past_due" });
       const session = await makeSession(team, {
