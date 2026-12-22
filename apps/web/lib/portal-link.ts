@@ -62,7 +62,7 @@ export async function mailPortalLinks(who: { customerId: string } | { email: str
     const links = found.map(({ id, shop }) => ({ shop, url: portalUrl(id) }));
     const result = await sendMail({
       to,
-      from: process.env.MAIL_FROM || "Paylix <noreply@paylix.dev>",
+      from: process.env.MAIL_FROM || process.env.INVOICE_FROM_EMAIL || "Paylix <noreply@paylix.dev>",
       subject: `Your sign-in link for ${links.length === 1 ? links[0].shop : "your subscriptions"}`,
       html: renderString(
         page(links.length),
