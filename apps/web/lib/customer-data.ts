@@ -261,6 +261,11 @@ export async function eraseCustomer({ id }: Customer): Promise<{
       .update(paymentRequests)
       .set({ recipientName: null, recipientEmail: null })
       .where(eq(paymentRequests.customerId, id));
+    // Nobody is left to pay an open one, and paying would write a new customer.
+    await tx
+      .update(paymentRequests)
+      .set({ status: "void", voidedAt: new Date() })
+      .where(and(eq(paymentRequests.customerId, id), eq(paymentRequests.status, "open")));
     await tx
       .update(subscriptions)
       .set({ pendingPermitSignature: null })

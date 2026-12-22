@@ -13,24 +13,41 @@ const line = z.object({
   unitAmount: baseUnits,
 });
 
+/** What can still be changed while the bill is open. */
+const editable = {
+  recipientName: z.string().trim().max(200).optional(),
+  recipientEmail: z.string().trim().email().max(254).optional(),
+  taxRateBps: z.number().int().min(0).max(10000).optional(),
+  taxLabel: z.string().max(64).optional(),
+  note: z.string().max(2000).optional(),
+  dueAt: dateSchema.optional(),
+  remindersEnabled: z.boolean().optional(),
+};
+
 export const createPaymentRequestSchema = z
   .object({
     customerId: z.string().min(1).optional(),
-    recipientName: z.string().trim().max(200).optional(),
-    recipientEmail: z.string().trim().email().max(254).optional(),
+    ...editable,
     lines: z.array(line).min(1).max(50),
     networkKey: z.string().min(1),
     tokenSymbol: z.string().min(1),
-    taxRateBps: z.number().int().min(0).max(10000).optional(),
-    taxLabel: z.string().max(64).optional(),
-    note: z.string().max(2000).optional(),
-    dueAt: dateSchema.optional(),
-    remindersEnabled: z.boolean().optional(),
     sendEmail: z.boolean().optional(),
   })
   .refine((d) => !!d.customerId || !!d.recipientEmail, {
     message: "customerId or recipientEmail is required",
   });
+
+/** The dashboard's edit. Null empties a field; one left out stays as it is. */
+export const updatePaymentRequestSchema = z.object({
+  recipientName: editable.recipientName.nullable(),
+  recipientEmail: editable.recipientEmail.nullable(),
+  taxRateBps: editable.taxRateBps.nullable(),
+  taxLabel: editable.taxLabel.nullable(),
+  note: editable.note.nullable(),
+  dueAt: editable.dueAt.nullable(),
+  remindersEnabled: editable.remindersEnabled,
+  lines: z.array(line).min(1).max(50).optional(),
+});
 
 export const paymentRequestSchema = z.object({
   id: uuidSchema,
