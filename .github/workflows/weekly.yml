@@ -21,7 +21,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
-      - run: pnpm audit --audit-level high
+      - name: Nothing high or critical, but for what has no fix yet
+        # toml, bigint-buffer: only in the unfinished Solana packages, which no
+        # server runs. zod: old copies inside the wallet packages, in the
+        # buyer's own browser. Take a line out when its package has a fix.
+        env:
+          KNOWN: >-
+            GHSA-82x6-q7mm-w9cf GHSA-v5mp-jgw5-2x6j GHSA-4qx8-w7c3-pj3p
+            GHSA-9j65-hcg3-gc64 GHSA-9qmh-m7c6-f92p GHSA-h895-cgqg-jf52
+            GHSA-3gc7-fjrx-p6mg
+            GHSA-mrhx-c7xc-m3w5
+        run: |
+          pnpm audit --json > audit.json || true # 1 when it finds anything
+          jq -r '.advisories[] | select(.severity == "high" or .severity == "critical")
+            | select(.github_advisory_id as $id | env.KNOWN | split(" ") | index($id) | not)
+            | "\(.severity) \(.module_name): \(.title) \(.url)"' audit.json > new.txt
+          cat new.txt
+          [ ! -s new.txt ]
 
   fork:
     name: Contracts against the real Base
@@ -34,8 +50,8 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@c7450ba673e133f5ee30098b3b54f444d3a2ca2d # v1.8.0
         with:
           version: v1.5.1
-      # Only reads. Sends nothing.
-      - run: forge test --match-path 'test/mainnet-fork/*' --fork-url "$FORK_RPC_URL"
+      # Only reads. Sends nothing. Without FORK_RPC_URL the test skips itself.
+      - run: forge test --match-path 'test/mainnet-fork/*'
         working-directory: packages/contracts
         env:
           FORK_RPC_URL: https://mainnet.base.org

@@ -282,7 +282,7 @@ docker compose build
 docker compose stop web indexer
 ```
 
-Back up now, as above but without the `uploads` line if `web` is stopped for long. Then:
+Back up now, as above; it works with `web` stopped. Then:
 
 ```bash
 docker compose up -d
