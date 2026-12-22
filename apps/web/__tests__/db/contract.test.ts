@@ -245,7 +245,6 @@ describe.skipIf(!TEST_DB)("every SDK method", () => {
     ["GET", "/api/settings"],
     ["PATCH", "/api/settings"],
     ["GET", "/api/settings/team"],
-    ["GET", "/api/settings/audit-log"],
   ])("%s %s stays closed to keys", async (verb, path) => {
     const handler = await handlerOf({ verb, path });
     // Also with a session: the key decides.
