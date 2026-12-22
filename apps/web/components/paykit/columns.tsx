@@ -127,8 +127,7 @@ export const col = {
 
   /**
    * `networkKeyField` points at the row field holding the chain the address
-   * lives on, so the explorer link resolves per-row instead of on whatever
-   * chain the deployment defaults to.
+   * lives on. Without it the address is plain text.
    */
   address<T>(
     key: keyof T,
@@ -153,6 +152,7 @@ export const col = {
     };
   },
 
+  /** `networkKeyField` as for `address`: no network, no explorer link. */
   hash<T>(
     key: keyof T,
     header: string,
@@ -201,6 +201,7 @@ export const col = {
   }): ColumnDef<T, unknown> {
     return {
       id: "customer",
+      accessorFn: (row) => row[opts.emailKey] ?? row[opts.walletKey],
       header: opts.header ?? "Customer",
       cell: ({ row }) => {
         const email = row.original[opts.emailKey] as

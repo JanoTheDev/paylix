@@ -1,16 +1,11 @@
 import { cn } from "@/lib/utils";
-import { truncateAddress, explorerUrl } from "@/lib/format";
-import { networkExplorerUrl } from "./explorer";
+import { explorerUrl, truncateAddress } from "@/lib/format";
 
 interface AddressTextProps {
   address: string;
   link?: boolean;
-  /**
-   * Network the address lives on. Required for the link to resolve to the
-   * right block explorer — without it we fall back to the deployment-wide
-   * default.
-   */
-  networkKey?: string;
+  /** Network the address is on. Without a known one there is no link. */
+  networkKey?: string | null;
   className?: string;
 }
 
@@ -20,26 +15,28 @@ export function AddressText({
   networkKey,
   className,
 }: AddressTextProps) {
-  const label = truncateAddress(address);
+  const href = link ? explorerUrl(networkKey, "address", address) : null;
   const cls = cn(
     "font-mono tabular-nums text-foreground-muted",
-    link && "transition-colors hover:text-primary",
+    href && "transition-colors hover:text-primary",
     className,
   );
-  if (link) {
+  if (href) {
     return (
       <a
-        href={
-          networkExplorerUrl("address", address, networkKey) ??
-          explorerUrl("address", address)
-        }
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
+        title={address}
         className={cls}
       >
-        {label}
+        {truncateAddress(address)}
       </a>
     );
   }
-  return <span className={cls}>{label}</span>;
+  return (
+    <span title={address} className={cls}>
+      {truncateAddress(address)}
+    </span>
+  );
 }

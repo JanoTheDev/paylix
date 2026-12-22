@@ -1,16 +1,11 @@
 import { cn } from "@/lib/utils";
-import { truncateHash, explorerUrl } from "@/lib/format";
-import { networkExplorerUrl } from "./explorer";
+import { explorerUrl, truncateHash } from "@/lib/format";
 
 interface HashTextProps {
   hash: string;
   link?: "tx" | "none";
-  /**
-   * Network the transaction landed on (e.g. `base`, `arbitrum-sepolia`).
-   * Required for the link to resolve to the right block explorer — without
-   * it we fall back to the deployment-wide default.
-   */
-  networkKey?: string;
+  /** Network the transaction is on. Without a known one there is no link. */
+  networkKey?: string | null;
   className?: string;
 }
 
@@ -20,23 +15,28 @@ export function HashText({
   networkKey,
   className,
 }: HashTextProps) {
-  const label = truncateHash(hash);
+  const href = link === "tx" ? explorerUrl(networkKey, "tx", hash) : null;
   const cls = cn(
     "font-mono tabular-nums text-foreground-muted",
-    link === "tx" && "transition-colors hover:text-primary",
+    href && "transition-colors hover:text-primary",
     className,
   );
-  if (link === "tx") {
+  if (href) {
     return (
       <a
-        href={networkExplorerUrl("tx", hash, networkKey) ?? explorerUrl("tx", hash)}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
+        title={hash}
         className={cls}
       >
-        {label}
+        {truncateHash(hash)}
       </a>
     );
   }
-  return <span className={cls}>{label}</span>;
+  return (
+    <span title={hash} className={cls}>
+      {truncateHash(hash)}
+    </span>
+  );
 }

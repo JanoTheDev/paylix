@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import {
   formatAmount,
   formatDate,
@@ -18,22 +18,33 @@ describe("formatAmount", () => {
   it("handles negative values", () => {
     expect(formatAmount(-500)).toBe("-$5.00");
   });
-});
-
-describe("formatDate", () => {
-  it("returns month day, year", () => {
-    const d = new Date("2026-04-10T12:00:00Z");
-    expect(formatDate(d)).toMatch(/Apr 10, 2026/);
+  it("formats a token's smallest units without losing digits", () => {
+    const usdc = { decimals: 6, symbol: "USDC" };
+    expect(formatAmount(1_234_500_000n, usdc)).toBe("1,234.50 USDC");
+    expect(formatAmount(0n, usdc)).toBe("0.00 USDC");
+    expect(formatAmount("-1", usdc)).toBe("-0.000001 USDC");
+    expect(
+      formatAmount("1234567000000000000000001", { decimals: 18, symbol: "DAI" }),
+    ).toBe("1,234,567.000000000000000001 DAI");
   });
 });
 
-describe("formatDateTime", () => {
-  it("returns date with time", () => {
-    const d = new Date("2026-04-10T15:42:00Z");
-    const out = formatDateTime(d);
-    expect(out).toMatch(/Apr 10, 2026/);
-    expect(out).toMatch(/:/);
+describe("dates", () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   });
+  it.each(["UTC", "America/Los_Angeles", "Pacific/Auckland"])(
+    "prints the same text when the machine is in %s",
+    (tz) => {
+      process.env.TZ = tz;
+      expect(formatDate("2026-01-01T00:30:00Z")).toBe("Jan 1, 2026");
+      expect(formatDateTime(new Date("2026-01-01T00:30:00Z"))).toBe(
+        "Jan 1, 2026, 00:30 UTC",
+      );
+    },
+  );
 });
 
 describe("truncateAddress", () => {
@@ -55,14 +66,15 @@ describe("truncateHash", () => {
 });
 
 describe("explorerUrl", () => {
-  it("builds a Base Sepolia tx url", () => {
-    expect(explorerUrl("tx", "0xabc")).toBe(
-      "https://sepolia.basescan.org/tx/0xabc",
-    );
-  });
-  it("builds a Base Sepolia address url", () => {
-    expect(explorerUrl("address", "0xabc")).toBe(
+  it("links to the explorer of the network the transaction is on", () => {
+    expect(explorerUrl("base", "tx", "0xabc")).toBe("https://basescan.org/tx/0xabc");
+    expect(explorerUrl("base-sepolia", "address", "0xabc")).toBe(
       "https://sepolia.basescan.org/address/0xabc",
     );
+  });
+  it("gives no link for an unknown network", () => {
+    expect(explorerUrl(undefined, "tx", "0xabc")).toBeNull();
+    expect(explorerUrl("bitcoin", "tx", "abc")).toBeNull();
+    expect(explorerUrl("toString", "tx", "abc")).toBeNull();
   });
 });
