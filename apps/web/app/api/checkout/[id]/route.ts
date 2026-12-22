@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { createPublicClient, http, TransactionReceiptNotFoundError } from "viem";
 import { z } from "zod";
 import {
   checkoutSessions,
@@ -14,10 +13,10 @@ import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import { priceFor } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
-import { resolveDeploymentForMode } from "@/lib/deployment";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { signPortalToken } from "@/lib/portal-tokens";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
+import { settleRelay } from "@/lib/relayer";
 import { resolveCaller } from "@/lib/require-active-org";
 import { checkoutProof, withCheckoutCookie } from "../../_shared/checkout-token";
 import { clientIpKey } from "../../_shared/client-ip";
@@ -74,25 +73,16 @@ function portalTokenFor(customerUuid: string): string | null {
 
 /**
  * Has the payment been included in a block? "Seen" is for the screen only; the
- * session completes when the indexer has confirmed it.
+ * session completes when the indexer has confirmed it. Asking also sends a
+ * payment again that the network lost, and frees the session when it failed.
  */
 async function relayState(
   session: CheckoutSession,
 ): Promise<{ seen?: true; reverted?: true }> {
   if (!session.relayTxHash || session.status === "completed") return {};
-  try {
-    const { chain, rpcUrl } = resolveDeploymentForMode(session.livemode);
-    const receipt = await createPublicClient({
-      chain,
-      transport: http(rpcUrl, { timeout: 3_000, retryCount: 0 }),
-    }).getTransactionReceipt({ hash: session.relayTxHash as `0x${string}` });
-    return receipt.status === "success" ? { seen: true } : { reverted: true };
-  } catch (err) {
-    if (!(err instanceof TransactionReceiptNotFoundError)) {
-      console.warn("[checkout] receipt lookup failed:", err);
-    }
-    return {};
-  }
+  const state = await settleRelay(session.id);
+  if (state === "confirmed") return { seen: true };
+  return state === "reverted" || state === "dropped" ? { reverted: true } : {};
 }
 
 export async function GET(

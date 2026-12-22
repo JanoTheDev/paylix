@@ -34,9 +34,11 @@ const chain = vi.hoisted(() => {
   process.env.BASE_SEPOLIA_SUBSCRIPTION_MANAGER = `0x${"22".repeat(20)}`;
   process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS = `0x${"33".repeat(20)}`;
   process.env.BETTER_AUTH_URL = "http://shop.test";
-  return { accepted: true, fee: 50n, down: false };
+  return { accepted: true, current: true, fee: 50n, down: false, relay: "none" };
 });
-// Only the two reads from the contract are replaced; the lab covers those.
+// Only what asks the chain is replaced.
+vi.mock("@/lib/contract-version", () => ({ areContractsCurrent: async () => chain.current }));
+vi.mock("@/lib/relayer", () => ({ settleRelay: async () => chain.relay }));
 vi.mock("@/lib/accepted-tokens", () => ({ isTokenAccepted: async () => chain.accepted }));
 vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
   ...(await original<object>()),
@@ -92,7 +94,7 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
   beforeEach(async () => {
     __clearAllBuckets();
     signIn(null);
-    Object.assign(chain, { accepted: true, fee: 50n, down: false });
+    Object.assign(chain, { accepted: true, current: true, relay: "none", fee: 50n, down: false });
     redirected.to = "";
     browser.clear();
     team = await makeTeam(false);
@@ -241,6 +243,14 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       expect(
         await errorOf(await call(createCheckout, { key: team.key, body: { productId: product.id } })),
       ).toEqual([400, "no_active_prices"]);
+    });
+
+    it("refuses while the contracts are older than the app", async () => {
+      chain.current = false;
+      const product = await sellable();
+      expect(
+        await errorOf(await call(createCheckout, { key: team.key, body: { productId: product.id } })),
+      ).toEqual([503, "contracts_outdated"]);
     });
 
     it("answers 503 without the RPC address when the chain is down", async () => {
@@ -627,6 +637,22 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       expect(
         (await call(readSession, { key: other.key, params: { id: session.id } })).status,
       ).toBe(404);
+    });
+
+    it.each([
+      ["confirmed", { seen: true }],
+      ["reverted", { reverted: true }],
+      ["dropped", { reverted: true }],
+      ["pending", {}],
+    ])("tells the waiting page about a payment that is %s", async (relay, shown) => {
+      const session = await open({ productId: (await sellable()).id });
+      await db
+        .update(checkoutSessions)
+        .set({ status: "relaying", relayTxHash: `0x${"cd".repeat(32)}` })
+        .where(eq(checkoutSessions.id, session.id));
+      chain.relay = relay;
+      const { seen, reverted } = await (await call(readSession, byKey(session))).json();
+      expect({ seen, reverted }).toEqual({ seen: undefined, reverted: undefined, ...shown });
     });
 
     it("says expired in every open state, but not while a payment is on its way", async () => {

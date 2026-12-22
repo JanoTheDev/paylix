@@ -23,6 +23,7 @@ vi.hoisted(() => {
 });
 
 // The two reads from the contract; the lab covers those.
+vi.mock("@/lib/contract-version", () => ({ areContractsCurrent: async () => true }));
 vi.mock("@/lib/accepted-tokens", () => ({ isTokenAccepted: async () => true }));
 vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
   ...(await original<object>()),

@@ -26,6 +26,7 @@ import {
 import { getPlatformFeeBps } from "@/app/api/_shared/platform-fee";
 import { baseUnitsPerCentFor } from "@/app/api/_shared/token-scale";
 import { isTokenAccepted } from "./accepted-tokens";
+import { areContractsCurrent } from "./contract-version";
 import { validateCoupon } from "./coupon-math";
 import { db } from "./db";
 import {
@@ -197,7 +198,8 @@ async function quoteProduct(
   }
 
   try {
-    const [prices, fee] = await Promise.all([
+    const [current, prices, fee] = await Promise.all([
+      areContractsCurrent(deployment),
       listPayablePrices(product, deployment),
       getPlatformFeeBps({
         contractAddress: contractFor(product.type, deployment),
@@ -206,6 +208,13 @@ async function quoteProduct(
         rpcUrl: deployment.rpcUrl,
       }),
     ]);
+    if (!current) {
+      return failure(
+        "contracts_outdated",
+        "Payments are not possible right now. Please contact the shop.",
+        503,
+      );
+    }
     return { ok: true, quote: { prices, merchantWallet, maxFeeBps: Number(fee) } };
   } catch (err) {
     console.error("[checkout] could not read the contract:", err);
