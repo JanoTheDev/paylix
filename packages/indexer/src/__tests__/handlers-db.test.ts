@@ -4,6 +4,7 @@ import {
   customers,
   invoices,
   merchantProfiles,
+  paymentLinks,
   paymentRequests,
   payments,
   subscriptions,
@@ -340,6 +341,8 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
         cancelledAt: expect.any(Date),
         pendingPermitSignature: null,
       });
+      const { subscriptionId } = await reloadSession(session.id);
+      expect((await reloadSubscription(subscriptionId!)).replacesSubscriptionId).toBe(trial.id);
       // Its transaction may still land; that event decides.
       expect((await reloadSubscription(sending.id)).status).toBe("trial_conversion_failed");
     });
@@ -624,5 +627,117 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
     await handleEvent(paymentFor(await makeSession(team, { customerId: "cust_back" })));
     const rows = await db.select().from(customers).where(eq(customers.organizationId, team.id));
     expect(rows).toMatchObject([{ id: deleted.id, deletedAt: null }]);
+  });
+
+  describe("an open session, whose customer id anybody can name", () => {
+    const makeLink = async () =>
+      (
+        await db
+          .insert(paymentLinks)
+          .values({ organizationId: team.id, livemode: false, productId: team.product.id, name: "L" })
+          .returning()
+      )[0].id;
+    const customerRow = async (id: string) =>
+      (await db.select().from(customers).where(eq(customers.id, id)))[0];
+
+    it("changes nothing about a customer with another wallet", async () => {
+      const [victim] = await db
+        .insert(customers)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          customerId: "cust_victim",
+          walletAddress: hex(20),
+          deletedAt: new Date(),
+        })
+        .returning();
+      const session = await makeSession(team, {
+        customerId: "cust_victim",
+        paymentLinkId: await makeLink(),
+        buyerEmail: "stranger@example.com",
+        buyerFirstName: "Stranger",
+      });
+      expect(await handleEvent(paymentFor(session))).toEqual({ done: true });
+      expect(await customerRow(victim.id)).toEqual(victim);
+      expect(await paymentsOf(team.id)).toMatchObject([{ customerId: victim.id }]);
+    });
+
+    it("still fills in the customer's own details from their own wallet", async () => {
+      const wallet = hex(20);
+      const [own] = await db
+        .insert(customers)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          customerId: "cust_own",
+          walletAddress: wallet,
+        })
+        .returning();
+      const session = await makeSession(team, {
+        customerId: "cust_own",
+        paymentLinkId: await makeLink(),
+        buyerEmail: "own@example.com",
+      });
+      await handleEvent(paymentFor(session, { payer: wallet }));
+      expect((await customerRow(own.id)).email).toBe("own@example.com");
+    });
+
+    it("does not store an address for a named customer that is new", async () => {
+      const session = await makeSession(team, {
+        customerId: "cust_new",
+        paymentLinkId: await makeLink(),
+        buyerEmail: "stranger@example.com",
+      });
+      await handleEvent(paymentFor(session));
+      const [row] = await db.select().from(customers).where(eq(customers.organizationId, team.id));
+      expect(row).toMatchObject({ customerId: "cust_new", email: null });
+    });
+
+    it("does not end the subscription of a customer with another wallet", async () => {
+      const old = await makeSubscription(team, { status: "past_due" });
+      await db
+        .update(customers)
+        .set({ walletAddress: hex(20) })
+        .where(eq(customers.id, old.customerId));
+      const session = await makeSession(team, {
+        type: "subscription",
+        customerId: old.externalCustomerId,
+        paymentLinkId: await makeLink(),
+      });
+      expect(await handleEvent(creationFor(session))).toEqual({ done: true });
+      expect((await reloadSubscription(old.id)).cancelRequestedAt).toBeNull();
+    });
+  });
+
+  describe("a checkout that replaces a subscription", () => {
+    it("ends exactly that one, also of another product, and says why", async () => {
+      const old = await makeSubscription(team, { status: "past_due", productId: team.product.id });
+      const session = await makeSession(team, {
+        type: "subscription",
+        customerId: old.externalCustomerId,
+        replacesSubscriptionId: old.id,
+      });
+      await handleEvent(creationFor(session));
+      expect((await reloadSubscription(old.id)).cancelRequestedAt).toBeInstanceOf(Date);
+      const { subscriptionId } = await reloadSession(session.id);
+      expect((await reloadSubscription(subscriptionId!)).replacesSubscriptionId).toBe(old.id);
+
+      state.mails.length = 0;
+      await handleEvent(event("SubscriptionCancelled", { subscriptionId: BigInt(old.onChainId!) }));
+      expect((await reloadSubscription(old.id)).status).toBe("cancelled");
+      expect(kinds()).toEqual([]);
+      const cancelled = (await webhooksOf(team)).find((h) => h.event === "subscription.cancelled");
+      expect(cancelled?.data.reason).toBe("replaced");
+    });
+
+    it("never reaches into another team", async () => {
+      const foreign = await makeSubscription(await makeTeam(), { status: "past_due" });
+      const session = await makeSession(team, {
+        type: "subscription",
+        replacesSubscriptionId: foreign.id,
+      });
+      expect(await handleEvent(creationFor(session))).toEqual({ done: true });
+      expect((await reloadSubscription(foreign.id)).cancelRequestedAt).toBeNull();
+    });
   });
 });

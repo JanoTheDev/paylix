@@ -13,7 +13,7 @@ import {
   subscriptions,
 } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { toCents } from "./amounts";
 import { recordAudit } from "./audit";
 import { readChainSubscription } from "./chain-subscription";
@@ -24,6 +24,7 @@ import type { ChainEvent } from "./events";
 import { sendInvoiceEmail } from "./invoices/send-email";
 import {
   findRecordedPayment,
+  isTheirSession,
   recordPaymentWithInvoice,
   taxShare,
   type Tx,
@@ -196,7 +197,11 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
     }
 
     const customer = await upsertSessionCustomer(tx, session, args.subscriber, livemode);
-    const replaced = await retireUnpaid(tx, session.productId, customer.id, livemode);
+    const replaced = session.replacesSubscriptionId
+      ? await retireUnpaid(tx, session, eq(subscriptions.id, session.replacesSubscriptionId))
+      : isTheirSession(session, customer, args.subscriber)
+        ? await retireUnpaid(tx, session, unpaidOf(session.productId, customer.id))
+        : null;
     const money = sessionMoney(session);
     const fullTaxCents = money.cents(price.fullTax);
     const recorded = await recordPaymentWithInvoice(
@@ -322,9 +327,14 @@ async function activateTrial(
     const [customer] = await tx.select().from(customers).where(eq(customers.id, trial.customerId));
     if (!customer) throw new Error(`Customer ${trial.customerId} not found`);
     const cancelled = trial.status === "cancelled";
-    const replaced = cancelled
-      ? null
-      : await retireUnpaid(tx, trial.productId, customer.id, livemode, trial.id);
+    const replaced =
+      !cancelled && isTheirSession(session, customer, args.subscriber)
+        ? await retireUnpaid(
+            tx,
+            trial,
+            and(unpaidOf(trial.productId, customer.id), ne(subscriptions.id, trial.id)),
+          )
+        : null;
 
     const { decimals } = getToken(trial.networkKey as NetworkKey, trial.tokenSymbol);
     const fullCents = toCents(args.amount, decimals);
@@ -591,6 +601,11 @@ async function onSubscriptionCancelled(
       .where(and(eq(subscriptions.id, known.id), ne(subscriptions.status, "cancelled")))
       .returning();
     if (!row) return null;
+    const [successor] = await tx
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(eq(subscriptions.replacesSubscriptionId, row.id))
+      .limit(1);
     await enqueueWebhook(tx, {
       organizationId: row.organizationId,
       livemode: row.livemode,
@@ -598,11 +613,14 @@ async function onSubscriptionCancelled(
       data: {
         ...(await about(tx, row)),
         status: "cancelled",
-        reason: "cancelled_on_chain",
+        reason: successor ? "replaced" : "cancelled_on_chain",
         currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
       },
     });
-    await sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: row.id }, tx);
+    // Who moved to another plan has not cancelled anything.
+    if (!successor) {
+      await sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: row.id }, tx);
+    }
     return row;
   });
   if (changed) {
@@ -830,24 +848,28 @@ async function subscriptionTax(tx: Tx, row: Subscription, known?: CheckoutSessio
 /**
  * A customer whose renewal or trial conversion failed may buy the same product
  * again. The old subscription must then end, or both are charged once the
- * wallet is refilled. `except` is the row that is being paid right now.
+ * wallet is refilled.
+ */
+const unpaidOf = (productId: string, customerId: string) =>
+  and(eq(subscriptions.customerId, customerId), eq(subscriptions.productId, productId));
+
+/**
+ * Ends what `which` names of the same team and mode, if it is unpaid. Answers
+ * the subscription that the new one takes the place of.
  */
 async function retireUnpaid(
   tx: Tx,
-  productId: string,
-  customerId: string,
-  livemode: boolean,
-  except?: string,
+  { organizationId, livemode }: { organizationId: string; livemode: boolean },
+  which: SQL | undefined,
 ): Promise<string | null> {
   const same = and(
-    eq(subscriptions.customerId, customerId),
-    eq(subscriptions.productId, productId),
+    which,
+    eq(subscriptions.organizationId, organizationId),
     eq(subscriptions.livemode, livemode),
-    except ? ne(subscriptions.id, except) : undefined,
   );
   // Never reached the chain, so it ends here. One whose transaction is under
   // way is left alone: its own event decides.
-  await tx
+  const [trial] = await tx
     .update(subscriptions)
     .set({ status: "cancelled", cancelledAt: new Date(), pendingPermitSignature: null })
     .where(
@@ -857,13 +879,14 @@ async function retireUnpaid(
         isNull(subscriptions.trialConversionSubmittedAt),
         isNull(subscriptions.onChainId),
       ),
-    );
+    )
+    .returning({ id: subscriptions.id });
   const [old] = await tx
     .update(subscriptions)
     .set({ cancelRequestedAt: new Date() })
     .where(and(same, eq(subscriptions.status, "past_due")))
     .returning({ id: subscriptions.id });
-  return old?.id ?? null;
+  return old?.id ?? trial?.id ?? null;
 }
 
 async function completeSession(

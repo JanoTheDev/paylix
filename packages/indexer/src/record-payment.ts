@@ -51,6 +51,19 @@ export function taxShare(amountCents: number, fullCents: number, taxCents: numbe
   return amountCents === fullCents ? taxCents : Math.round((amountCents * taxCents) / fullCents);
 }
 
+/**
+ * Anybody can open a payment link or restart a checkout, and such a session may
+ * name any customer. Only the wallet that pays shows whether it is them.
+ */
+export function isTheirSession(
+  session: Pick<CheckoutSession, "paymentLinkId" | "restartedFrom"> | undefined,
+  customer: Pick<Customer, "walletAddress">,
+  wallet: string,
+): boolean {
+  if (session && !session.paymentLinkId && !session.restartedFrom) return true;
+  return customer.walletAddress?.toLowerCase() === wallet.toLowerCase();
+}
+
 /** Finds the session's customer, fills in what is still empty, or creates them. */
 export async function upsertSessionCustomer(
   tx: Tx,
@@ -89,6 +102,11 @@ export async function upsertSessionCustomer(
         organizationId: session.organizationId,
         customerId: customerIdentifier,
         ...details,
+        // Mails to this address will carry the customer's portal link.
+        email:
+          session.customerId && (session.paymentLinkId || session.restartedFrom)
+            ? null
+            : details.email,
         livemode,
       })
       .onConflictDoNothing()
@@ -98,6 +116,7 @@ export async function upsertSessionCustomer(
     [customer] = await find();
   }
 
+  if (!isTheirSession(session, customer, wallet)) return customer;
   const patch: Partial<typeof customers.$inferInsert> = Object.fromEntries(
     Object.entries(details).filter(
       ([key, value]) => value && !customer[key as keyof typeof details],
