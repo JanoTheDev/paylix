@@ -500,4 +500,19 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
     expect(rows).toHaveLength(1);
     expect(await paymentsOf(team.id)).toHaveLength(2);
   });
+
+  it("shows a deleted customer again once they pay", async () => {
+    const [deleted] = await db
+      .insert(customers)
+      .values({
+        organizationId: team.id,
+        livemode: false,
+        customerId: "cust_back",
+        deletedAt: new Date(),
+      })
+      .returning();
+    await handleEvent(paymentFor(await makeSession(team, { customerId: "cust_back" })));
+    const rows = await db.select().from(customers).where(eq(customers.organizationId, team.id));
+    expect(rows).toMatchObject([{ id: deleted.id, deletedAt: null }]);
+  });
 });

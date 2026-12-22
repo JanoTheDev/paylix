@@ -98,11 +98,13 @@ export async function upsertSessionCustomer(
     [customer] = await find();
   }
 
-  const patch = Object.fromEntries(
+  const patch: Partial<typeof customers.$inferInsert> = Object.fromEntries(
     Object.entries(details).filter(
       ([key, value]) => value && !customer[key as keyof typeof details],
     ),
   );
+  // A deleted customer who pays again is a customer again.
+  if (customer.deletedAt) patch.deletedAt = null;
   if (Object.keys(patch).length === 0) return customer;
   const [updated] = await tx
     .update(customers)
