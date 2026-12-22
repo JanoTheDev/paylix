@@ -164,7 +164,7 @@ that held a secret (`createWebhook`, `rotateWebhookSecret`) is not kept, so a re
 
 ## Lists
 
-Lists are newest first and take `limit` (1-100), `startingAfter`, `createdAfter`
+Lists are newest first (`listProducts` oldest first) and take `limit` (1-100), `startingAfter`, `createdAfter`
 and `createdBefore`. To read everything, continue after the last row until a page
 is not full:
 
@@ -275,7 +275,7 @@ show the details inline.
 | `getCustomer(id)` | Customer with payments, subscriptions, invoices. |
 | `listCustomers(params?)` | All customers. |
 | `updateCustomer(id, params)` | Update in place. |
-| `deleteCustomer(id)` | Soft-delete; history is retained. |
+| `deleteCustomer(id)` | Delete; payments and invoices stay. `{ erase: true }` also removes personal data. |
 | `getCustomerPortal({ customerId })` | Raw portal data. |
 | `createPortalSession({ customerId })` | Signed URL to the hosted portal. |
 | `listCustomerInvoices({ customerId })` | Invoices with hosted + PDF URLs. |

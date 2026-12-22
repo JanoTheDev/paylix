@@ -39,6 +39,10 @@ not cents. If you passed `5000` for $50, pass `50`.
 - `{ idempotencyKey }` as last argument of every method that sends a `POST`.
 - `startingAfter`, `createdAfter` and `createdBefore` on every list, and `limit`
   on the lists that did not have it.
+- `deleteCustomer(id, { erase: true })` also removes the personal data. The answer
+  lists subscriptions that go on.
+- `id`, `token`, `fromAddress`, `toAddress`, `refundedCents` and `createdAt` on a
+  payment read by id, `refundedCents` in the payment list.
 - `allowQuantity`, `minQuantity` and `maxQuantity` on products.
 - `NetworkConfig.available`: `false` for Solana, Bitcoin and Litecoin, which no
   Paylix server can take payments on yet.

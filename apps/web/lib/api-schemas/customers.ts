@@ -24,6 +24,17 @@ export const updateCustomerSchema = z.object({
   metadata: metadataSchema.optional(),
 });
 
+export const deleteCustomerSchema = z.object({
+  /** Also remove the personal data, which cannot be undone. */
+  erase: z.boolean().optional(),
+});
+
+export const deletedCustomerSchema = z.object({
+  ok: z.literal(true),
+  erased: z.boolean(),
+  liveSubscriptions: z.array(uuidSchema),
+});
+
 export const customerSchema = z.object({
   id: uuidSchema,
   customerId: z.string(),

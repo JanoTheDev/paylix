@@ -1,5 +1,7 @@
 import { buildQuery, request } from "./request";
 import type {
+  DeleteCustomerOptions,
+  DeleteCustomerResult,
   ListCustomersResult,
   ListParams,
   PaylixConfig,
@@ -52,13 +54,16 @@ export async function updateCustomer(
 export async function deleteCustomer(
   config: PaylixConfig,
   id: string,
-  options?: RequestConfig,
-): Promise<{ ok: true }> {
-  return request<{ ok: true }>(
+  options?: DeleteCustomerOptions,
+): Promise<DeleteCustomerResult> {
+  return request<DeleteCustomerResult>(
     config,
     "POST",
     `/api/customers/${encodeURIComponent(id)}/delete`,
-    { idempotencyKey: options?.idempotencyKey },
+    {
+      ...(options?.erase ? { body: { erase: true } } : {}),
+      idempotencyKey: options?.idempotencyKey,
+    },
   );
 }
 

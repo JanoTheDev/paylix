@@ -102,6 +102,8 @@ export type {
   UpdateCustomerParams,
   Customer,
   CustomerDetail,
+  DeleteCustomerOptions,
+  DeleteCustomerResult,
   CreateProductParams,
   UpdateProductParams,
   Product,

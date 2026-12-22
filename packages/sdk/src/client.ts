@@ -24,6 +24,8 @@ import type {
   UpdateCustomerParams,
   Customer,
   CustomerDetail,
+  DeleteCustomerOptions,
+  DeleteCustomerResult,
   CreateProductParams,
   UpdateProductParams,
   Product,
@@ -313,10 +315,8 @@ export class Paylix {
   /**
    * Fetches one payment.
    *
-   * Returns the same verification shape as `verifyPayment` — the two are
-   * aliases over one endpoint. It does **not** carry `token`,
-   * `fromAddress`, `toAddress`, `createdAt`, or a `customer` object; use
-   * `listPayments` when you need the full summary.
+   * The same as `verifyPayment`: both read one endpoint. `listPayments` has
+   * the customer's name and email as well.
    */
   async getPayment(id: string): Promise<VerifyPaymentResult> {
     return getPayment(this.config, id);
@@ -366,10 +366,10 @@ export class Paylix {
   }
 
   /**
-   * Soft-deletes a customer. Their payments and invoices are retained for
-   * reporting.
+   * Deletes a customer. Payments and invoices stay for your books. With
+   * `{ erase: true }` the personal data is removed too, for good.
    */
-  async deleteCustomer(id: string, options?: RequestConfig): Promise<{ ok: true }> {
+  async deleteCustomer(id: string, options?: DeleteCustomerOptions): Promise<DeleteCustomerResult> {
     return deleteCustomer(this.config, id, options);
   }
 

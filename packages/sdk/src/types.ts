@@ -149,7 +149,7 @@ export interface ListParams {
    * as long as a page is full.
    */
   startingAfter?: string;
-  /** Only rows created after this ISO-8601 moment. */
+  /** Only rows created at or after this ISO-8601 moment. */
   createdAfter?: string;
   /** Only rows created before this ISO-8601 moment. */
   createdBefore?: string;
@@ -275,6 +275,7 @@ export interface VerifyPaymentParams {
  * when you need those.
  */
 export interface VerifyPaymentResult {
+  id: string;
   /** `true` only when the payment is `confirmed` **and** has a tx hash. */
   verified: boolean;
   /** Integer cents. `1000` = $10.00. */
@@ -284,6 +285,13 @@ export interface VerifyPaymentResult {
   txHash: string | null;
   /** Network key the payment settled on, e.g. `"base"`. */
   chain: string;
+  /** Token symbol, e.g. `"USDC"`. */
+  token: string;
+  fromAddress: string | null;
+  toAddress: string | null;
+  /** Integer cents refunded so far. */
+  refundedCents: number;
+  createdAt: string;
   /** Your external customer identifier, not the Paylix customer UUID. */
   customerId: string;
   productId: string;
@@ -342,6 +350,10 @@ export interface InvoiceSummary {
   currency: string;
   issuedAt: string;
   emailStatus: InvoiceEmailStatus;
+  paymentId: string;
+  /** Your own customer id. */
+  customerId: string;
+  livemode: boolean;
 }
 
 export interface ListInvoicesResult {
@@ -411,6 +423,8 @@ export interface PaymentSummary {
   productId: string;
   fromAddress: string | null;
   toAddress: string | null;
+  /** Integer cents refunded so far. */
+  refundedCents: number;
   metadata: Record<string, string>;
   livemode: boolean;
   createdAt: string;
@@ -570,6 +584,21 @@ export interface Customer {
   metadata: Record<string, string>;
   deletedAt: string | null;
   createdAt: string;
+}
+
+export interface DeleteCustomerOptions extends RequestConfig {
+  /**
+   * Also remove the personal data. Cannot be undone, and is refused while the
+   * customer has live subscriptions.
+   */
+  erase?: boolean;
+}
+
+export interface DeleteCustomerResult {
+  ok: true;
+  erased: boolean;
+  /** Ids of subscriptions that go on: deleting a customer does not stop them. */
+  liveSubscriptions: string[];
 }
 
 export interface ListCustomersResult {

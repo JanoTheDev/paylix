@@ -24,10 +24,16 @@ export const refundPaymentSchema = z.object({
 // One payment read by id.
 export const paymentVerificationSchema = z.object({
   verified: z.boolean(),
+  id: uuidSchema,
   amount: z.number().int(),
   fee: z.number().int(),
   txHash: z.string().nullable(),
   chain: z.string(),
+  token: z.string(),
+  fromAddress: z.string().nullable(),
+  toAddress: z.string().nullable(),
+  refundedCents: z.number().int(),
+  createdAt: dateSchema,
   customerId: z.string(),
   productId: uuidSchema,
   status: paymentStatusSchema,
@@ -47,6 +53,7 @@ export const paymentSchema = z.object({
   productId: uuidSchema,
   fromAddress: z.string().nullable(),
   toAddress: z.string().nullable(),
+  refundedCents: z.number().int(),
   metadata: metadataSchema,
   livemode: z.boolean(),
   createdAt: dateSchema,
@@ -83,4 +90,11 @@ export const invoiceSchema = z.object({
   currency: z.string(),
   issuedAt: dateSchema,
   emailStatus: z.enum(["pending", "sent", "failed", "skipped"]),
+});
+
+// A row of the list of all invoices.
+export const invoiceSummarySchema = invoiceSchema.extend({
+  paymentId: uuidSchema,
+  customerId: z.string(),
+  livemode: z.boolean(),
 });

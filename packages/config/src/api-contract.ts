@@ -464,9 +464,7 @@ export const API_ERROR_CODES = {
 
   // Checkout, products, links and coupons
   type_mismatch: api(400, "The product is of the other type: one-time or subscription."),
-  token_not_accepted: api(409, "The contract on this network does not accept this token."),
   link_exhausted: api(409, "The payment link was used as often as it allows."),
-  coupon_makes_free: api(409, "The coupon reduces the order to zero, which cannot be paid."),
   coupon_exhausted: api(409, "The coupon was used as often as it allows."),
   product_inactive: api(400, "The product is archived."),
   no_active_prices: api(400, "The product has no active price."),
