@@ -13,7 +13,7 @@ export function verifyWebhook(
   const expected = createHmac("sha256", secret).update(`${time}.${payload}`).digest();
   // There are two v1 values while a secret is being replaced.
   return parts.some(([key, value]) => {
-    const given = Buffer.from(key === "v1" ? value : "", "hex");
+    const given = Buffer.from((key === "v1" && value) || "", "hex");
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
 }

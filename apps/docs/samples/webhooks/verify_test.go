@@ -28,6 +28,8 @@ func TestVerifyWebhook(t *testing.T) {
 		{"empty secret", string(body), header, "", now, false},
 		{"no header", string(body), "", secret, now, false},
 		{"no signature", string(body), "t=1767225600", secret, now, false},
+		{"v1 without a value", string(body), "t=1767225600,v1", secret, now, false},
+		{"long time", string(body), "t=" + strings.Repeat("9", 5000) + ",v1=y", secret, now, false},
 		{"junk", string(body), "t=x,v1=y", secret, now, false},
 	} {
 		if got := VerifyWebhook([]byte(c.body), c.header, c.secret, time.Unix(c.now, 0)); got != c.want {

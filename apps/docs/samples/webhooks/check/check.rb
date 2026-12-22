@@ -14,5 +14,5 @@ check["from the future", !verify_webhook(body, header, secret, now - 301)]
 check["changed body", !verify_webhook("#{body} ", header, secret, now)]
 check["other secret", !verify_webhook(body, header, "whsec_other", now)]
 check["empty secret", !verify_webhook(body, header, "", now)]
-["", "t=", "v1=", "t=x,v1=y", "t=1767225600"].each { |junk| check[junk, !verify_webhook(body, junk, secret, now)] }
+["", "t=", "v1=", "t=x,v1=y", "t=1767225600", "t=1767225600,v1", "t=#{"9" * 5000},v1=y"].each { |junk| check[junk, !verify_webhook(body, junk, secret, now)] }
 puts "ruby ok"

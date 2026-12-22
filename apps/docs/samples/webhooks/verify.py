@@ -7,7 +7,7 @@ def verify_webhook(payload: bytes, header: str, secret: str, now: int | None = N
     parts = [part.strip().partition("=") for part in header.split(",")]
     sent = next((value for key, _, value in parts if key == "t"), "")
     now = int(time.time()) if now is None else now
-    if not secret or not (sent.isascii() and sent.isdigit()) or abs(now - int(sent)) > 300:
+    if not secret or not (sent.isascii() and sent.isdigit() and len(sent) < 13) or abs(now - int(sent)) > 300:
         return False
 
     signed = sent.encode() + b"." + payload
