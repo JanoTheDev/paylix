@@ -1,20 +1,35 @@
-import { db } from "@/lib/db";
-import { NextResponse } from "next/server";
 import { refundRequests } from "@paylix/db/schema";
-import { desc } from "drizzle-orm";
-import { resolveActiveOrg } from "@/lib/require-active-org";
+import { and, eq } from "drizzle-orm";
+import { apiRoute } from "@/lib/api-route";
+import { refundRequestStatusSchema } from "@/lib/api-schemas/payments";
+import { db } from "@/lib/db";
 import { orgScope } from "@/lib/org-scope";
+import { listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
 
-export async function GET() {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, livemode } = ctx;
+export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
+  const scope = orgScope(refundRequests, caller);
+  const status = readChoice(
+    new URL(request.url).searchParams,
+    "status",
+    refundRequestStatusSchema.options,
+  );
+  if (!status.ok) return status.response;
+  // The dashboard page asks without a limit and has no paging of its own.
+  const page = await readPage(request, refundRequests, scope, { fallback: 500 });
+  if (!page.ok) return page.response;
 
   const rows = await db
     .select()
     .from(refundRequests)
-    .where(orgScope(refundRequests, { organizationId, livemode }))
-    .orderBy(desc(refundRequests.createdAt));
-
-  return NextResponse.json(rows);
-}
+    .where(
+      and(
+        scope,
+        status.value ? eq(refundRequests.status, status.value) : undefined,
+        page.value.where,
+      ),
+    )
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const list = pageOf(rows, page.value);
+  return listResponse(list.rows, list.hasMore);
+});

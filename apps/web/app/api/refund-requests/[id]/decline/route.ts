@@ -1,78 +1,84 @@
-import { db } from "@/lib/db";
-import { NextResponse } from "next/server";
-import { refundRequests } from "@paylix/db/schema";
+import { customers, payments, refundRequests } from "@paylix/db/schema";
+import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
-import { resolveActiveOrg } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
-import { recordAudit } from "@/lib/audit";
+import { NextResponse } from "next/server";
+import { z } from "zod/v4";
 import { apiError } from "@/lib/api-error";
-import { dispatchWebhooks } from "@/lib/webhook-dispatch";
+import { apiRoute } from "@/lib/api-route";
+import { recordAudit } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { orgScope } from "@/lib/org-scope";
+import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { clientIp } from "../../../_shared/client-ip";
-import { readJsonBody, parseWith } from "../../../_shared/http";
-import { requireRole } from "../../../_shared/roles";
+import { parseWith, readJsonBody } from "../../../_shared/http";
+import { isUuid } from "../../../_shared/pagination";
 
 const schema = z.object({
   reason: z.string().max(500).optional(),
 });
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
+export const POST = apiRoute<{ id: string }>(
+  { roles: PRIVILEGED_ROLES },
+  async (request, caller, { id }) => {
+    const { organizationId, livemode, userId } = caller;
+    const body = await readJsonBody(request);
+    if (!body.ok) return body.response;
+    const parsed = parseWith(schema, body.data ?? {});
+    if (!parsed.ok) return parsed.response;
+    if (!isUuid(id)) return apiError("not_found", "Pending request not found", 404);
 
-  // Deciding a customer's refund request is a money decision.
-  const role = await requireRole(ctx);
-  if (!role.ok) return role.response;
+    const declined = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(refundRequests)
+        .set({
+          status: "declined",
+          merchantReason: parsed.data.reason ?? null,
+          decidedBy: userId,
+          decidedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(refundRequests.id, id),
+            eq(refundRequests.status, "pending"),
+            orgScope(refundRequests, caller),
+          ),
+        )
+        .returning();
+      if (!row) return null;
 
-  const { id } = await params;
-  const body = await readJsonBody(request);
-  if (!body.ok) return body.response;
-  const parsed = parseWith(schema, body.data ?? {});
-  if (!parsed.ok) return parsed.response;
+      const [about] = await tx
+        .select({ customerId: customers.customerId, metadata: payments.metadata })
+        .from(payments)
+        .innerJoin(customers, eq(customers.id, payments.customerId))
+        .where(eq(payments.id, row.paymentId));
+      await enqueueWebhook(tx, {
+        organizationId,
+        livemode,
+        event: "refund.declined",
+        data: {
+          refundRequestId: row.id,
+          paymentId: row.paymentId,
+          customerId: about?.customerId ?? null,
+          amount: row.amount,
+          merchantReason: row.merchantReason,
+          metadata: about?.metadata ?? {},
+        },
+      });
+      return row;
+    });
+    if (!declined) return apiError("not_found", "Pending request not found", 404);
 
-  const [updated] = await db
-    .update(refundRequests)
-    .set({
-      status: "declined",
-      merchantReason: parsed.data.reason ?? null,
-      decidedBy: userId,
-      decidedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(refundRequests.id, id),
-        eq(refundRequests.status, "pending"),
-        orgScope(refundRequests, { organizationId, livemode }),
-      ),
-    )
-    .returning();
-  if (!updated) {
-    return apiError("not_found", "Pending request not found", 404);
-  }
-
-  void recordAudit({
-    organizationId,
-    userId,
-    action: "refund_request.declined",
-    resourceType: "refund_request",
-    resourceId: id,
-    details: { reason: parsed.data.reason ?? null },
-    ipAddress: clientIp(request),
-  });
-
-  void dispatchWebhooks(organizationId, "refund.declined", {
-    refundRequestId: updated.id,
-    paymentId: updated.paymentId,
-    customerId: updated.customerId,
-    amount: updated.amount,
-    merchantReason: updated.merchantReason,
-  }, livemode).catch((err) =>
-    console.error("[refund-request decline] webhook failed:", err),
-  );
-
-  return NextResponse.json(updated);
-}
+    void recordAudit({
+      organizationId,
+      livemode,
+      userId,
+      apiKeyId: caller.apiKeyId,
+      action: "refund_request.declined",
+      resourceType: "refund_request",
+      resourceId: id,
+      details: { reason: parsed.data.reason ?? null },
+      ipAddress: clientIp(request),
+    });
+    return NextResponse.json(declined);
+  },
+);

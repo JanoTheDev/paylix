@@ -12,6 +12,7 @@ export interface Erc20TransferLog {
   from: string;      // sender (merchant for a refund)
   to: string;        // recipient (original payer for a refund)
   value: bigint;     // transferred amount in token base units
+  logIndex?: number; // position in the transaction
 }
 
 /**
@@ -52,6 +53,7 @@ export function decodeTransferLogs(
       from: from.toLowerCase(),
       to: to.toLowerCase(),
       value,
+      logIndex: log.logIndex,
     });
   }
   return out;
@@ -84,7 +86,11 @@ export type VerifyRefundInput = {
 };
 
 export type VerifyResult =
-  | { ok: true }
+  | {
+      ok: true;
+      /** Which transfer proves the refund. */
+      logIndex?: number;
+    }
   | {
       ok: false;
       reason:
@@ -131,7 +137,7 @@ export function verifyRefund(input: VerifyRefundInput): VerifyResult {
   // exact refund (e.g. on-chain rounding), so >= is safer than ==.
   let sawToken = false;
   let sawDirection = false;
-  let enough = false;
+  let proof: Erc20TransferLog | undefined;
   for (const log of transferLogs) {
     const token = log.token.toLowerCase();
     if (token !== expectedToken) continue;
@@ -141,7 +147,7 @@ export function verifyRefund(input: VerifyRefundInput): VerifyResult {
     if (from !== expectedFrom || to !== expectedTo) continue;
     sawDirection = true;
     if (log.value >= expectedBaseUnits) {
-      enough = true;
+      proof = log;
       break;
     }
   }
@@ -161,6 +167,6 @@ export function verifyRefund(input: VerifyRefundInput): VerifyResult {
       reason: senderMatchesSomewhere ? "wrong_recipient" : "wrong_sender",
     };
   }
-  if (!enough) return { ok: false, reason: "insufficient_amount" };
-  return { ok: true };
+  if (!proof) return { ok: false, reason: "insufficient_amount" };
+  return { ok: true, logIndex: proof.logIndex };
 }
