@@ -5,7 +5,7 @@ import { waitFor } from "../src/contracts";
 import { type Lab, type LabOptions, startLab } from "../src/lab";
 import { createMerchant, type Merchant } from "../src/merchant";
 import { startReceiver } from "../src/receiver";
-import { subscribed } from "../src/subscriber";
+import { converted, DAY, MONTH, paid, status, subscribed } from "../src/subscriber";
 
 let lab: Lab;
 let shops: Merchant[] = [];
@@ -105,6 +105,37 @@ describe("telling the shop", { timeout: 150_000 }, () => {
     expect(mails.some((m) => /subscri/i.test(m.Subject))).toBe(true);
     expect(mails.some((m) => /invoice|receipt/i.test(m.Subject))).toBe(true);
     expect(new Set(mails.map((m) => m.Subject)).size).toBe(mails.length);
+  });
+
+  test("D5 a subscription with a trial mails at every step, once", async () => {
+    const shop = await open("d5-life");
+    const buyer = await createBuyer(lab);
+    const checkout = await shop.checkout(await shop.product({ every: "monthly", trialDays: 14 }), { token: "USDC", customerId: buyer.id });
+    await buyer.open(checkout);
+    await buyer.details(checkout, { email: `${buyer.id}@buyer.test` });
+    await buyer.pay(checkout);
+    const subjects = async () => (await lab.mails(`${buyer.id}@buyer.test`)).map((m) => m.Subject);
+    const mailed = (subject: RegExp) =>
+      waitFor(`the mail ${subject}`, async () => (await subjects()).some((s) => subject.test(s)), 40_000);
+
+    await mailed(/trial of .* has started/);
+    await lab.advance(12 * DAY);
+    await mailed(/trial of .* ends in/);
+    await lab.advance(2 * DAY + 5);
+    await paid(shop, 1, 60_000);
+    await mailed(/subscription is active/);
+    await converted(shop);
+    await lab.advance(MONTH - 2 * DAY);
+    await mailed(/renews on/);
+    await buyer.empty();
+    await lab.advance(2 * DAY + 5);
+    await status(shop, "past_due", 60_000);
+    await mailed(/payment failed/);
+    const [{ id }] = await shop.subscriptions();
+    expect((await shop.api("POST", `/api/subscriptions/${id}/cancel`, { when: "immediate" })).status).toBeLessThan(300);
+    await mailed(/has been cancelled/);
+    const all = await subjects();
+    expect(new Set(all).size, all.join("\n")).toBe(all.length);
   });
 
   test("D5 without a mail server payments go on", async () => {
