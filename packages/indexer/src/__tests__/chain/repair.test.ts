@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { canRun, DAY, MONTH, startLab, type Lab } from "./lab";
 
+vi.mock("../../invoices/send-email", () => ({ sendInvoiceEmail: async () => {} }));
 vi.mock("../../emails/send-subscription-email", () => ({ sendSubscriptionEmail: async () => {} }));
 
 describe.skipIf(!canRun)("repair against a real chain", () => {
@@ -62,6 +63,33 @@ describe.skipIf(!canRun)("repair against a real chain", () => {
       livemode: false,
       createdAt: new Date(),
     });
+    expect(await runThrice(sub.id)).toMatchObject([{ fix: null }]);
+    expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
+  });
+
+  it("keeps the days that were added, also after the next charge", async () => {
+    const keeper = await import("../../keeper");
+    const sub = await lab.subscribe(await lab.makeBuyer(), { amount: 10_000_000n });
+    await lab.change(sub.id, { nextChargeDate: plus(sub.nextChargeDate as Date, 10 * DAY) });
+    await lab.db.insert(lab.schema.auditLogs).values({
+      organizationId: lab.organizationId,
+      action: "subscription.rescheduled",
+      resourceType: "subscription",
+      resourceId: sub.id,
+      livemode: false,
+      createdAt: new Date(),
+    });
+    await lab.travel(MONTH + 10 * DAY + 60);
+    await keeper.runKeeper();
+    await lab.listen();
+    const { nextChargeDate } = await lab.reload(sub.id);
+    const chain = await lab.onChain(sub.onChainId as string);
+    expect(chain.charged).toBe(2);
+    expect(nextChargeDate).toEqual(plus(chain.next, 10 * DAY));
+    expect(await runThrice(sub.id)).toMatchObject([{ fix: null }]);
+    expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
+
+    await lab.change(sub.id, { status: "past_due", pastDueSince: new Date() });
     expect(await runThrice(sub.id)).toMatchObject([{ fix: null }]);
     expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
   });

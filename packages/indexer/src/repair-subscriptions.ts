@@ -37,7 +37,7 @@ interface Planned extends Finding {
 
 const day = (date: Date | null) => date?.toISOString() ?? "none";
 
-/** A free period or a moved date is on purpose. They live only in our database. */
+/** A free period or a moved date is on purpose, and its days stay added for good. They live only in our database. */
 async function movedOnPurpose(sub: Subscription): Promise<boolean> {
   const [entry] = await db
     .select({ id: auditLogs.id })
@@ -46,9 +46,6 @@ async function movedOnPurpose(sub: Subscription): Promise<boolean> {
       and(
         eq(auditLogs.resourceId, sub.id),
         inArray(auditLogs.action, ["subscription.charge_comped", "subscription.rescheduled", "subscription.resumed"]),
-        sub.currentPeriodStart
-          ? gt(auditLogs.createdAt, sql`${sub.currentPeriodStart.toISOString()}::timestamptz - interval '1 day'`)
-          : undefined,
       ),
     )
     .limit(1);
@@ -122,6 +119,10 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
     currentPeriodEnd: next,
   };
   if (sub.status === "past_due" && paidUp) {
+    if (await movedOnPurpose(sub)) {
+      add(`past due here, paid on the chain until ${day(next)}; its date was moved by hand`, null);
+      return found;
+    }
     add("past due here, paid on the chain", `active, next charge ${day(next)}`, set({
       ...dates,
       status: "active",
