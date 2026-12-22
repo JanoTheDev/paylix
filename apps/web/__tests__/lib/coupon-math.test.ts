@@ -1,9 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  type CouponForMath,
   canonicalCouponCode,
   validateCoupon,
-  appliesToCycle,
-  type CouponForMath,
 } from "../../lib/coupon-math";
 
 const now = new Date("2026-04-22T12:00:00Z");
@@ -76,27 +75,3 @@ describe("validateCoupon", () => {
     ).toEqual({ ok: false, reason: "invalid_amount" });
   });
 });
-
-describe("appliesToCycle", () => {
-  it("once applies to cycle 0 only", () => {
-    expect(appliesToCycle({ duration: "once", durationInCycles: null }, 0)).toBe(true);
-    expect(appliesToCycle({ duration: "once", durationInCycles: null }, 1)).toBe(false);
-  });
-
-  it("forever applies to any cycle", () => {
-    expect(appliesToCycle({ duration: "forever", durationInCycles: null }, 0)).toBe(true);
-    expect(appliesToCycle({ duration: "forever", durationInCycles: null }, 99)).toBe(true);
-  });
-
-  it("repeating applies for N cycles", () => {
-    const c = { duration: "repeating" as const, durationInCycles: 3 };
-    expect(appliesToCycle(c, 0)).toBe(true);
-    expect(appliesToCycle(c, 2)).toBe(true);
-    expect(appliesToCycle(c, 3)).toBe(false);
-  });
-
-  it("negative cycle rejected", () => {
-    expect(appliesToCycle({ duration: "forever", durationInCycles: null }, -1)).toBe(false);
-  });
-});
-

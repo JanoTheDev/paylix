@@ -1,24 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
-import { keccak256, stringToBytes } from "viem";
-import {
-  checkoutSessions,
-  coupons,
-  merchantProfiles,
-  paymentRequests,
-  productPrices,
-  products,
-  type CheckoutSession,
-  type Product,
-  type ProductPrice,
-} from "@paylix/db/schema";
 import {
   getToken,
   isTokenUsable,
   NETWORKS,
-  resolveTokenAddress,
   type NetworkKey,
+  resolveTokenAddress,
 } from "@paylix/config/networks";
+import {
+  type CheckoutSession,
+  checkoutSessions,
+  coupons,
+  merchantProfiles,
+  type Product,
+  type ProductPrice,
+  paymentRequests,
+  productPrices,
+  products,
+} from "@paylix/db/schema";
+import { and, asc, eq } from "drizzle-orm";
+import { keccak256, stringToBytes } from "viem";
 import {
   isUnavailableNetwork,
   UNAVAILABLE_NETWORK_MESSAGE,
@@ -35,9 +35,10 @@ import {
   type WebDeployment,
 } from "./deployment";
 import { isHttpUrl } from "./http-url";
-import { paymentLinkHasRoom } from "./payment-links";
+import { isPaymentLinkActive, MAX_INT32, paymentLinkHasRoom } from "./payment-links";
 import { PayoutWalletError, resolvePayoutWallet } from "./payout-wallets";
-import { priceSession, type PriceCoupon, type SessionPrice } from "./session-price";
+import { safeMessage } from "./relayer";
+import { type PriceCoupon, priceSession, type SessionPrice } from "./session-price";
 
 export interface CheckoutFailure {
   ok: false;
@@ -100,6 +101,16 @@ function contractFor(type: string, deployment: WebDeployment): `0x${string}` {
   return type === "subscription"
     ? deployment.subscriptionManager
     : deployment.paymentVault;
+}
+
+/** The customer index of the database takes about 2,700 bytes. */
+const MAX_CUSTOMER_ID = 500;
+
+/** A longer one could be sold to, but the payment could never be recorded. */
+export function checkCustomerId(customerId: string | null | undefined): CheckoutFailure | null {
+  return customerId && customerId.length > MAX_CUSTOMER_ID
+    ? failure("validation_failed", `customerId must be ${MAX_CUSTOMER_ID} characters or fewer`)
+    : null;
 }
 
 type PricedProduct = Pick<
@@ -178,7 +189,7 @@ async function quoteProduct(
   try {
     deployment = resolveDeploymentForMode(product.livemode);
   } catch (err) {
-    console.error("[checkout] no deployment for this mode:", err);
+    console.error("[checkout] no deployment for this mode:", safeMessage(err));
     return failure(
       "network_unavailable",
       `This server does not take ${product.livemode ? "live" : "test"} payments.`,
@@ -219,7 +230,7 @@ async function quoteProduct(
     }
     return { ok: true, quote: { prices, merchantWallet, maxFeeBps: Number(fee) } };
   } catch (err) {
-    console.error("[checkout] could not read the contract:", err);
+    console.error("[checkout] could not read the contract:", safeMessage(err));
     return failure(
       "fee_unavailable",
       "Could not read the current platform fee. Try again shortly.",
@@ -416,8 +427,9 @@ function checkQuantity(product: Product, quantity: number): CheckoutFailure | nu
   if (product.allowQuantity && quantity < product.minQuantity) {
     return failure("quantity_below_min", `Minimum quantity is ${product.minQuantity}`);
   }
-  if (product.maxQuantity !== null && quantity > product.maxQuantity) {
-    return failure("quantity_above_max", `Maximum quantity is ${product.maxQuantity}`);
+  const max = product.maxQuantity ?? MAX_INT32;
+  if (quantity > max) {
+    return failure("quantity_above_max", `Maximum quantity is ${max}`);
   }
   return null;
 }
@@ -437,6 +449,9 @@ export async function createCheckoutSession(
     }
   }
 
+  const badCustomer = checkCustomerId(input.customerId);
+  if (badCustomer) return badCustomer;
+
   const loaded = await loadProduct({ ...input, allowInternal: !!input.paymentRequestId });
   if (!loaded.ok) return loaded;
   const { product } = loaded;
@@ -450,6 +465,9 @@ export async function createCheckoutSession(
   const badQuantity = checkQuantity(product, quantity);
   if (badQuantity) return badQuantity;
 
+  if (input.paymentLinkId && !(await isPaymentLinkActive(input.paymentLinkId))) {
+    return failure("not_found", "This payment link is no longer available.", 404);
+  }
   if (input.paymentLinkId && !(await paymentLinkHasRoom(input.paymentLinkId))) {
     return failure("link_exhausted", "This payment link has reached its limit.", 409);
   }
@@ -486,14 +504,21 @@ export async function createCheckoutSession(
         coupon = usable;
       }
     }
-    const priced = await priceFor({
-      product,
-      networkKey,
-      tokenSymbol,
-      subtotal: locked.amount * BigInt(quantity),
-      coupon,
-      buyer,
-    });
+    const priceWith = (applied: SessionCoupon | null) =>
+      priceFor({
+        product,
+        networkKey,
+        tokenSymbol,
+        subtotal: locked.amount * BigInt(quantity),
+        coupon: applied,
+        buyer,
+      });
+    let priced = await priceWith(coupon);
+    // The coupon may be worth the whole price by now, and nothing can be free.
+    if (!priced.ok && coupon && priced.code === "zero_amount") {
+      coupon = null;
+      priced = await priceWith(null);
+    }
     if (!priced.ok) return priced;
     money = priced.price;
   }

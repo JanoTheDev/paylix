@@ -1,11 +1,11 @@
-import { NextResponse } from "next/server";
-import { and, getTableColumns } from "drizzle-orm";
 import { paymentLinks } from "@paylix/db/schema";
+import { and, getTableColumns } from "drizzle-orm";
+import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
 import { createPaymentLinkSchema } from "@/lib/api-schemas/payment-links";
 import { recordAudit } from "@/lib/audit";
-import { checkLinkTarget } from "@/lib/checkout-sessions";
+import { checkCustomerId, checkLinkTarget } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
 import { withIdempotency } from "@/lib/idempotency";
 import { orgScope } from "@/lib/org-scope";
@@ -52,6 +52,11 @@ export const POST = apiRoute({ allowKey: true }, async (request, caller) =>
         "invalid_request",
         "networkKey and tokenSymbol must both be provided or both omitted",
       );
+    }
+
+    const badCustomer = checkCustomerId(data.customerId);
+    if (badCustomer) {
+      return apiError(badCustomer.code, badCustomer.message, badCustomer.status);
     }
 
     // A link nobody can pay must fail here, not in front of a buyer.

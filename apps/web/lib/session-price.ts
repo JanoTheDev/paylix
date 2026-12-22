@@ -57,10 +57,13 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
   const taxable = subtotal - (discount ?? 0n);
 
   const rateBps = tax.rateBps ?? 0;
+  const merchantCountry = tax.merchantCountry?.trim().toUpperCase();
   const reverseCharge =
     tax.reverseChargeEligible &&
+    // Unknown could be the buyer's own country, where the tax is due.
+    !!merchantCountry &&
     buyer.country !== null &&
-    buyer.country !== tax.merchantCountry?.trim().toUpperCase() &&
+    buyer.country !== merchantCountry &&
     isEuVatId(buyer.country, buyer.taxId);
   const taxed = rateBps > 0 && !reverseCharge;
   const taxAmount = taxed ? (taxable * BigInt(rateBps)) / 10_000n : 0n;

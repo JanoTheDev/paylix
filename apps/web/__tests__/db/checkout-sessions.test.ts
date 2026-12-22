@@ -1,4 +1,20 @@
 // First: it sets the database address before anything opens a connection.
+
+import { createHash } from "node:crypto";
+import {
+  checkoutSessions,
+  coupons,
+  customers,
+  merchantPayoutWallets,
+  merchantProfiles,
+  paymentLinks,
+  productPrices,
+  subscriptions,
+  user,
+} from "@paylix/db/schema";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { __clearAllBuckets } from "@/lib/rate-limit";
 import {
   call,
   db,
@@ -12,20 +28,6 @@ import {
   TEST_DB,
   type Team,
 } from "./setup";
-import { createHash } from "node:crypto";
-import {
-  checkoutSessions,
-  coupons,
-  customers,
-  merchantPayoutWallets,
-  merchantProfiles,
-  paymentLinks,
-  productPrices,
-  user,
-} from "@paylix/db/schema";
-import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { __clearAllBuckets } from "@/lib/rate-limit";
 
 const chain = vi.hoisted(() => {
   process.env.NEXT_PUBLIC_NETWORK = "base-sepolia";
@@ -38,7 +40,10 @@ const chain = vi.hoisted(() => {
 });
 // Only what asks the chain is replaced.
 vi.mock("@/lib/contract-version", () => ({ areContractsCurrent: async () => chain.current }));
-vi.mock("@/lib/relayer", () => ({ settleRelay: async () => chain.relay }));
+vi.mock("@/lib/relayer", async (original) => ({
+  ...(await original<object>()),
+  settleRelay: async () => chain.relay,
+}));
 vi.mock("@/lib/accepted-tokens", () => ({ isTokenAccepted: async () => chain.accepted }));
 vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
   ...(await original<object>()),
@@ -58,12 +63,13 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-import { POST as createLink, GET as listLinks } from "@/app/api/checkout-links/route";
-import { DELETE as removeCoupon, POST as applyCoupon } from "@/app/api/checkout/[id]/apply-coupon/route";
+import { POST as applyCoupon, DELETE as removeCoupon } from "@/app/api/checkout/[id]/apply-coupon/route";
+import { hasPaymentUnderWay } from "@/app/api/checkout/[id]/edit-session";
 import { POST as pickCurrency } from "@/app/api/checkout/[id]/pick-currency/route";
-import { GET as readSession, PATCH as patchSession } from "@/app/api/checkout/[id]/route";
+import { PATCH as patchSession, GET as readSession } from "@/app/api/checkout/[id]/route";
 import { POST as createCheckout } from "@/app/api/checkout/route";
-import { GET as listPaymentLinks, POST as createPaymentLink } from "@/app/api/payment-links/route";
+import { POST as createLink, GET as listLinks } from "@/app/api/checkout-links/route";
+import { POST as createPaymentLink, GET as listPaymentLinks } from "@/app/api/payment-links/route";
 import PayPage from "@/app/pay/[linkId]/page";
 import { createCheckoutSession } from "@/lib/checkout-sessions";
 import { paymentLinkHasRoom } from "@/lib/payment-links";
@@ -84,6 +90,7 @@ async function restartPage() {
       },
       set: (name: string, value: string) => browser.set(name, value),
     }),
+    headers: async () => new Headers(),
   }));
   return (await import("@/app/checkout/restart/[sessionId]/page")).default;
 }
@@ -141,6 +148,22 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
     response.status,
     (await response.json()).error.code,
   ];
+  const subscriptionOf = async (productId: string, customerId: string) =>
+    (
+      await db
+        .insert(subscriptions)
+        .values({
+          productId,
+          organizationId: team.id,
+          customerId,
+          subscriberAddress: ZERO,
+          contractAddress: ZERO,
+          ...USDC,
+          status: "active",
+          livemode: false,
+        })
+        .returning()
+    )[0];
   const makeCoupon = async (values: Partial<typeof coupons.$inferInsert> = {}) =>
     (
       await db
@@ -596,12 +619,13 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
   describe("reading", () => {
     async function paid(extra: object = {}, completedAt = new Date()) {
       const product = await sellable();
-      const customer = await makeCustomer(team);
       const session = await open({
         productId: product.id,
         metadata: { note: "internal" },
         ...extra,
       });
+      // As in real life: the payment makes the record.
+      const customer = await makeCustomer(team);
       const payment = await makePayment(team, product.id, customer.id);
       await db
         .update(checkoutSessions)
@@ -765,10 +789,10 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       expect(page?.props.problem.code).toBe("network_unavailable");
     });
 
-    const restart = async (id: string) => {
+    const restart = async (id: string, pageOf = id) => {
       const RestartPage = await restartPage();
       const page = (await RestartPage({
-        params: Promise.resolve({ sessionId: id }),
+        params: Promise.resolve({ sessionId: pageOf }),
         searchParams: Promise.resolve({}),
         // biome-ignore lint/suspicious/noExplicitAny: walks the rendered tree
       })) as any;
@@ -833,5 +857,243 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       expect(await restart(session.id)).toBeNull();
       expect(redirected.to).toContain("problem=no_active_prices");
     });
+
+  describe("what a key does not give", () => {
+    const expire = (id: string) =>
+      db.update(checkoutSessions).set({ status: "expired" }).where(eq(checkoutSessions.id, id));
+    const read = async (session: { id: string; clientSecret: string }) =>
+      (await call(readSession, byKey(session))).json();
+
+    it("the merchant's data, after a restart by somebody who knows the old id", async () => {
+      const session = await open({
+        productId: (await sellable()).id,
+        customerId: "vip-7",
+        metadata: { note: "internal" },
+      });
+      await expire(session.id);
+      const next = await restart(session.id);
+      expect(await read(next!)).toMatchObject({ metadata: {}, customerId: null });
+      expect(await load(next!.id)).toMatchObject({ customerId: "vip-7", metadata: { note: "internal" } });
+    });
+
+    it("the payer's other payments, to whoever opened the link first", async () => {
+      const product = await sellable();
+      const link = await makeLink({ productId: product.id, ...USDC });
+      const paid = async (customer: Awaited<ReturnType<typeof makeCustomer>>) => {
+        const { session } = await visit(link.id);
+        const payment = await makePayment(team, product.id, customer.id);
+        await db
+          .update(checkoutSessions)
+          .set({ status: "completed", completedAt: new Date(), paymentId: payment.id })
+          .where(eq(checkoutSessions.id, session!.id));
+        return read(session!);
+      };
+      const nobody = { portalToken: null, customerUuid: null };
+      // Known before the checkout was opened.
+      const old = await makeCustomer(team, {
+        customerId: "anon_0xold",
+        createdAt: new Date(Date.now() - 86_400_000),
+      });
+      expect(await paid(old)).toMatchObject(nobody);
+      // Made after it, but by another checkout.
+      const busy = await makeCustomer(team, {
+        customerId: "anon_0xbusy",
+        createdAt: new Date(Date.now() + 60_000),
+      });
+      await makePayment(team, product.id, busy.id);
+      expect(await paid(busy)).toMatchObject(nobody);
+      // Made by this checkout: the buyer gets the portal link.
+      const fresh = await makeCustomer(team, {
+        customerId: "anon_0xnew",
+        createdAt: new Date(Date.now() + 60_000),
+      });
+      expect(await paid(fresh)).toMatchObject({
+        portalToken: expect.any(String),
+        customerUuid: fresh.id,
+      });
+      // The same for a subscription this checkout started, but not next to another.
+      const subscriber = await makeCustomer(team, {
+        customerId: "anon_0xsub",
+        createdAt: new Date(Date.now() + 60_000),
+      });
+      const { session } = await visit(link.id);
+      const payment = await makePayment(team, product.id, subscriber.id);
+      const subscription = await subscriptionOf(product.id, subscriber.id);
+      await db
+        .update(checkoutSessions)
+        .set({
+          status: "completed",
+          completedAt: new Date(),
+          paymentId: payment.id,
+          subscriptionId: subscription.id,
+        })
+        .where(eq(checkoutSessions.id, session!.id));
+      expect(await read(session!)).toMatchObject({ customerUuid: subscriber.id });
+      await subscriptionOf(product.id, subscriber.id);
+      expect(await read(session!)).toMatchObject(nobody);
+    });
+
+    it("a use of the merchant's idempotency keys", async () => {
+      const product = await sellable();
+      const session = await open({ productId: product.id });
+      const { code } = await makeCoupon();
+      const headers = { "idempotency-key": "order-1001" };
+      const buyer = byKey(session);
+      const applied = await call(applyCoupon, {
+        ...buyer,
+        headers: { ...buyer.headers, ...headers },
+        body: { code },
+      });
+      expect(applied.status).toBe(200);
+      const created = await call(createCheckout, {
+        key: team.key,
+        headers,
+        body: { productId: product.id },
+      });
+      expect(created.status).toBe(201);
+    });
+  });
+
+  describe("edges", () => {
+    const expire = (id: string) =>
+      db.update(checkoutSessions).set({ status: "expired" }).where(eq(checkoutSessions.id, id));
+
+    it("restarts nothing of an archived link", async () => {
+      const link = await makeLink({ productId: (await sellable()).id, ...USDC });
+      const { session } = await visit(link.id);
+      await db.update(paymentLinks).set({ isActive: false }).where(eq(paymentLinks.id, link.id));
+      await expire(session!.id);
+      expect(await restart(session!.id)).toBeNull();
+      expect(redirected.to).toContain("problem=not_found");
+    });
+
+    it("sends a change of plan back to the portal instead of selling it twice", async () => {
+      const product = await sellable({ type: "subscription", billingInterval: "monthly" });
+      const old = await subscriptionOf(product.id, (await makeCustomer(team)).id);
+      const session = await open({ productId: product.id, replacesSubscriptionId: old.id });
+      await expire(session.id);
+      const RestartPage = await restartPage();
+      const page = await RestartPage({
+        params: Promise.resolve({ sessionId: session.id }),
+        searchParams: Promise.resolve({}),
+      });
+      expect(JSON.stringify(page)).toContain("customer portal");
+      expect(JSON.stringify(page)).not.toContain('"form"');
+      // The form of another checkout can still name this one.
+      const other = await open({ productId: (await sellable()).id });
+      await expire(other.id);
+      expect(await restart(session.id, other.id)).toBeNull();
+      expect(redirected.to).toContain("problem=subscription_change");
+    });
+
+    it("drops a coupon that has become worth the whole price", async () => {
+      const product = await sellable({}, 10_000_000n);
+      const coupon = await makeCoupon({ type: "fixed", percentOff: null, amountOffCents: 500 });
+      const session = await open({ productId: product.id, couponId: coupon.id });
+      await expire(session.id);
+      await db
+        .update(productPrices)
+        .set({ amount: 5_000_000n })
+        .where(eq(productPrices.productId, product.id));
+      expect(await restart(session.id)).toMatchObject({ amount: 5_000_000n, appliedCouponId: null });
+    });
+
+    it("takes the tax while the merchant's own country is unknown", async () => {
+      await db
+        .update(merchantProfiles)
+        .set({ country: "" })
+        .where(eq(merchantProfiles.organizationId, team.id));
+      const session = await open({
+        productId: (await sellable({ taxRateBps: 2000, reverseChargeEligible: true })).id,
+      });
+      await call(patchSession, {
+        ...byKey(session),
+        body: { customer: { country: "NL", taxId: "NL123456789B01" } },
+      });
+      expect((await load(session.id)).amount).toBe(120_000_000n);
+    });
+
+    it("refuses a change when a payment starts between the check and the change", async () => {
+      const session = await open({ productId: (await sellable()).id });
+      const { code } = await makeCoupon();
+      let edit!: Promise<Response>;
+      await db.transaction(async (tx) => {
+        await tx
+          .update(checkoutSessions)
+          .set({ relayInFlightAt: new Date() })
+          .where(eq(checkoutSessions.id, session.id));
+        edit = call(applyCoupon, { ...byKey(session), body: { code } });
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      });
+      expect((await edit).status).toBe(409);
+      expect((await load(session.id)).amount).toBe(100_000_000n);
+    });
+
+    it("keeps the address of the RPC provider out of the log", async () => {
+      chain.down = true;
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      await call(createCheckout, { key: team.key, body: { productId: (await sellable()).id } });
+      const logged = spy.mock.calls.flat().map((a) => (a instanceof Error ? a.message : String(a)));
+      spy.mockRestore();
+      expect(logged.join(" ")).toContain("[url]");
+      expect(logged.join(" ")).not.toContain("secret-key");
+    });
+
+    it("refuses a quantity and a customer id the database cannot hold", async () => {
+      const product = await sellable({ allowQuantity: true });
+      const create = (body: object) =>
+        call(createCheckout, { key: team.key, body: { productId: product.id, ...body } });
+      expect(await errorOf(await create({ quantity: 3_000_000_000 }))).toEqual([
+        400,
+        "quantity_above_max",
+      ]);
+      const customerId = "x".repeat(501);
+      expect(await errorOf(await create({ customerId }))).toEqual([400, "validation_failed"]);
+      signIn({ userId: await makeMember(team.id, "admin"), organizationId: team.id });
+      const link = await call(createPaymentLink, {
+        key: team.key,
+        body: { productId: product.id, name: "Long", customerId },
+      });
+      expect(await errorOf(link)).toEqual([400, "validation_failed"]);
+    });
+
+    it("does not let visitors without a known address shut each other out", async () => {
+      const product = await sellable();
+      const link = await makeLink({ productId: product.id, ...USDC });
+      for (let i = 0; i < 65; i++) expect((await visit(link.id)).session).not.toBeNull();
+      for (let i = 0; i < 65; i++) {
+        const session = await open({ productId: product.id });
+        const response = await call(patchSession, { ...byKey(session), body: { status: "viewed" } });
+        expect(response.status).toBe(200);
+      }
+    });
+
+    it("limits how often one checkout is restarted", async () => {
+      const session = await open({ productId: (await sellable()).id });
+      await expire(session.id);
+      let made = 0;
+      for (let i = 0; i < 35; i++) {
+        browser.clear();
+        if (await restart(session.id)) made++;
+      }
+      expect(made).toBe(30);
+      expect(redirected.to).toContain("problem=rate_limited");
+    });
+
+    it("knows when a payment for a product is under way", async () => {
+      const product = await sellable();
+      const session = await open({ productId: product.id });
+      const underWay = () => db.transaction((tx) => hasPaymentUnderWay(tx, product.id));
+      const set = (values: Partial<typeof checkoutSessions.$inferInsert>) =>
+        db.update(checkoutSessions).set(values).where(eq(checkoutSessions.id, session.id));
+      expect(await underWay()).toBe(false);
+      await set({ relayInFlightAt: new Date() });
+      expect(await underWay()).toBe(true);
+      await set({ relayInFlightAt: null, status: "relaying" });
+      expect(await underWay()).toBe(true);
+      await set({ status: "completed", relayTxHash: "0x1" });
+      expect(await underWay()).toBe(false);
+    });
+  });
   });
 });

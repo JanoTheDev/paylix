@@ -1,5 +1,5 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
 import { checkoutSessions, paymentLinks } from "@paylix/db/schema";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 
 /**
@@ -11,6 +11,15 @@ export const paidThroughLink = sql<number>`(
   where ${checkoutSessions.paymentLinkId} = "payment_links"."id"
     and ${inArray(checkoutSessions.status, ["completed", "relaying"])}
 )`;
+
+/** An archived link sells nothing new; a checkout that is already open stays payable. */
+export async function isPaymentLinkActive(linkId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ isActive: paymentLinks.isActive })
+    .from(paymentLinks)
+    .where(eq(paymentLinks.id, linkId));
+  return !!row?.isActive;
+}
 
 /** False once a limited link has been paid as often as it may be. */
 export async function paymentLinkHasRoom(linkId: string): Promise<boolean> {

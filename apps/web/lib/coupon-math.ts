@@ -63,26 +63,3 @@ export function validateCoupon(
   }
   return { ok: true };
 }
-
-/**
- * Decide whether a coupon still applies for a given cycle index (0-based).
- * cycle=0 is the first charge. For subscriptions:
- * - once: only cycle 0.
- * - forever: all cycles.
- * - repeating: cycles 0..durationInCycles-1.
- */
-export function appliesToCycle(
-  coupon: Pick<CouponForMath, "duration" | "durationInCycles">,
-  cycle: number,
-): boolean {
-  if (cycle < 0) return false;
-  switch (coupon.duration) {
-    case "once":
-      return cycle === 0;
-    case "forever":
-      return true;
-    case "repeating":
-      if (!coupon.durationInCycles || coupon.durationInCycles <= 0) return false;
-      return cycle < coupon.durationInCycles;
-  }
-}

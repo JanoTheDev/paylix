@@ -1,14 +1,16 @@
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
-import { cookies } from "next/headers";
-import { notFound, redirect } from "next/navigation";
-import { RotateCcw, XCircle } from "lucide-react";
 import { checkoutSessions } from "@paylix/db/schema";
-import { db } from "@/lib/db";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { RotateCcw, XCircle } from "lucide-react";
+import { cookies, headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+import { limitVisitor } from "@/app/api/_shared/client-ip";
 import { isUuid } from "@/app/api/_shared/pagination";
+import { Button } from "@/components/ui/button";
 import { classifyRestart } from "@/lib/checkout-restart";
 import { checkoutPath, createCheckoutSession } from "@/lib/checkout-sessions";
+import { db } from "@/lib/db";
 import { isHttpUrl } from "@/lib/http-url";
-import { Button } from "@/components/ui/button";
+import { checkRateLimitAsync } from "@/lib/rate-limit";
 
 interface RestartPageProps {
   params: Promise<{ sessionId: string }>;
@@ -22,6 +24,9 @@ const RESTART_COOKIE = "paylix_restart";
 const PROBLEMS: Record<string, string> = {
   link_exhausted: "This payment link has been paid as often as it can be.",
   invalid_state: "This bill is no longer open.",
+  rate_limited: "Too many requests. Please wait a minute and try again.",
+  subscription_change:
+    "This checkout was for changing a subscription. Please start the change again from your customer portal.",
   fee_unavailable: "The payment network did not answer. Please try again in a moment.",
 };
 const DEFAULT_PROBLEM =
@@ -74,6 +79,10 @@ async function createRestartSession(formData: FormData) {
   // the render and the click.
   if (action === "reuse") redirect(`/checkout/${sessionId}`);
 
+  const problem = (code: string) => redirect(`/checkout/restart/${session.id}?problem=${code}`);
+  // As a normal checkout it would start a second subscription next to the old one.
+  if (session.replacesSubscriptionId) problem("subscription_change");
+
   // A second click gets the same new checkout, but only in the browser that made
   // it: the old id is no secret, and the new link opens the buyer's checkout.
   const jar = await cookies();
@@ -94,6 +103,13 @@ async function createRestartSession(formData: FormData) {
         .limit(1)
     : [];
   if (existing) redirect(checkoutPath(existing));
+
+  const visitor = new Request("http://restart", { headers: await headers() });
+  const limits = [
+    await limitVisitor("restart", visitor, 30),
+    await checkRateLimitAsync(`restart-session:${session.id}`, 30, 60_000),
+  ];
+  if (limits.some((limit) => !limit.ok)) problem("rate_limited");
 
   // Today's price, wallet and fee. The coupon is checked again and dropped when
   // it is used up; the buyer's details are not copied, because anybody with the
@@ -122,9 +138,7 @@ async function createRestartSession(formData: FormData) {
   if (!created.ok && networkKey && ["price_not_available", "network_unavailable"].includes(created.code)) {
     created = await restart(null);
   }
-  if (!created.ok) {
-    redirect(`/checkout/restart/${session.id}?problem=${created.code}`);
-  }
+  if (!created.ok) return problem(created.code);
   jar.set(RESTART_COOKIE, created.session.clientSecret, {
     httpOnly: true,
     sameSite: "lax",
@@ -144,6 +158,7 @@ export default async function RestartPage({ params, searchParams }: RestartPageP
     .select({
       status: checkoutSessions.status,
       expiresAt: checkoutSessions.expiresAt,
+      replacesSubscriptionId: checkoutSessions.replacesSubscriptionId,
     })
     .from(checkoutSessions)
     .where(eq(checkoutSessions.id, sessionId))
@@ -165,6 +180,20 @@ export default async function RestartPage({ params, searchParams }: RestartPageP
 
   if (action === "reuse") {
     redirect(`/checkout/${sessionId}`);
+  }
+
+  if (session.replacesSubscriptionId) {
+    return (
+      <div className="w-full max-w-[480px] rounded-xl border border-border bg-surface-1 p-8 text-center">
+        <div className="mb-3 flex justify-center">
+          <RotateCcw size={40} strokeWidth={1.5} className="text-foreground-dim" />
+        </div>
+        <h1 className="mb-2 text-xl font-semibold tracking-tight">Start the change again</h1>
+        <p className="text-sm leading-relaxed text-foreground-muted">
+          {PROBLEMS.subscription_change}
+        </p>
+      </div>
+    );
   }
 
   // action === "create_new" — the source session is terminal. Ask before
