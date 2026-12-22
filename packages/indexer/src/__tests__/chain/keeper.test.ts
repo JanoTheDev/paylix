@@ -328,6 +328,22 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     expect(most).toBeGreaterThan(5);
   });
 
+  it("keeps a cancel for tomorrow when the contract's daily limit is reached", async () => {
+    if (!lab.isV2) return;
+    const alerts = vi.spyOn(await import("../../operator-alert"), "alertOperator").mockResolvedValue(true);
+    const sub = await lab.subscribe(await lab.makeBuyer(), { cancelRequestedAt: new Date(0) });
+    await lab.send("setRelayerCancelLimit", [0n]);
+    await keeper.sweepLongPastDue();
+    await later();
+    await keeper.sweepLongPastDue();
+    expect((await lab.reload(sub.id)).cancelRequestedAt).not.toBeNull();
+    expect(alerts).toHaveBeenCalledTimes(1);
+    await lab.send("setRelayerCancelLimit", [100n]);
+    await later();
+    await keeper.sweepLongPastDue();
+    expect((await lab.onChain(sub.onChainId as string)).status).toBe("cancelled");
+  });
+
   // Last: it loads the modules anew.
   it("stops with a clear message when its key may not charge", async () => {
     vi.resetModules();

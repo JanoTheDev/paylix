@@ -13,8 +13,9 @@ import {
   type ChainSubscription,
   type Route,
 } from "./chain-subscription";
-import { hasEvent, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI } from "./subscription-abi";
+import { hasEvent, revertOf, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI } from "./subscription-abi";
 import { errorText } from "./error-text";
+import { alertOperator } from "./operator-alert";
 import { lookUpTx, NotSentError, RECEIPT_TIMEOUT_MS, sendTx, waitForTx } from "./send-tx";
 import { emitSubscriptionEvent, getAccess, type Access } from "./billing";
 import { sendSubscriptionEmail } from "./emails/send-subscription-email";
@@ -354,6 +355,7 @@ async function fail(sub: Subscription, reason: FailureReason) {
       .returning();
     if (row && isFirst) {
       await emitSubscriptionEvent(tx, row, "subscription.past_due", { status: "past_due", reason });
+      await sendSubscriptionEmail({ kind: "past-due-reminder", subscriptionId: row.id }, tx);
     }
     return row !== undefined;
   });
@@ -362,11 +364,6 @@ async function fail(sub: Subscription, reason: FailureReason) {
   const next =
     failures >= MAX_FAILED_CHARGES ? "cancelling" : `next try ${computeNextRetryAt(failures, now).toISOString()}`;
   console.log(`[Keeper] ${sub.id} could not be charged (${reason}, failure ${failures}), ${next}`);
-  if (isFirst) {
-    void sendSubscriptionEmail({ kind: "past-due-reminder", subscriptionId: sub.id }).catch((err) =>
-      console.error(`[Keeper] Past due mail for ${sub.id} failed:`, errorText(err)),
-    );
-  }
 }
 
 /** Marks a subscription as past due that the chain already calls so. */
@@ -410,8 +407,22 @@ async function cancelRow(route: Route, access: Access, id: string) {
     await cancelOnChain(route, access, sub, reason);
   } catch (err) {
     console.error(`[Keeper] Cancelling ${id} failed:`, errorText(err));
+    if (revertOf(err)?.reason === "Relayer cancel limit") await tellCancelLimit(route);
     if (sub) await release(sub, OUR_FAULT_WAIT_MS).catch(() => {});
   }
+}
+
+let limitToldOn = "";
+/** The contract caps our cancels per UTC day. The rows wait; the operator hears it once a day. */
+async function tellCancelLimit(route: Route) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (limitToldOn === today) return;
+  limitToldOn = today;
+  await alertOperator("system.relayer_cancel_limit_reached", {
+    networkKey: route.deployment.networkKey,
+    contract: route.manager,
+    help: "Cancellations wait until tomorrow (UTC). The owner can raise it with setRelayerCancelLimit().",
+  }).catch((err) => console.error("[Keeper] Telling the operator failed:", errorText(err)));
 }
 
 async function isPaidOrPending(route: Route, sub: Subscription): Promise<boolean> {
@@ -494,16 +505,13 @@ export async function finishCancel(sub: Subscription, reason: string) {
       .returning();
     if (row) {
       await emitSubscriptionEvent(tx, row, "subscription.cancelled", { status: "cancelled", reason });
+      await sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: row.id }, tx);
       return true;
     }
     await tx.update(subscriptions).set(closed).where(eq(subscriptions.id, sub.id));
     return false;
   });
-  if (!wasOpen) return;
-  console.log(`[Keeper] ${sub.id} is cancelled on chain (${reason})`);
-  void sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: sub.id }).catch((err) =>
-    console.error(`[Keeper] Cancelled mail for ${sub.id} failed:`, errorText(err)),
-  );
+  if (wasOpen) console.log(`[Keeper] ${sub.id} is cancelled on chain (${reason})`);
 }
 
 /** Gifts are not on the chain: their date only says when they end. */

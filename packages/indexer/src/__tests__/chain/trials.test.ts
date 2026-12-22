@@ -217,4 +217,21 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
     expect(await lab.onChain(id)).toMatchObject({ status: "cancelled", charged: 1 });
     expect((await lab.reload(trial.id)).status).toBe("cancelled");
   });
+
+  it("reminds and welcomes once, with two servers", async () => {
+    const trial = await lab.startTrial(await lab.makeBuyer(), { days: 14 });
+    const both = () =>
+      Promise.all([
+        trials.runTrialReminderTick(),
+        trials.runTrialReminderTick(),
+        trials.runTrialStartedEmailTick(),
+        trials.runTrialStartedEmailTick(),
+      ]);
+    await both();
+    expect(mails.map((m) => m.kind)).toEqual(["trial-started"]);
+    await lab.travel(12 * DAY);
+    await both();
+    expect(mails.map((m) => m.kind)).toEqual(["trial-started", "trial-ending-soon"]);
+    expect((await lab.events(trial.id)).map((e) => e.event)).toEqual(["subscription.trial_ending"]);
+  });
 });

@@ -314,14 +314,12 @@ async function fail(sub: Subscription, reason: TrialConversionError) {
         reason: PUBLIC_REASON[reason] ?? reason,
         trialEndsAt: row.trialEndsAt?.toISOString() ?? null,
       });
+      await sendTrialEmail({ kind: "trial-conversion-failed", subscriptionId: row.id, reason }, tx);
     }
     return row !== undefined;
   });
   if (!changed) return;
   console.log(`[TrialConverter] ${sub.id} did not convert (${reason}, try ${attempts})`);
-  if (isFirst) {
-    void sendTrialEmail({ kind: "trial-conversion-failed", subscriptionId: sub.id, reason });
-  }
 }
 
 /** Reminds the buyer up to three days before the first charge. Once per trial. */
@@ -336,7 +334,7 @@ export async function runTrialReminderTick(): Promise<{ scanned: number }> {
   const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(isDue).limit(50);
   for (const { id } of rows) {
     try {
-      const sub = await db.transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         const [row] = await tx
           .update(subscriptions)
           .set({ trialReminderSentAt: now })
@@ -346,10 +344,9 @@ export async function runTrialReminderTick(): Promise<{ scanned: number }> {
           await emitSubscriptionEvent(tx, row, "subscription.trial_ending", {
             trialEndsAt: row.trialEndsAt?.toISOString() ?? null,
           });
+          await sendTrialEmail({ kind: "trial-ending-soon", subscriptionId: id }, tx);
         }
-        return row;
       });
-      if (sub) await sendTrialEmail({ kind: "trial-ending-soon", subscriptionId: id });
     } catch (err) {
       console.error("[TrialReminder] failed for", id, errorText(err));
     }
@@ -366,12 +363,14 @@ export async function runTrialStartedEmailTick(): Promise<{ scanned: number }> {
   const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(isDue).limit(50);
   for (const { id } of rows) {
     try {
-      const [row] = await db
-        .update(subscriptions)
-        .set({ trialStartedEmailSentAt: new Date() })
-        .where(and(eq(subscriptions.id, id), isDue))
-        .returning({ id: subscriptions.id });
-      if (row) await sendTrialEmail({ kind: "trial-started", subscriptionId: id });
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(subscriptions)
+          .set({ trialStartedEmailSentAt: new Date() })
+          .where(and(eq(subscriptions.id, id), isDue))
+          .returning({ id: subscriptions.id });
+        if (row) await sendTrialEmail({ kind: "trial-started", subscriptionId: id }, tx);
+      });
     } catch (err) {
       console.error("[TrialStartedEmail] failed for", id, errorText(err));
     }
