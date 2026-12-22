@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -54,15 +54,21 @@ export function Workspace({
   ...info
 }: WorkspaceInfo & { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const identity = `${info.user.email}:${info.teamId}:${info.mode}`;
   const [switching, setSwitching] = useState(false);
   const tabs = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
-    // The cookie is shared, so another tab's switch changed this tab too.
+    // The session is shared, so a switch in one tab changes them all. Every tab
+    // says what it shows when it opens, because a team can also change outside
+    // the menu: an accepted invitation, a login. `null` is a tab that leaves.
     const channel = new BroadcastChannel(CHANNEL);
     tabs.current = channel;
-    channel.onmessage = () =>
-      window.location.assign(sectionOf(window.location.pathname));
+    channel.onmessage = ({ data }) => {
+      if (data !== identity) window.location.assign(sectionOf(window.location.pathname));
+    };
+    channel.postMessage(identity);
     // The Back button can bring a page back exactly as it was left.
     const onShow = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
@@ -72,7 +78,7 @@ export function Workspace({
       channel.close();
       window.removeEventListener("pageshow", onShow);
     };
-  }, []);
+  }, [identity]);
 
   function leaveTo(path: string) {
     tabs.current?.postMessage(null);
@@ -86,7 +92,10 @@ export function Workspace({
       await change();
       leaveTo(sectionOf(pathname));
     } catch (err) {
+      // No answer: the server may have switched all the same.
+      if (err instanceof TypeError) return leaveTo(sectionOf(pathname));
       setSwitching(false);
+      router.refresh();
       toast.error(errorMessage(err, "Could not switch. Please try again."));
     }
   }

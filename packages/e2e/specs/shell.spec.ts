@@ -107,6 +107,76 @@ describe("the dashboard frame", () => {
     await lab.sql`DELETE FROM member WHERE id = 'third-team'`;
   });
 
+  test("a switch whose answer is lost shows the team the server is in", async () => {
+    await lab.sql`INSERT INTO member (id, organization_id, user_id, role) VALUES ('fourth-team', ${other.org}, ${shop.user}, 'member')`;
+    const [{ name }] = await lab.sql`SELECT name FROM organization WHERE id = ${other.org}`;
+    const page = await (await signedIn(shop)).context.newPage();
+    await page.goto(`${APP_URL}/products`);
+    await page.route("**/organization/set-active", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByRole("button", { name: /Switch team/ }).click();
+    await page.getByRole("menuitem", { name }).click();
+    await page.getByText("Tea of the second").first().waitFor();
+    expect(await page.getByText("Beans of the first").count()).toBe(0);
+    await lab.sql`DELETE FROM member WHERE id = 'fourth-team'`;
+  });
+
+  test("joining a team in one tab moves the others along", async () => {
+    await lab.sql`INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id)
+      VALUES ('join-me', ${other.org}, ${shop.email}, 'member', 'pending', now() + interval '1 day', ${other.user})`;
+    const [{ name }] = await lab.sql`SELECT name FROM organization WHERE id = ${other.org}`;
+    const { context } = await signedIn(shop);
+    const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
+    await first.goto(`${APP_URL}/products`);
+    await first.getByText("Beans of the first").first().waitFor();
+    await second.goto(`${APP_URL}/invite/join-me`);
+    await second.getByRole("button", { name: "Join team" }).click();
+    await second.waitForURL(/\/overview/);
+
+    await first.getByRole("button", { name: new RegExp(`Team: ${name}`) }).waitFor();
+    await first.getByText("Tea of the second").first().waitFor();
+    expect(await first.getByText("Beans of the first").count()).toBe(0);
+    await lab.sql`DELETE FROM member WHERE organization_id = ${other.org} AND user_id = ${shop.user}`;
+  });
+
+  test("a search cleared before its answer stays cleared", async () => {
+    const page = await (await signedIn(shop)).context.newPage();
+    await page.goto(`${APP_URL}/products`);
+    const field = page.getByRole("searchbox", { name: "Search products" });
+    await page.route(/products\?.*q=nothing/, async (route) => {
+      await new Promise((r) => setTimeout(r, 1_000));
+      await route.continue().catch(() => {});
+    });
+    const asked = page.waitForRequest(/products\?.*q=nothing/);
+    await field.fill("nothing");
+    await asked;
+    await field.fill("");
+    await page.waitForTimeout(2_500);
+    expect(await field.inputValue()).toBe("");
+    expect(page.url()).not.toContain("q=");
+    await page.getByText("Beans of the first").first().waitFor();
+
+    // An address with a search fills the field.
+    await page.goto(`${APP_URL}/products?q=beans`);
+    expect(await field.inputValue()).toBe("beans");
+  });
+
+  test("a link made on one page is on the list that was open just before", async () => {
+    const page = await (await signedIn(shop)).context.newPage();
+    await page.goto(`${APP_URL}/checkout-links`);
+    await page.getByRole("heading", { level: 1, name: "Checkout Links" }).waitFor();
+    const rows = page.getByRole("row", { name: /Beans of the first/ });
+    const before = await rows.count();
+    await menu(page).getByRole("link", { name: "Products" }).click();
+    await page.getByRole("button", { name: "Generate checkout link" }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: /copy/i }).waitFor();
+    await page.keyboard.press("Escape");
+    await menu(page).getByRole("link", { name: "Checkout Links" }).click();
+    await rows.nth(before).waitFor();
+  });
+
   test("the mode this server cannot serve is not offered, whatever an old cookie says", async () => {
     const { context } = await signedIn(shop, {}, "paylix_mode=test");
     const page = await context.newPage();
@@ -180,13 +250,13 @@ describe("the dashboard frame", () => {
     expect((await fetch(`${lab.url}/api/system/status`)).status).toBe(401);
     const both = { cookie: await shop.cookie(), authorization: "Bearer sk_live_unknown" };
     expect((await fetch(`${lab.url}/api/system/status`, { headers: both })).status).toBe(401);
-    await lab.sql`INSERT INTO system_status (key, value, updated_at) VALUES ('indexer_heartbeat', 'ok', now())`;
+    await lab.sql`INSERT INTO system_status (key, value, updated_at) VALUES ('indexer_heartbeat', 'ok', now()), ('keeper_balance_low_fired:base', 'true', now())`;
     const started = Date.now();
     const res = await fetch(`${lab.url}/api/system/status`, { headers: { cookie: await shop.cookie() } });
     expect(await res.json()).toEqual({
       indexerOnline: true,
       relayer: { configured: true, low: expect.any(Boolean) },
-      keeper: { configured: true, low: expect.any(Boolean) },
+      keeper: { configured: true, low: true },
     });
     expect(Date.now() - started).toBeLessThan(3_500);
   });
