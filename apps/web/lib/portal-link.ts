@@ -1,6 +1,6 @@
 import { customers, organization, subscriptions } from "@paylix/db/schema";
 import { renderString, sendMail } from "@paylix/mailer";
-import { and, desc, eq, exists, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, exists, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { signPortalToken } from "./portal-tokens";
 import { safeMessage } from "./relayer";
@@ -21,6 +21,14 @@ export function portalUrl(customerId: string): string {
   return `${base}/portal/${customerId}?token=${signPortalToken(customerId)}`;
 }
 
+const hasSubscription = (which?: SQL) =>
+  exists(
+    db
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.customerId, customers.id), which)),
+  );
+
 /**
  * Mails a sign-in link to the address on file. Who asks never learns whether
  * there is such a customer, so this has no answer and throws nothing.
@@ -38,15 +46,12 @@ export async function mailPortalLinks(who: { customerId: string } | { email: str
       .where(
         and(
           match,
-          isNull(customers.deletedAt),
-          "email" in who
-            ? exists(
-                db
-                  .select({ id: subscriptions.id })
-                  .from(subscriptions)
-                  .where(eq(subscriptions.customerId, customers.id)),
-              )
-            : undefined,
+          // A deleted customer who is still charged has to be able to cancel.
+          or(
+            isNull(customers.deletedAt),
+            hasSubscription(notInArray(subscriptions.status, ["cancelled", "expired"])),
+          ),
+          "email" in who ? hasSubscription() : undefined,
         ),
       )
       .orderBy(desc(customers.createdAt))

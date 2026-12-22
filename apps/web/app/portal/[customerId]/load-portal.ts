@@ -32,11 +32,19 @@ function loadSubscriptions(customerId: string) {
       sub: subscriptions,
       productName: products.name,
       billingInterval: products.billingInterval,
-      // Where "Subscribe again" starts from.
+      // Where "Subscribe again" starts from: a change cannot be started again,
+      // so it is the last normal checkout of the same plan.
       checkoutId: sql<string | null>`(
-        select ${checkoutSessions.id} from ${checkoutSessions}
-        where ${checkoutSessions.subscriptionId} = ${subscriptions.id}
-        order by ${checkoutSessions.createdAt} desc limit 1
+        select past.id from ${checkoutSessions} past
+        join ${subscriptions} bought on bought.id = past.subscription_id
+        where bought.customer_id = "subscriptions"."customer_id"
+          and past.product_id = "subscriptions"."product_id"
+          and past.replaces_subscription_id is null
+        order by past.created_at desc limit 1
+      )`,
+      isReplaced: sql<boolean>`exists (
+        select 1 from ${subscriptions} successor
+        where successor.replaces_subscription_id = "subscriptions"."id"
       )`,
     })
     .from(subscriptions)
@@ -50,6 +58,7 @@ function describeSubscription({
   productName,
   billingInterval,
   checkoutId,
+  isReplaced,
 }: Awaited<ReturnType<typeof loadSubscriptions>>[number]) {
   const token = tokenOf(sub.networkKey, sub.tokenSymbol);
   const amount = sub.amount ?? sub.pendingPermitSignature?.intent.amount ?? null;
@@ -70,6 +79,8 @@ function describeSubscription({
     /** It takes over from another one and starts later. */
     isChange: sub.replacesSubscriptionId !== null,
     cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+    /** Only who scheduled the end may take it back. */
+    mayKeep: sub.cancelScheduledBy !== "merchant",
     beingCancelled: sub.cancelRequestedAt !== null,
     pausedBy: sub.pausedBy,
     isGift: sub.isGift,
@@ -82,7 +93,7 @@ function describeSubscription({
           : null,
     canChange: viaPermit,
     canAddBackup: viaPermit && sub.onChainId !== null,
-    checkoutId,
+    checkoutId: isReplaced ? null : checkoutId,
   };
 }
 export type PortalSubscription = ReturnType<typeof describeSubscription>;

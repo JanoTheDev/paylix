@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LoadingState } from "@/components/paykit/feedback";
 import { PageShell } from "@/components/paykit/page-shell";
+import { mailIsSetUp } from "@/lib/account-mail";
 import { db } from "@/lib/db";
 import { portalCookieName } from "@/lib/portal-auth";
 import { verifyPortalToken } from "@/lib/portal-tokens";
@@ -37,7 +38,7 @@ export default async function PortalPage({ params, searchParams }: PortalPagePro
   }
 
   const cookie = (await cookies()).get(portalCookieName(customerId))?.value;
-  if (!cookie || !verifyPortalToken(cookie, customerId)) return <SignIn customerId={customerId} />;
+  if (!cookie || !verifyPortalToken(cookie, customerId)) return <SignIn customerId={customerId} canMail={mailIsSetUp()} />;
   return (
     <Suspense
       fallback={
@@ -54,6 +55,6 @@ export default async function PortalPage({ params, searchParams }: PortalPagePro
 
 async function PortalContent({ customerId }: { customerId: string }) {
   const [customer] = await db.select().from(customers).where(eq(customers.id, customerId));
-  if (!customer) return <SignIn customerId={customerId} />;
+  if (!customer) return <SignIn customerId={customerId} canMail={mailIsSetUp()} />;
   return <PortalClient portal={await loadPortal(customer)} />;
 }

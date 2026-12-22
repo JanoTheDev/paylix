@@ -6,8 +6,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-message";
 
+function helpText(sent: boolean, isKnown: boolean): string {
+  if (sent) {
+    return isKnown
+      ? "If the shop has an email address for you, a new link is on its way. It works for 24 hours."
+      : "If you have a subscription with this address, a link is on its way. It works for 24 hours.";
+  }
+  return isKnown
+    ? "For your safety a link works only for a while. We can send a new one to the email address the shop has for you."
+    : "Enter the email address of your subscription. We send you a link to sign in.";
+}
+
 /** Mails a sign-in link: to the customer of an old link, or to a typed address. */
-export function SignIn({ customerId }: { customerId?: string }) {
+export function SignIn({ customerId, canMail }: { customerId?: string; canMail: boolean }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -43,15 +54,11 @@ export function SignIn({ customerId }: { customerId?: string }) {
               : "See your subscriptions"}
         </h1>
         <p role="status" className="text-sm leading-relaxed text-foreground-muted">
-          {state === "sent"
-            ? customerId
-              ? "If the shop has an email address for you, a new link is on its way. It works for 24 hours."
-              : "If you have bought something with this address, a link is on its way. It works for 24 hours."
-            : customerId
-              ? "For your safety a link works only for a while. We can send a new one to the email address the shop has for you."
-              : "Enter the email address you paid with. We send you a link to sign in."}
+          {canMail
+            ? helpText(state === "sent", customerId !== undefined)
+            : "This site cannot send mails. Please ask the shop for a new link."}
         </p>
-        {state !== "sent" && (
+        {canMail && state !== "sent" && (
           <form onSubmit={send} className="mt-6 flex flex-col gap-3 text-left">
             {!customerId && (
               <div className="flex flex-col gap-2">

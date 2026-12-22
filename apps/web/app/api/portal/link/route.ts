@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { apiError } from "@/lib/api-error";
 import { mailPortalLinks } from "@/lib/portal-link";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
-import { clientIpKey } from "../../_shared/client-ip";
+import { clientIp } from "../../_shared/client-ip";
 import { apiOk, parseWith, readJsonBody } from "../../_shared/http";
 
 const HOUR = 60 * 60 * 1000;
@@ -20,8 +20,10 @@ export async function POST(request: Request) {
 
   const who = parsed.data;
   const target = "email" in who ? who.email.toLowerCase() : who.customerId;
+  // Behind an unknown proxy everybody would share one count.
+  const ip = clientIp(request);
   const limits = await Promise.all([
-    checkRateLimitAsync(`portal-link-ip:${clientIpKey(request)}`, 20, HOUR),
+    ip ? checkRateLimitAsync(`portal-link-ip:${ip}`, 20, HOUR) : { ok: true },
     checkRateLimitAsync(`portal-link:${target}`, 3, HOUR),
   ]);
   if (limits.some((limit) => !limit.ok)) {

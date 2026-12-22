@@ -24,6 +24,7 @@ const PROBLEMS: Record<string, string> = {
   allowance_revoked: "The wallet no longer allows this payment.",
   token_blocked: "The coin's issuer refused the payment.",
   permit_expired: "Your signature has expired.",
+  intent_schema_outdated: "What you signed is no longer valid.",
   nonce_drift: "Something else you signed has replaced the signature for this payment.",
 };
 /** More money in the wallet solves these; the others above need a new signature. */
@@ -189,7 +190,7 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
           status === "paused" &&
           sub.pausedBy !== "merchant" &&
           button("Resume", "resume")}
-        {settled && !cancelOnly && status === "active" && sub.cancelAtPeriodEnd && (
+        {settled && !cancelOnly && status === "active" && sub.cancelAtPeriodEnd && sub.mayKeep && (
           <Button
             variant="outline"
             size="sm"
@@ -240,7 +241,11 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
         open={open === "trial"}
         onOpenChange={close}
         title={`Cancel ${sub.productName}?`}
-        description="It ends at once and nothing is charged."
+        description={
+          sub.isChange && sub.trialEndsAt
+            ? `It ends at once and nothing is charged. You also lose the time you still have, until ${formatDate(sub.trialEndsAt)}.`
+            : "It ends at once and nothing is charged."
+        }
         confirmLabel="Cancel now"
         cancelLabel="Keep it"
         variant="destructive"
@@ -268,7 +273,7 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
         open={open === "wallet"}
         onOpenChange={close}
         title="Pay from another wallet"
-        description={`You sign the same plan with the new wallet on the next page. Nothing is charged before ${nextCharge ? formatDate(nextCharge) : "the next payment"}, and the old wallet is not used any more.`}
+        description={`You sign the same plan with the new wallet on the next page. Nothing is charged before ${nextCharge ? formatDate(nextCharge) : "the next payment"}, and the old wallet is not used any more. You pay what the shop asks for this plan today: you see the price before you sign.`}
         confirmLabel="Continue"
         cancelLabel="Not now"
         onConfirm={() => toCheckout()}
