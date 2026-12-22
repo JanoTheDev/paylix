@@ -7,5 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    // Making and dropping a test database takes long on a busy machine.
+    hookTimeout: 60_000,
   },
 });
