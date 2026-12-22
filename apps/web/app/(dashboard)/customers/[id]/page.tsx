@@ -1,49 +1,57 @@
-import { notFound } from "next/navigation";
+import { customers, invoices, payments, products, subscriptions } from "@paylix/db/schema";
 import { and, desc, eq } from "drizzle-orm";
-import {
-  customers,
-  invoices,
-  payments,
-  products,
-  subscriptions,
-} from "@paylix/db/schema";
+import { notFound } from "next/navigation";
+import { isUuid } from "@/app/api/_shared/pagination";
 import { db } from "@/lib/db";
-import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
+import { getActiveOrgOrRedirect, hasRole } from "@/lib/require-active-org";
+import { productOptions } from "../../product-options";
 import CustomerDetailView from "./customer-detail-view";
 
-export default async function CustomerDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { organizationId, livemode } = await getActiveOrgOrRedirect();
-  const { id } = await params;
+/** Of each kind. The rest is a search away in the full list. */
+const SHOWN = 50;
 
-  const [customer] = await db
-    .select()
-    .from(customers)
-    .where(and(eq(customers.id, id), orgScope(customers, { organizationId, livemode })))
-    .limit(1);
+export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const [ctx, { id }] = await Promise.all([getActiveOrgOrRedirect(), params]);
+  if (!isUuid(id)) notFound();
 
-  if (!customer) notFound();
-
-  const [customerPayments, customerSubscriptions, customerInvoices] =
+  const [[customer], customerPayments, customerSubscriptions, customerInvoices, plans] =
     await Promise.all([
+      db
+        .select({
+          id: customers.id,
+          customerId: customers.customerId,
+          firstName: customers.firstName,
+          lastName: customers.lastName,
+          email: customers.email,
+          phone: customers.phone,
+          walletAddress: customers.walletAddress,
+          country: customers.country,
+          taxId: customers.taxId,
+          source: customers.source,
+          metadata: customers.metadata,
+          createdAt: customers.createdAt,
+          deletedAt: customers.deletedAt,
+        })
+        .from(customers)
+        .where(and(eq(customers.id, id), orgScope(customers, ctx))),
       db
         .select({
           id: payments.id,
           amount: payments.amount,
-          fee: payments.fee,
+          refundedCents: payments.refundedCents,
           status: payments.status,
+          token: payments.token,
+          networkKey: payments.chain,
           txHash: payments.txHash,
           createdAt: payments.createdAt,
           productName: products.name,
         })
         .from(payments)
-        .leftJoin(products, eq(payments.productId, products.id))
-        .where(and(eq(payments.customerId, id), orgScope(payments, { organizationId, livemode })))
-        .orderBy(desc(payments.createdAt)),
+        .innerJoin(products, eq(payments.productId, products.id))
+        .where(and(eq(payments.customerId, id), orgScope(payments, ctx)))
+        .orderBy(desc(payments.createdAt), desc(payments.id))
+        .limit(SHOWN),
       db
         .select({
           id: subscriptions.id,
@@ -51,23 +59,23 @@ export default async function CustomerDetailPage({
           createdAt: subscriptions.createdAt,
           nextChargeDate: subscriptions.nextChargeDate,
           trialEndsAt: subscriptions.trialEndsAt,
+          isGift: subscriptions.isGift,
           productName: products.name,
-          metadata: subscriptions.metadata,
           pausedBy: subscriptions.pausedBy,
+          cancelAtPeriodEnd: subscriptions.cancelAtPeriodEnd,
         })
         .from(subscriptions)
-        .leftJoin(products, eq(subscriptions.productId, products.id))
-        .where(
-          and(
-            eq(subscriptions.customerId, id),
-            orgScope(subscriptions, { organizationId, livemode }),
-          ),
-        )
-        .orderBy(desc(subscriptions.createdAt)),
+        .innerJoin(products, eq(subscriptions.productId, products.id))
+        .where(and(eq(subscriptions.customerId, id), orgScope(subscriptions, ctx)))
+        .orderBy(desc(subscriptions.createdAt), desc(subscriptions.id))
+        .limit(SHOWN),
       db
         .select({
           id: invoices.id,
           number: invoices.number,
+          customerName: invoices.customerName,
+          customerEmail: invoices.customerEmail,
+          taxCents: invoices.taxCents,
           totalCents: invoices.totalCents,
           currency: invoices.currency,
           issuedAt: invoices.issuedAt,
@@ -75,56 +83,22 @@ export default async function CustomerDetailPage({
           hostedToken: invoices.hostedToken,
         })
         .from(invoices)
-        .where(
-          and(eq(invoices.customerId, id), orgScope(invoices, { organizationId, livemode })),
-        )
-        .orderBy(desc(invoices.issuedAt)),
+        .where(and(eq(invoices.customerId, id), orgScope(invoices, ctx)))
+        .orderBy(desc(invoices.issuedAt), desc(invoices.id))
+        .limit(SHOWN),
+      productOptions(ctx, "subscription"),
     ]);
-
-  const name =
-    customer.firstName || customer.lastName
-      ? [customer.firstName, customer.lastName].filter(Boolean).join(" ")
-      : null;
-
-  const metadata = (customer.metadata as Record<string, string> | null) ?? {};
+  if (!customer) notFound();
 
   return (
     <CustomerDetailView
-      customer={{
-        id: customer.id,
-        name,
-        email: customer.email,
-        phone: customer.phone,
-        walletAddress: customer.walletAddress,
-        country: customer.country,
-        taxId: customer.taxId,
-        source: customer.source,
-      }}
-      metadata={metadata}
+      customer={{ ...customer, metadata: customer.metadata ?? {} }}
       payments={customerPayments}
-      subscriptions={customerSubscriptions.map((s) => ({
-        id: s.id,
-        status: s.status,
-        createdAt: s.createdAt,
-        nextChargeDate: s.nextChargeDate,
-        trialEndsAt: s.trialEndsAt,
-        productName: s.productName,
-        metadata: (s.metadata as Record<string, string> | null) ?? {},
-        pausedBy: s.pausedBy,
-      }))}
-      invoices={customerInvoices.map((i) => ({
-        id: i.id,
-        number: i.number,
-        totalCents: i.totalCents,
-        currency: i.currency,
-        issuedAt: i.issuedAt,
-        emailStatus: i.emailStatus as
-          | "pending"
-          | "sent"
-          | "failed"
-          | "skipped",
-        hostedToken: i.hostedToken,
-      }))}
+      subscriptions={customerSubscriptions}
+      invoices={customerInvoices}
+      plans={plans}
+      shown={SHOWN}
+      canManage={hasRole(ctx)}
     />
   );
 }
