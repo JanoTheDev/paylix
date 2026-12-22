@@ -1,144 +1,127 @@
-import { db } from "@/lib/db";
-import { NextResponse } from "next/server";
-import {
-  subscriptions,
-  products,
-  customers as customersTable,
-} from "@paylix/db/schema";
+import { products, subscriptions } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
-import { resolveActiveOrg } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
-import { recordAudit } from "@/lib/audit";
+import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
+import { giftSubscriptionSchema } from "@/lib/api-schemas/subscriptions";
+import { recordAudit } from "@/lib/audit";
 import { intervalToSeconds } from "@/lib/billing-intervals";
-import { dispatchWebhooks } from "@/lib/webhook-dispatch";
-import { findBlocklistMatch, BLOCKLIST_MESSAGE } from "@/lib/blocklist";
+import { BLOCKLIST_MESSAGE, findBlocklistMatch } from "@/lib/blocklist";
 import { loadOrgBlocklist } from "@/lib/blocklist-load";
+import { db } from "@/lib/db";
+import { findCustomer } from "@/lib/find-customer";
 import { withIdempotency } from "@/lib/idempotency";
+import { orgScope } from "@/lib/org-scope";
+import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
+import { emitSubscriptionEvent } from "@/lib/subscription-events";
 import { clientIp } from "../../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../../_shared/http";
-import { requireRole } from "../../_shared/roles";
 
-const giftSchema = z.object({
-  productId: z.string().uuid(),
-  customerId: z.string().min(1),
-  expiresAt: z.string().datetime().optional(),
-  metadata: z.record(z.string()).optional(),
-});
+/** Gives a subscription without a payment. Nothing of it is on the chain. */
+export const POST = apiRoute(
+  { allowKey: true, roles: PRIVILEGED_ROLES },
+  (request, caller) =>
+    withIdempotency(request, caller, async (rawBody) => {
+      const body = parseJsonBody(rawBody);
+      if (!body.ok) return body.response;
+      const parsed = parseWith(giftSubscriptionSchema, body.data);
+      if (!parsed.ok) return parsed.response;
+      const { productId, metadata = {} } = parsed.data;
+      const expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
+      if (expiresAt && expiresAt.getTime() <= Date.now()) {
+        return apiError("validation_failed", "expiresAt must be in the future");
+      }
 
-/**
- * Merchant-only endpoint to grant a free subscription with no on-chain
- * activity. The sub rides through the rest of the product the same way
- * as a paid one — invoices, webhooks, portal actions — except the
- * keeper never calls chargeSubscription on it.
- */
-export async function POST(request: Request) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, userId, livemode } = ctx;
+      const [[product], customer, blocklist] = await Promise.all([
+        db
+          .select()
+          .from(products)
+          .where(and(eq(products.id, productId), orgScope(products, caller))),
+        findCustomer(caller, parsed.data.customerId),
+        loadOrgBlocklist(caller.organizationId, caller.livemode),
+      ]);
+      if (!product) return apiError("not_found", "Product not found", 404);
+      if (product.type !== "subscription") {
+        return apiError("invalid_product", "Gift requires a subscription product", 409);
+      }
+      if (!customer) return apiError("not_found", "Customer not found", 404);
+      const blocked = findBlocklistMatch({
+        wallet: customer.walletAddress,
+        email: customer.email,
+        country: customer.country,
+        entries: blocklist,
+      });
+      if (blocked) return apiError("blocked", BLOCKLIST_MESSAGE, 403);
 
-  // Granting a free subscription gives away product for nothing.
-  const role = await requireRole(ctx);
-  if (!role.ok) return role.response;
+      const gift = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(subscriptions)
+          .values({
+            productId: product.id,
+            organizationId: caller.organizationId,
+            livemode: caller.livemode,
+            customerId: customer.id,
+            subscriberAddress: "",
+            contractAddress: "",
+            networkKey: "",
+            tokenSymbol: "",
+            status: "active",
+            intervalSeconds: intervalToSeconds(product.billingInterval),
+            nextChargeDate: expiresAt,
+            currentPeriodStart: new Date(),
+            currentPeriodEnd: expiresAt,
+            metadata,
+            isGift: true,
+            giftExpiresAt: expiresAt,
+          })
+          .returning();
+        await emitSubscriptionEvent(tx, row, "subscription.created", {
+          checkoutId: null,
+          amount: 0,
+          currency: null,
+          chain: null,
+          interval: row.intervalSeconds,
+          subscriberAddress: null,
+          merchantAddress: null,
+          txHash: null,
+          gift: true,
+          expiresAt: expiresAt?.toISOString() ?? null,
+        });
+        return row;
+      });
 
-  return withIdempotency(request, organizationId, async (rawBody) => {
-    const body = parseJsonBody(rawBody);
-    if (!body.ok) return body.response;
-    const parsed = parseWith(giftSchema, body.data);
-    if (!parsed.ok) return parsed.response;
-
-  const { productId, customerId: extCustomerId } = parsed.data;
-  const expiresAt = parsed.data.expiresAt
-    ? new Date(parsed.data.expiresAt)
-    : null;
-
-  const [product] = await db
-    .select()
-    .from(products)
-    .where(
-      and(eq(products.id, productId), orgScope(products, { organizationId, livemode })),
-    )
-    .limit(1);
-  if (!product) return apiError("not_found", "Product not found", 404);
-  if (product.type !== "subscription") {
-    return apiError("invalid_product", "Gift requires a subscription product", 409);
-  }
-
-  const [customer] = await db
-    .select()
-    .from(customersTable)
-    .where(
-      and(
-        eq(customersTable.customerId, extCustomerId),
-        orgScope(customersTable, { organizationId, livemode }),
-      ),
-    )
-    .limit(1);
-  if (!customer) return apiError("not_found", "Customer not found", 404);
-
-  const blocklist = await loadOrgBlocklist(organizationId, livemode);
-  if (blocklist.length > 0) {
-    const hit = findBlocklistMatch({
-      wallet: customer.walletAddress ?? null,
-      email: customer.email ?? null,
-      country: customer.country ?? null,
-      entries: blocklist,
-    });
-    if (hit) {
-      return apiError("blocked", BLOCKLIST_MESSAGE, 403);
-    }
-  }
-
-  const intervalSeconds = intervalToSeconds(product.billingInterval);
-  const now = new Date();
-  const nextChargeDate = expiresAt;
-
-  const [row] = await db
-    .insert(subscriptions)
-    .values({
-      productId: product.id,
-      organizationId,
-      customerId: customer.id,
-      subscriberAddress: "",
-      contractAddress: "",
-      networkKey: "",
-      tokenSymbol: "",
-      status: "active",
-      intervalSeconds,
-      nextChargeDate,
-      currentPeriodStart: now,
-      currentPeriodEnd: expiresAt,
-      metadata: parsed.data.metadata ?? {},
-      isGift: true,
-      giftExpiresAt: expiresAt,
-      livemode,
-    })
-    .returning();
-
-  void recordAudit({
-    organizationId,
-    userId,
-    action: "subscription.gifted",
-    resourceType: "subscription",
-    resourceId: row.id,
-    details: {
-      productId: product.id,
-      customerId: customer.customerId,
-      expiresAt: expiresAt?.toISOString() ?? null,
-    },
-    ipAddress: clientIp(request),
-  });
-
-  void dispatchWebhooks(organizationId, "subscription.created", {
-    subscriptionId: row.id,
-    productId: product.id,
-    customerId: customer.customerId,
-    gift: true,
-    expiresAt: expiresAt?.toISOString() ?? null,
-      metadata: row.metadata ?? {},
-    }, livemode).catch((err) => console.error("[gift] webhook failed:", err));
-
-    return NextResponse.json(row, { status: 201 });
-  });
-}
+      void recordAudit({
+        organizationId: caller.organizationId,
+        livemode: caller.livemode,
+        userId: caller.userId,
+        apiKeyId: caller.apiKeyId,
+        action: "subscription.gifted",
+        resourceType: "subscription",
+        resourceId: gift.id,
+        details: {
+          productId: product.id,
+          customerId: customer.customerId,
+          expiresAt: expiresAt?.toISOString() ?? null,
+        },
+        ipAddress: clientIp(request),
+      });
+      return NextResponse.json(
+        {
+          id: gift.id,
+          productId: gift.productId,
+          customerId: gift.customerId,
+          status: gift.status,
+          intervalSeconds: gift.intervalSeconds,
+          nextChargeDate: gift.nextChargeDate,
+          currentPeriodStart: gift.currentPeriodStart,
+          currentPeriodEnd: gift.currentPeriodEnd,
+          metadata: gift.metadata,
+          isGift: gift.isGift,
+          giftExpiresAt: gift.giftExpiresAt,
+          livemode: gift.livemode,
+          createdAt: gift.createdAt,
+        },
+        { status: 201 },
+      );
+    }),
+);

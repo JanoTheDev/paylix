@@ -1,6 +1,6 @@
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { subscriptions, customers, products } from "@paylix/db/schema";
+import { subscriptions, subscriptionStatusEnum, customers, products } from "@paylix/db/schema";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import {
@@ -9,6 +9,7 @@ import {
   toCsvLine,
   type CsvCell,
 } from "@/lib/csv";
+import { readChoice } from "../../_shared/pagination";
 import { CSV_MAX_ROWS, csvFilename, csvResponse } from "@/lib/csv-response";
 
 export async function GET(request: Request) {
@@ -18,10 +19,9 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const filters: SQL[] = [orgScope(subscriptions, { organizationId, livemode })];
-  const statusFilter = url.searchParams.get("status");
-  if (statusFilter) {
-    filters.push(eq(subscriptions.status, statusFilter as never));
-  }
+  const status = readChoice(url.searchParams, "status", subscriptionStatusEnum.enumValues);
+  if (!status.ok) return status.response;
+  if (status.value) filters.push(eq(subscriptions.status, status.value));
 
   const rows = await db
     .select({

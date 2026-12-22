@@ -1,36 +1,23 @@
-import { NextResponse } from "next/server";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { subscriptions, customers, products } from "@paylix/db/schema";
-import { authenticateApiKey } from "@/lib/api-auth";
+import { customers, subscriptionStatusEnum, subscriptions } from "@paylix/db/schema";
+import { and, eq, type SQL, sql } from "drizzle-orm";
+import { apiRoute } from "@/lib/api-route";
 import { orgScope } from "@/lib/org-scope";
+import { listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
+import { selectSubscriptions } from "./_select";
 
-export async function GET(request: Request) {
-  const apiAuth = await authenticateApiKey(request, "secret");
-  if (apiAuth?.rateLimitResponse) return apiAuth.rateLimitResponse;
-  if (!apiAuth) {
-    return NextResponse.json(
-      { error: { code: "unauthorized", message: "Authentication required" } },
-      { status: 401 },
-    );
-  }
+export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
+  const scope = orgScope(subscriptions, caller);
+  const filters: SQL[] = [scope];
+  const params = new URL(request.url).searchParams;
 
-  const { organizationId, livemode } = apiAuth;
-  const url = new URL(request.url);
+  const customerId = params.get("customerId");
+  if (customerId) filters.push(eq(customers.customerId, customerId));
 
-  const filters: SQL[] = [orgScope(subscriptions, { organizationId, livemode })];
+  const status = readChoice(params, "status", subscriptionStatusEnum.enumValues);
+  if (!status.ok) return status.response;
+  if (status.value) filters.push(eq(subscriptions.status, status.value));
 
-  const customerIdFilter = url.searchParams.get("customerId");
-  if (customerIdFilter) {
-    filters.push(eq(customers.customerId, customerIdFilter));
-  }
-
-  const statusFilter = url.searchParams.get("status");
-  if (statusFilter) {
-    filters.push(eq(subscriptions.status, statusFilter as never));
-  }
-
-  for (const [key, value] of url.searchParams.entries()) {
+  for (const [key, value] of params) {
     const match = key.match(/^metadata\[(.+)]$/);
     if (match) {
       filters.push(
@@ -39,39 +26,11 @@ export async function GET(request: Request) {
     }
   }
 
-  const limit = Math.min(Number(url.searchParams.get("limit")) || 100, 100);
-
-  const rows = await db
-    .select({
-      id: subscriptions.id,
-      status: subscriptions.status,
-      subscriberAddress: subscriptions.subscriberAddress,
-      networkKey: subscriptions.networkKey,
-      tokenSymbol: subscriptions.tokenSymbol,
-      onChainId: subscriptions.onChainId,
-      intervalSeconds: subscriptions.intervalSeconds,
-      nextChargeDate: subscriptions.nextChargeDate,
-      trialEndsAt: subscriptions.trialEndsAt,
-      pausedAt: subscriptions.pausedAt,
-      productId: subscriptions.productId,
-      productName: products.name,
-      metadata: subscriptions.metadata,
-      livemode: subscriptions.livemode,
-      createdAt: subscriptions.createdAt,
-      customer: {
-        id: customers.customerId,
-        email: customers.email,
-        firstName: customers.firstName,
-        lastName: customers.lastName,
-        walletAddress: customers.walletAddress,
-      },
-    })
-    .from(subscriptions)
-    .innerJoin(customers, eq(subscriptions.customerId, customers.id))
-    .innerJoin(products, eq(subscriptions.productId, products.id))
-    .where(and(...filters))
-    .orderBy(desc(subscriptions.createdAt))
-    .limit(limit);
-
-  return NextResponse.json(rows);
-}
+  const page = await readPage(request, subscriptions, scope);
+  if (!page.ok) return page.response;
+  const found = await selectSubscriptions(and(...filters, page.value.where))
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const { rows, hasMore } = pageOf(found, page.value);
+  return listResponse(rows, hasMore);
+});
