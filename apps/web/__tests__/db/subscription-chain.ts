@@ -14,6 +14,7 @@ import { SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
 import { startNode } from "./relay-node";
 
 const ACTIVE = 1;
+const PAST_DUE = 2;
 const CANCELLED = 3;
 const ZERO32 = `0x${"0".repeat(64)}` as const;
 
@@ -25,7 +26,7 @@ export async function startSubscriptionChain() {
     url: "",
     subs,
     /** What happens to the next cancels. */
-    cancels: "land" as "land" | "revert" | "wait",
+    cancels: "land" as "land" | "revert" | "wait" | "limit",
     /** Runs while a cancel is on its way. */
     meanwhile: null as null | (() => Promise<void>),
     /** Cancels that were sent. */
@@ -52,6 +53,7 @@ export async function startSubscriptionChain() {
   function refusal(data: Hex): string | null {
     const { functionName, args } = decodeFunctionData({ abi: SUBSCRIPTION_MANAGER_ABI, data });
     if (functionName !== "cancelSubscriptionByRelayerForSubscriber") return null;
+    if (chain.cancels === "limit") return "Relayer cancel limit";
     const sub = subs.get(String(args[0]));
     if (!sub || sub.status === CANCELLED) return "Already inactive";
     return sub.subscriber.toLowerCase() === args[1].toLowerCase() ? null : "Not subscriber";
@@ -108,10 +110,14 @@ export async function startSubscriptionChain() {
       chain.sent++;
       await chain.meanwhile?.();
       if (chain.cancels === "wait") return result;
-      const lands = chain.cancels === "land" && refusal(data as Hex) === null;
+      const lands = chain.cancels !== "revert" && refusal(data as Hex) === null;
       if (lands) {
-        const { args } = decodeFunctionData({ abi: SUBSCRIPTION_MANAGER_ABI, data: data as Hex });
-        subs.get(String((args as readonly unknown[])[0]))!.status = CANCELLED;
+        const { functionName, args } = decodeFunctionData({
+          abi: SUBSCRIPTION_MANAGER_ABI,
+          data: data as Hex,
+        });
+        subs.get(String((args as readonly unknown[])[0]))!.status =
+          functionName === "holdSubscription" ? PAST_DUE : CANCELLED;
       }
       node.mine(keccak256(first as Hex), lands);
     }

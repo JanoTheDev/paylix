@@ -152,6 +152,21 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
       expect((await read(sub.id)).status).toBe("cancelled");
     });
 
+    it("stops the merchant from charging while the daily limit is used up", async () => {
+      const sub = await makeSub();
+      chain.cancels = "limit";
+      expect((await act(sub.id, "cancel-gasless")).status).toBe(502);
+      expect(chain.subs.get(sub.onChainId!)!.status).toBe(2);
+      expect(await read(sub.id)).toMatchObject({ cancelRequestedAt: expect.any(Date) });
+
+      // Once is enough, and the cancel still goes through later.
+      expect((await act(sub.id, "cancel-gasless")).status).toBe(502);
+      expect(chain.sent).toBe(1);
+      chain.cancels = "land";
+      expect((await act(sub.id, "cancel-gasless")).status).toBe(200);
+      expect((await read(sub.id)).status).toBe("cancelled");
+    });
+
     it("accepts that somebody else has just cancelled it", async () => {
       const sub = await makeSub();
       chain.meanwhile = async () => {

@@ -90,7 +90,15 @@ export async function cancelOnChain(
       } catch (err) {
         // Another cancel may have been faster.
         const after = await readOnChain(deployment, id);
-        if (after.status !== ON_CHAIN_SUBSCRIPTION_STATUS.Cancelled) throw err;
+        if (after.status !== ON_CHAIN_SUBSCRIPTION_STATUS.Cancelled) {
+          if (
+            after.status === ON_CHAIN_SUBSCRIPTION_STATUS.Active &&
+            String(err).includes("Relayer cancel limit")
+          ) {
+            await holdOnChain(deployment, id);
+          }
+          throw err;
+        }
         txHash = null;
       }
     }
@@ -100,6 +108,19 @@ export async function cancelOnChain(
   }
   await finishCancel(sub.id);
   return { ok: true, txHash };
+}
+
+/** Until the cancel can go through, this keeps the merchant from charging. */
+async function holdOnChain(deployment: WebDeployment, onChainId: string): Promise<void> {
+  const relayer = createRelayerClient(deployment);
+  const hash = await relayer.writeContract({
+    address: deployment.subscriptionManager,
+    abi: SUBSCRIPTION_MANAGER_ABI,
+    functionName: "holdSubscription",
+    args: [BigInt(onChainId)],
+  });
+  const receipt = await relayer.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
+  if (receipt.status !== "success") throw new Error(`holding it failed, ${hash} was reverted`);
 }
 
 /** Only after the chain says so. Whoever changes the row tells the merchant and the customer. */
