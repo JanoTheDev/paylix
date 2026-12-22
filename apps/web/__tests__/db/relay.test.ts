@@ -338,7 +338,9 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       expect(await settleRelay(session.id)).toBe("pending");
       node.time += 2 * 3600;
       expect(await settleRelay(session.id)).toBe("dropped");
-      expect(await reload(session)).toMatchObject({ status: "expired", relayTxHash: null });
+      // Not "expired" yet: closing it is up to the sweep, which sends the event.
+      expect(await reload(session)).toMatchObject({ status: "viewed", relayTxHash: null });
+      expect((await pay(session)).code).toBe("session_expired");
     });
 
     it("takes over a lock that died, but not a fresh one", async () => {

@@ -19,7 +19,8 @@ export async function releaseRelay(
       relayRawTx: null,
       relayedAt: null,
       relayInFlightAt: null,
-      status: sql`(case when ${checkoutSessions.expiresAt} <= now() then 'expired' else 'viewed' end)::checkout_status`,
+      // Also when its time is over: the sweep closes it and tells the merchant.
+      status: "viewed",
     })
     .where(
       and(
