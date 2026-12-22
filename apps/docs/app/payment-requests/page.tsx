@@ -31,9 +31,11 @@ export default function Page() {
       />
       <List
         items={[
-          "With `sendEmail` Paylix mails the bill, if the server can send mail.",
-          "The recipient gets a reminder up to three days before the due date and one the day after it. Set `remindersEnabled` to false for none.",
+          "With `sendEmail` Paylix mails the bill. When the server sends no mail, or you switched these mails off, the answer is 409 `invalid_state` and no bill is made. Then create it without and send the link yourself.",
+          "`dueAt` is an exact moment, so give the end of the day.",
+          "The recipient gets a reminder three days before the due date and one the day after it, in days of UTC. Set `remindersEnabled` to false for none.",
           "Change an open bill in the dashboard. Buyers who have the old amount open start again.",
+          "The invoice carries the name and address of the bill.",
           "Match the payment to your own records with the `paymentRequestId` in the event.",
         ]}
       />

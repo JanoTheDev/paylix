@@ -9,7 +9,7 @@ const request = await paylix.createPaymentRequest({
   lines: [{ description: "Design work", quantity: 2, unitAmount: "150000000" }], // 2 x 150 USDC
   networkKey: "base",
   tokenSymbol: "USDC",
-  dueAt: "2027-01-31T00:00:00.000Z",
+  dueAt: "2027-01-31T23:59:59.000Z",
   sendEmail: true,
 });
 console.log(request.url); // only in this answer
