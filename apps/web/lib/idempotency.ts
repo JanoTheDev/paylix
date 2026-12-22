@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { idempotencyKeys } from "@paylix/db/schema";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { apiError } from "./api-error";
+import { queryErrorText } from "./query-error";
 import { readBodyText } from "./request-body";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -136,7 +137,7 @@ async function release(r: Reservation, createdAt: Date): Promise<void> {
   await db
     .delete(idempotencyKeys)
     .where(ownRow(r, createdAt))
-    .catch((err) => console.error("[idempotency] could not release a key:", err));
+    .catch((err) => console.error("[idempotency] could not release a key:", queryErrorText(err)));
 }
 
 async function runAndStore(
@@ -153,14 +154,15 @@ async function runAndStore(
     throw err;
   }
 
-  // A temporary failure must not answer every retry for a day.
-  if (response.status === 429 || response.status >= 500) {
+  // Nothing was done, and the reason may be gone a minute later: a transaction
+  // is mined, a subscription cancelled. Must not answer every retry for a day.
+  if (!response.ok) {
     await release(r, createdAt);
     return response;
   }
 
   let responseBody: unknown = null;
-  if (!(secretResponse && response.ok)) {
+  if (!secretResponse) {
     try {
       responseBody = await response.clone().json();
     } catch {
@@ -175,7 +177,7 @@ async function runAndStore(
     .update(idempotencyKeys)
     .set({ responseStatus: response.status, responseBody, completedAt: new Date() })
     .where(ownRow(r, createdAt))
-    .catch((err) => console.error("[idempotency] could not store a response:", err));
+    .catch((err) => console.error("[idempotency] could not store a response:", queryErrorText(err)));
   return response;
 }
 
@@ -186,11 +188,13 @@ function sweepExpired(): void {
   void db
     .delete(idempotencyKeys)
     .where(lt(idempotencyKeys.expiresAt, new Date()))
-    .catch((err) => console.error("[idempotency] sweep failed:", err));
+    .catch((err) => console.error("[idempotency] sweep failed:", queryErrorText(err)));
 }
 
 /**
- * Runs `handler` once per Idempotency-Key and replays its answer.
+ * Lets `handler` succeed once per Idempotency-Key and replays that answer. A
+ * refusal or failure is not kept, so a handler must not refuse after it has
+ * done its work.
  *
  * A key belongs to one team, one mode and one request: another method, path,
  * query or body with the same key is refused. Pass `secretResponse` when the
@@ -264,7 +268,7 @@ export async function withIdempotency(
     if (decision.kind === "not_stored") {
       return apiError(
         "idempotency_response_not_stored",
-        "This request already succeeded. Its response held a secret and was not kept, so it cannot be repeated.",
+        "This request already succeeded. Its response was not kept, so it cannot be repeated.",
         409,
       );
     }

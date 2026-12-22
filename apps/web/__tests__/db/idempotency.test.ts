@@ -77,10 +77,11 @@ describe.skipIf(!TEST_DB)("withIdempotency on a real database", () => {
     expect(runs).toBe(2);
   });
 
-  it("keeps a refusal", async () => {
-    await send("/a", { status: 400 });
-    expect((await send("/a")).status).toBe(400);
-    expect(runs).toBe(1);
+  it("does not keep a refusal, because the reason may be gone a minute later", async () => {
+    for (const status of [400, 404, 409, 429, 503]) {
+      expect((await send("/a", { status })).status).toBe(status);
+    }
+    expect((await send("/a")).status).toBe(200);
   });
 
   it("never stores a response that holds a secret, and never runs it twice", async () => {

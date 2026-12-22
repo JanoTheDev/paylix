@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { auditLogs } from "@paylix/db/schema";
+import { queryErrorText } from "@/lib/query-error";
 
 /**
  * Keys whose values must never be persisted to the audit log. `details` is
@@ -77,11 +78,6 @@ export async function recordAudit(args: {
       livemode: args.livemode ?? false,
     });
   } catch (err) {
-    // Log the message only — a driver error can carry the full failed
-    // INSERT, details payload included.
-    console.error(
-      "[Audit] Failed to record:",
-      err instanceof Error ? err.message : "unknown error",
-    );
+    console.error("[Audit] Failed to record:", queryErrorText(err));
   }
 }

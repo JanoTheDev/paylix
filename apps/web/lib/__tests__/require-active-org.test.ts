@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { requireActiveOrg } from "../require-active-org";
+
+// The dashboard's mode comes from the network, which has no default.
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_NETWORK = "base-sepolia";
+});
 
 describe("requireActiveOrg", () => {
   it("throws 401 when session is null", () => {

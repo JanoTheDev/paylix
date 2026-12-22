@@ -150,6 +150,22 @@ describe.skipIf(!TEST_DB)("refunds", () => {
     expect(await refunded()).toBe(0);
   });
 
+  it("accepts the same request with the same key once the transaction is mined", async () => {
+    const hash = hex(32);
+    const again = () =>
+      call(refund, {
+        key: team.key,
+        headers: { "idempotency-key": "r1" },
+        params: { id: payment.id },
+        body: { txHash: hash, amount: 100 },
+      });
+    expect(await code(await again())).toBe("tx_not_found");
+    rpc.mine([back(100)], { hash });
+    expect((await again()).status).toBe(201);
+    expect((await again()).status).toBe(201);
+    expect(await refunded()).toBe(100);
+  });
+
   it("does not take the payment itself as its refund", async () => {
     const wallet = hex(20);
     const hash = rpc.mine([{ from: wallet, to: wallet, value: 1000n * CENT }]);
