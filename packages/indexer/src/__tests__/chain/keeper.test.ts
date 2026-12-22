@@ -21,6 +21,7 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
   beforeEach(async () => {
     mails.length = 0;
     vi.restoreAllMocks();
+    lab.gateway.lies = false;
     // Nothing of an earlier test may be due in this one.
     await lab.db.update(lab.schema.subscriptions).set({ isGift: true, giftExpiresAt: new Date("9000-01-01") });
   });
@@ -367,6 +368,143 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     await later();
     await keeper.sweepLongPastDue();
     expect((await lab.onChain(sub.onChainId as string)).status).toBe("cancelled");
+  });
+
+  it("looks at a retry that got lost when its lease ends, not a week later", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer());
+    await lab.travel(MONTH);
+    await lab.change(sub.id, {
+      status: "past_due",
+      chargeFailureCount: 2,
+      lastChargeError: "insufficient_funds",
+      pastDueSince: new Date(),
+      lastChargeAttemptAt: new Date(Date.now() - 73 * 3600_000),
+    });
+    await lab.chain.setAutomine(false);
+    try {
+      await keeper.runKeeper();
+      const hash = (await lab.reload(sub.id)).lastChargeTxHash as `0x${string}`;
+      await lab.chain.dropTransaction({ hash });
+    } finally {
+      await lab.chain.setAutomine(true);
+    }
+    await later();
+    await keeper.runKeeper();
+    expect(await charged(sub)).toBe(2);
+  });
+
+  it("leaves no hash behind when a charge took no money", async () => {
+    const buyer = await lab.makeBuyer();
+    const empty = await lab.subscribe(buyer);
+    await lab.drainWallet(buyer);
+    await lab.travel(MONTH);
+    const chainReads = await import("../../chain-subscription");
+    // The money left between our look and the block.
+    vi.spyOn(chainReads, "whyCannotPay").mockResolvedValueOnce(null);
+    await keeper.runKeeper();
+    expect(await lab.reload(empty.id)).toMatchObject({ status: "past_due", lastChargeTxHash: null });
+
+    // The merchant's wallet was a moment faster and ours is gone.
+    const taken = await lab.subscribe(await lab.makeBuyer());
+    await lab.travel(MONTH);
+    await lab.send("chargeSubscription", [BigInt(taken.onChainId as string)], lab.merchant);
+    await lab.change(taken.id, { lastChargeTxHash: lab.randomHash(), lastChargeAttemptAt: new Date() });
+    await lab.listen();
+    await keeper.runKeeper();
+    expect((await lab.reload(taken.id)).lastChargeTxHash).toBeNull();
+    expect(await charged(taken)).toBe(2);
+  });
+
+  it("keeps the hash when the RPC answers with an error of its own", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer());
+    // Old contracts would take the next missed period right away.
+    await lab.travel(3 * MONTH + DAY);
+    await lab.chain.setAutomine(false);
+    try {
+      lab.gateway.lies = true;
+      await keeper.runKeeper();
+      lab.gateway.lies = false;
+      expect((await lab.reload(sub.id)).lastChargeTxHash).not.toBeNull();
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await keeper.runKeeper();
+    } finally {
+      await lab.chain.setAutomine(true);
+      await lab.travel(1);
+    }
+    expect(await charged(sub)).toBe(2);
+  });
+
+  it("does not cut off a period that the merchant's wallet collected", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer(), { cancelAtPeriodEnd: true });
+    await lab.travel(MONTH);
+    await lab.send("chargeSubscription", [BigInt(sub.onChainId as string)], lab.merchant);
+    await keeper.sweepLongPastDue();
+    expect((await lab.onChain(sub.onChainId as string)).status).toBe("active");
+  });
+
+  it("pushes a stuck cancel out under its nonce, with a higher fee", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer(), { cancelRequestedAt: new Date(0) });
+    const pending = () => lab.chain.getTransactionCount({ address: lab.relayer, blockTag: "pending" });
+    const sent = async () => {
+      const block = await lab.chain.getBlock({ blockTag: "pending", includeTransactions: true });
+      return block.transactions.filter((tx) => tx.from.toLowerCase() === lab.relayer.toLowerCase());
+    };
+    const before = await pending();
+    await lab.chain.setAutomine(false);
+    try {
+      await keeper.sweepLongPastDue();
+      const [first] = await sent();
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await keeper.sweepLongPastDue();
+      const [second, ...more] = await sent();
+      expect(more).toEqual([]);
+      expect(second.nonce).toBe(first.nonce);
+      expect(second.maxFeePerGas).toBeGreaterThan(first.maxFeePerGas as bigint);
+      expect((await pending()) - before).toBe(1);
+    } finally {
+      await lab.chain.setAutomine(true);
+      await lab.travel(1);
+    }
+    await later(30 * 60);
+    await keeper.sweepLongPastDue();
+    expect((await lab.reload(sub.id)).status).toBe("cancelled");
+  });
+
+  it("does not use the nonce of another wallet's stuck charge", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer());
+    await lab.travel(MONTH);
+    const other = await lab.makeBuyer();
+    await lab.chain.setNonce({ address: other.address, nonce: 57 });
+    await lab.chain.setAutomine(false);
+    try {
+      const hash = await lab.token("transfer", [other.address, 1n], other);
+      await lab.change(sub.id, { lastChargeTxHash: hash, lastChargeAttemptAt: new Date() });
+      await keeper.runKeeper();
+    } finally {
+      await lab.chain.setAutomine(true);
+      await lab.travel(1);
+    }
+    expect(await charged(sub)).toBe(2);
+  });
+
+  it("tells the cancel limit of every contract", async () => {
+    if (!lab.isV2) return;
+    const alerts = vi.spyOn(await import("../../operator-alert"), "alertOperator").mockResolvedValue(undefined);
+    const chainReads = await import("../../chain-subscription");
+    const [route] = chainReads.getRoutes();
+    const live = { ...route, deployment: { ...route.deployment, networkKey: "base" as const } };
+    vi.spyOn(chainReads, "getRoutes").mockReturnValue([route, live]);
+    await lab.travel(DAY);
+    const asked = { cancelRequestedAt: new Date(0) };
+    await lab.subscribe(await lab.makeBuyer(), asked);
+    await lab.subscribe(await lab.makeBuyer(), { ...asked, networkKey: "base" });
+    await lab.send("setRelayerCancelLimit", [0n]);
+    try {
+      await keeper.sweepLongPastDue();
+      expect(alerts.mock.calls.map(([, data]) => data.networkKey).sort()).toEqual(["base", "base-sepolia"]);
+    } finally {
+      await lab.send("setRelayerCancelLimit", [100n]);
+    }
   });
 
   // Last: it loads the modules anew.
