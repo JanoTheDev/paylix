@@ -166,6 +166,7 @@ describe("the actions on a subscription", () => {
     const trial = await shop.product({ name: "Tea club", every: "monthly", trialDays: 7 });
     for (const [product, customerId] of [[plan, "sub"], [trial, "try"]]) {
       const checkout = await shop.checkout(product, { token: "USDC", customerId });
+      await buyer.open(checkout);
       await buyer.details(checkout, { email: `${customerId}@buyer.test` });
       await buyer.pay(checkout);
       await buyer.completed(checkout);
