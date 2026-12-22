@@ -24,6 +24,7 @@ export default function Page() {
       <List
         items={[
           "A fixed amount (`amountOffCents`) fits tokens that follow a currency, such as USDC. On WETH or WBTC it is refused.",
+          "`redeemBy` is the last moment a code works. `firstTimeCustomerOnly` refuses customers who bought before.",
           "`maxRedemptions` holds when many buyers use a code at the same moment.",
           "A coupon that brings the total to zero is refused with `zero_amount`: nothing could be paid.",
           "Tax is computed on the price after the discount.",

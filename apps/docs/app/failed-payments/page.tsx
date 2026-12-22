@@ -27,7 +27,7 @@ export default function Page() {
       <List
         items={[
           "Put enough of the token in the wallet. The next try collects it.",
-          "Open the [portal](/customer-portal) and choose **Fix payment** to pay at once.",
+          "Open the [portal](/customer-portal) and choose **Pay now** once the money is there, or **Fix payment** to sign again, also with another wallet.",
           "Add a second wallet as backup. It is charged when the first one cannot pay.",
         ]}
       />
