@@ -10,7 +10,7 @@
 import { pathToFileURL } from "node:url";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { createDb } from "@paylix/db/client";
-import { auditLogs, subscriptions, type Subscription } from "@paylix/db/schema";
+import { auditLogs, payments, subscriptions, type Subscription } from "@paylix/db/schema";
 import { config } from "./config";
 import { getAccess } from "./billing";
 import { findRoute, readSubscription, type ChainSubscription } from "./chain-subscription";
@@ -19,6 +19,7 @@ import { cancelOnChain, claim, finishCancel, leaseIsFree, markPastDue } from "./
 import { checkIntentCompatibility } from "./trial-converter";
 
 const db = createDb(config.databaseUrl);
+const HOUR_MS = 3_600_000;
 const PAGE = 100;
 /** Rows of one page read from the chain at the same time. */
 const PARALLEL = 10;
@@ -49,7 +50,26 @@ async function movedOnPurpose(sub: Subscription): Promise<boolean> {
       ),
     )
     .limit(1);
-  return entry !== undefined;
+  if (entry) return true;
+  // The entry of a free period can be missing, its payment of zero is not.
+  const [free] = await db
+    .select({ id: payments.id })
+    .from(payments)
+    .where(and(eq(payments.customerId, sub.customerId), eq(payments.productId, sub.productId), sql`${payments.metadata}->>'comped' = 'true'`))
+    .limit(1);
+  return free !== undefined;
+}
+
+/**
+ * May our date be replaced by the chain's? An older version counted renewals
+ * twice, which is off by whole periods, apart from the time the first payment
+ * took to be seen. Any other lead was given by somebody, and not every pause
+ * left a note, so taking it back would charge the customer early.
+ */
+async function mayMoveDate(sub: Subscription, chain: ChainSubscription): Promise<boolean> {
+  if (await movedOnPurpose(sub)) return false;
+  const ahead = (sub.nextChargeDate?.getTime() ?? 0) - chain.nextChargeDate.getTime();
+  return ahead <= 0 || ahead % (Number(chain.interval) * 1000) < HOUR_MS;
 }
 
 async function compare(sub: Subscription, chain: ChainSubscription): Promise<Planned[]> {
@@ -114,7 +134,7 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
     // biome-ignore lint/style/noNonNullAssertion: found before this row was read
     const access = await getAccess(findRoute(sub.networkKey, sub.contractAddress)!);
     if (!access) throw new Error("the contract's version is not readable");
-    if (access.version === "1" || (sub.nextChargeDate?.getTime() ?? 0) <= now) {
+    if (access.isOld || (sub.nextChargeDate?.getTime() ?? 0) <= now) {
       add("active here, past due on the chain", "past due, customer and merchant are told", () => markPastDue(sub));
     }
     return found;
@@ -125,8 +145,8 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
     currentPeriodEnd: next,
   };
   if (sub.status === "past_due" && paidUp) {
-    if (await movedOnPurpose(sub)) {
-      add(`past due here, paid on the chain until ${day(next)}; its date was moved by hand`, null);
+    if (!(await mayMoveDate(sub, chain))) {
+      add(`past due here, paid on the chain until ${day(next)}; its date was moved`, null);
       return found;
     }
     add("past due here, paid on the chain", `active, next charge ${day(next)}`, set({
@@ -143,8 +163,8 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
   if (sub.status !== "active" || !paidUp) return found;
   if (Math.abs((sub.nextChargeDate?.getTime() ?? 0) - next.getTime()) < 60_000) return found;
   const problem = `next charge ${day(sub.nextChargeDate)} here, ${day(next)} on the chain`;
-  if (await movedOnPurpose(sub)) {
-    add(`${problem}; moved by hand (free period, new date or pause)`, null);
+  if (!(await mayMoveDate(sub, chain))) {
+    add(`${problem}; moved (free period, new date or pause)`, null);
   } else {
     add(problem, `next charge ${day(next)}`, set(dates));
   }

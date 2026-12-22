@@ -94,6 +94,32 @@ describe.skipIf(!canRun)("repair against a real chain", () => {
     expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
   });
 
+  it("does not take back days that nobody wrote down", async () => {
+    const sub = await lab.subscribe(await lab.makeBuyer(), { amount: 10_000_000n });
+    const nextChargeDate = plus(sub.nextChargeDate as Date, 10 * DAY);
+    await lab.change(sub.id, { nextChargeDate });
+    expect(await runThrice(sub.id)).toMatchObject([{ fix: null }]);
+    expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
+
+    // A whole period ahead looks like the old mistake, but its free payment is there.
+    const free = await lab.subscribe(await lab.makeBuyer(), { amount: 10_000_000n });
+    await lab.change(free.id, { nextChargeDate: plus(free.nextChargeDate as Date, MONTH) });
+    await lab.db.insert(lab.schema.payments).values({
+      productId: free.productId,
+      organizationId: free.organizationId,
+      customerId: free.customerId,
+      amount: 0,
+      fee: 0,
+      status: "confirmed",
+      chain: free.networkKey,
+      token: free.tokenSymbol,
+      fromAddress: free.subscriberAddress,
+      metadata: { comped: "true" },
+      livemode: false,
+    });
+    expect(await runThrice(free.id)).toMatchObject([{ fix: null }]);
+  });
+
   it("closes on the chain what is cancelled here", async () => {
     const sub = await lab.subscribe(await lab.makeBuyer(), { status: "cancelled", amount: 10_000_000n });
     expect(await runThrice(sub.id)).toHaveLength(1);
