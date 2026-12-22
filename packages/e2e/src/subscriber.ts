@@ -1,7 +1,7 @@
 /** What most subscription specs start with. */
 import { type Buyer, createBuyer } from "./buyer";
 import { waitFor } from "./contracts";
-import type { LabChain } from "./lab";
+import type { Lab, LabChain } from "./lab";
 import type { Merchant } from "./merchant";
 
 export const DAY = 86_400;
@@ -52,4 +52,26 @@ export async function onChain(shop: Merchant, id: string, chain: LabChain = shop
     nextChargeDate: new Date(Number(read.nextChargeDate) * 1000),
     amount: read.amount as bigint,
   };
+}
+
+/** Moves on by whole periods and lets the keeper have its say. */
+export async function pass(shop: Merchant, periods: number) {
+  await shop.lab.advance(periods * MONTH + 5);
+  await new Promise((r) => setTimeout(r, 4000));
+  await shop.lab.indexed(shop.chain);
+}
+
+/** Stops the next transaction on its way to the live chain until `release`. */
+export function holdNextSend({ live: { rpc } }: Lab) {
+  let release = () => {};
+  const free = new Promise<void>((r) => { release = r; });
+  const held = new Promise<void>((sent) => {
+    rpc.before = async (calls) => {
+      if (!calls.some((c) => c.method === "eth_sendRawTransaction")) return;
+      rpc.before = null;
+      sent();
+      await free;
+    };
+  });
+  return { held, release };
 }
