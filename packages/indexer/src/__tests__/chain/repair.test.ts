@@ -110,7 +110,21 @@ describe.skipIf(!canRun)("repair against a real chain", () => {
     expect(await lab.events(sub.id)).toHaveLength(1);
   });
 
+  it("does not call a customer past due whose subscription was only held", async () => {
+    if (!lab.isV2) return;
+    const sub = await lab.subscribe(await lab.makeBuyer(), { amount: 10_000_000n });
+    // Paused for ten days: held on the chain, and our date moved on.
+    await lab.send("holdSubscription", [BigInt(sub.onChainId as string)], lab.relayer);
+    await lab.change(sub.id, { nextChargeDate: plus(sub.nextChargeDate as Date, 10 * DAY) });
+    await lab.travel(MONTH + DAY);
+    expect(await runThrice(sub.id)).toEqual([]);
+    expect((await lab.reload(sub.id)).status).toBe("active");
+    expect(await lab.events(sub.id)).toEqual([]);
+  });
+
+  // Only the old contract has such rows: they were made before it was replaced.
   it("finds a renewal that was recorded as paid but never was", async () => {
+    if (lab.isV2) return;
     const buyer = await lab.makeBuyer();
     const sub = await lab.subscribe(buyer, { amount: 10_000_000n });
     await lab.drainWallet(buyer);

@@ -107,8 +107,14 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
   const next = chain.nextChargeDate;
   const paidUp = next.getTime() > now;
   if (chain.status === "past_due") {
-    // With a paid period it is only held, because its cancel waits for tomorrow.
-    if (sub.status === "active" && !paidUp && !sub.cancelRequestedAt && !sub.cancelAtPeriodEnd) {
+    if (sub.status !== "active" || paidUp || sub.cancelRequestedAt || sub.cancelAtPeriodEnd) return found;
+    // Newer contracts also say past due while a subscription is held for a pause
+    // or a cancel, and the keeper charges it when our date comes. On version 1
+    // our date can be ahead because an unpaid renewal was once taken for paid.
+    // biome-ignore lint/style/noNonNullAssertion: found before this row was read
+    const access = await getAccess(findRoute(sub.networkKey, sub.contractAddress)!);
+    if (!access) throw new Error("the contract's version is not readable");
+    if (access.version === "1" || (sub.nextChargeDate?.getTime() ?? 0) <= now) {
       add("active here, past due on the chain", "past due, customer and merchant are told", () => markPastDue(sub));
     }
     return found;
