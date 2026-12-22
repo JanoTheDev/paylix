@@ -219,7 +219,8 @@ export async function POST(request: Request) {
       await fulfil(event.data.checkoutId, event.data.metadata)
       break
     case 'subscription.cancelled':
-      await endAccess(event.data.customerId)
+      // "replaced": the customer changed plan or wallet and goes on paying.
+      if (event.data.reason !== 'replaced') await endAccess(event.data.customerId)
       break
   }
 
