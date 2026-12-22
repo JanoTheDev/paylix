@@ -1,7 +1,7 @@
 /**
  * Rate limiter with Redis support for multi-instance deployments.
  *
- * When REDIS_URL is set, `checkRateLimitAsync` uses atomic Redis INCR+EXPIRE
+ * When REDIS_URL is set, `checkRateLimitAsync` counts in Redis
  * for distributed rate limiting. Falls back to in-memory on Redis failure.
  *
  * The synchronous `checkRateLimit` always uses the in-memory path and is kept
@@ -12,15 +12,28 @@ import { getRedis } from "./redis";
 
 interface Bucket {
   count: number;
-  windowStart: number;
+  resetAt: number;
 }
 
 const buckets = new Map<string, Bucket>();
+const SWEEP_EVERY_MS = 60_000;
+let nextSweep = 0;
+
+/** Every address and key gets a bucket, so finished ones must go again. */
+function sweep(now: number) {
+  if (now < nextSweep) return;
+  nextSweep = now + SWEEP_EVERY_MS;
+  for (const [key, bucket] of buckets) {
+    if (bucket.resetAt <= now) buckets.delete(key);
+  }
+}
 
 export interface RateLimitResult {
   ok: boolean;
   retryAfterMs?: number;
   remaining: number;
+  /** Milliseconds until the window ends and the full limit is back. */
+  resetMs: number;
 }
 
 /**
@@ -33,21 +46,21 @@ export function checkRateLimit(
   windowMs: number,
   now: number = Date.now(),
 ): RateLimitResult {
+  sweep(now);
   const bucket = buckets.get(key);
 
-  if (!bucket || now - bucket.windowStart >= windowMs) {
-    // New window
-    buckets.set(key, { count: 1, windowStart: now });
-    return { ok: true, remaining: limit - 1 };
+  if (!bucket || bucket.resetAt <= now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { ok: true, remaining: limit - 1, resetMs: windowMs };
   }
 
+  const resetMs = bucket.resetAt - now;
   if (bucket.count >= limit) {
-    const retryAfterMs = windowMs - (now - bucket.windowStart);
-    return { ok: false, retryAfterMs, remaining: 0 };
+    return { ok: false, retryAfterMs: resetMs, remaining: 0, resetMs };
   }
 
   bucket.count += 1;
-  return { ok: true, remaining: limit - bucket.count };
+  return { ok: true, remaining: limit - bucket.count, resetMs };
 }
 
 /**
@@ -58,6 +71,21 @@ export function checkRateLimit(
 export function resetRateLimit(key: string): void {
   buckets.delete(key);
 }
+
+/**
+ * Counts and sets the end of the window in one step. As two commands, a lost
+ * second one left a counter that never ended and locked its owner out for good.
+ */
+const COUNT = `
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}`;
+
+let fallingBack = false;
 
 /**
  * Async rate limiter that tries Redis first (when REDIS_URL is set),
@@ -71,19 +99,22 @@ export async function checkRateLimitAsync(
   const redis = getRedis();
   if (redis) {
     try {
-      const windowSec = Math.ceil(windowMs / 1000);
-      const redisKey = `rl:${key}`;
-      const count = await redis.incr(redisKey);
-      if (count === 1) {
-        await redis.expire(redisKey, windowSec);
+      const [count, resetMs] = (await redis.eval(COUNT, 1, `rl:${key}`, windowMs)) as [
+        number,
+        number,
+      ];
+      fallingBack = false;
+      return count > limit
+        ? { ok: false, retryAfterMs: resetMs, remaining: 0, resetMs }
+        : { ok: true, remaining: limit - count, resetMs };
+    } catch (err) {
+      if (!fallingBack) {
+        console.error(
+          "[rate-limit] Redis failed; each server process counts on its own until it is back:",
+          err instanceof Error ? err.message : "unknown error",
+        );
       }
-      if (count > limit) {
-        const ttl = await redis.ttl(redisKey);
-        return { ok: false, retryAfterMs: ttl * 1000, remaining: 0 };
-      }
-      return { ok: true, remaining: limit - count };
-    } catch {
-      // Redis failed — fall through to in-memory
+      fallingBack = true;
     }
   }
   return checkRateLimit(key, limit, windowMs);
@@ -94,4 +125,12 @@ export async function checkRateLimitAsync(
  */
 export function __clearAllBuckets(): void {
   buckets.clear();
+  nextSweep = 0;
+}
+
+/**
+ * For tests.
+ */
+export function __bucketCount(): number {
+  return buckets.size;
 }

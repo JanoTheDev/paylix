@@ -10,7 +10,8 @@ export function getRedis(): Redis | null {
     redis = new Redis(url, {
       maxRetriesPerRequest: 1,
       lazyConnect: true,
-      enableOfflineQueue: false,
+      // Commands may wait for the first connection, but never hold up a request.
+      commandTimeout: 500,
     });
     redis.on("error", (err) => {
       console.error("[Redis] Connection error:", err.message);

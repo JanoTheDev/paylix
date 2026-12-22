@@ -1,9 +1,14 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  checkRateLimit,
-  resetRateLimit,
+  __bucketCount,
   __clearAllBuckets,
+  checkRateLimit,
+  checkRateLimitAsync,
+  resetRateLimit,
 } from "./rate-limit";
+
+const redis = vi.hoisted(() => ({ client: null as null | { eval: (...args: unknown[]) => unknown } }));
+vi.mock("./redis", () => ({ getRedis: () => redis.client }));
 
 describe("checkRateLimit", () => {
   beforeEach(() => {
@@ -64,5 +69,43 @@ describe("resetRateLimit", () => {
 
     const rAfter = checkRateLimit("ip:6", 1, 60_000, 1002);
     expect(rAfter.ok).toBe(true);
+  });
+});
+
+describe("memory", () => {
+  it("forgets a bucket once its window is over", () => {
+    __clearAllBuckets();
+    for (let i = 0; i < 500; i++) checkRateLimit(`ip:${i}`, 5, 1000, 1000);
+    expect(__bucketCount()).toBe(500);
+    checkRateLimit("ip:new", 5, 1000, 70_000);
+    expect(__bucketCount()).toBe(1);
+  });
+});
+
+describe("checkRateLimitAsync with Redis", () => {
+  afterEach(() => {
+    redis.client = null;
+    vi.restoreAllMocks();
+  });
+
+  it("answers from the shared count and says when the window ends", async () => {
+    redis.client = { eval: async () => [3, 4500] };
+    expect(await checkRateLimitAsync("k", 3, 60_000)).toEqual({ ok: true, remaining: 0, resetMs: 4500 });
+    redis.client = { eval: async () => [4, 4500] };
+    expect(await checkRateLimitAsync("k", 3, 60_000)).toMatchObject({ ok: false, retryAfterMs: 4500 });
+  });
+
+  it("still limits when Redis is down, and says so once", async () => {
+    __clearAllBuckets();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    redis.client = {
+      eval: async () => {
+        throw new Error("connection refused");
+      },
+    };
+    const answers = [];
+    for (let i = 0; i < 3; i++) answers.push((await checkRateLimitAsync("down", 2, 60_000)).ok);
+    expect(answers).toEqual([true, true, false]);
+    expect(log).toHaveBeenCalledTimes(1);
   });
 });
