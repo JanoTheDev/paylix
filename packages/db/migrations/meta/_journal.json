@@ -267,6 +267,13 @@
       "when": 1797948417278,
       "tag": "0038_split_customers_and_relax_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797949868409,
+      "tag": "0039_link_checkout_to_replaced_subscription",
+      "breakpoints": true
     }
   ]
 }

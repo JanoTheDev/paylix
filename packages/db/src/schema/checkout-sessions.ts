@@ -89,6 +89,12 @@ export const checkoutSessions = pgTable("checkout_sessions", {
     (): AnyPgColumn => checkoutSessions.id,
     { onDelete: "set null" },
   ),
+  // Set when this checkout changes the plan or wallet of a subscription: paying
+  // it ends that one.
+  replacesSubscriptionId: uuid("replaces_subscription_id").references(
+    () => subscriptions.id,
+    { onDelete: "set null" },
+  ),
   viewedAt: timestamp("viewed_at", { withTimezone: true }),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

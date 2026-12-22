@@ -1,0 +1,1 @@
+ALTER TABLE "checkout_sessions" ADD COLUMN IF NOT EXISTS "replaces_subscription_id" uuid CONSTRAINT "checkout_sessions_replaces_subscription_id_subscriptions_id_fk" REFERENCES "subscriptions"("id") ON DELETE set null;
