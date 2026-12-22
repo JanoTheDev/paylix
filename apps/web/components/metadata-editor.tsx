@@ -1,12 +1,11 @@
 "use client";
 
-import { useId, useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-
-type Row = { id: string; key: string; value: string };
+import { blankRow, type Row, sameMetadata, toObject, toRows } from "./metadata-rows";
 
 interface MetadataEditorProps {
   value: Record<string, string>;
@@ -17,28 +16,6 @@ interface MetadataEditorProps {
   className?: string;
 }
 
-function toRows(value: Record<string, string>): Row[] {
-  const entries = Object.entries(value);
-  if (entries.length === 0) {
-    return [{ id: crypto.randomUUID(), key: "", value: "" }];
-  }
-  return entries.map(([k, v]) => ({
-    id: crypto.randomUUID(),
-    key: k,
-    value: v,
-  }));
-}
-
-function toObject(rows: Row[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const r of rows) {
-    const k = r.key.trim();
-    if (!k) continue;
-    out[k] = r.value;
-  }
-  return out;
-}
-
 export function MetadataEditor({
   value,
   onChange,
@@ -47,7 +24,14 @@ export function MetadataEditor({
   description,
   className,
 }: MetadataEditorProps) {
-  const rows = useMemo(() => toRows(value), [value]);
+  // The rows live here: an empty or duplicate key cannot be part of `value`.
+  const [rows, setRows] = useState(() => toRows(value));
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    // Another record, or a reset. What was typed here comes back unchanged.
+    if (!sameMetadata(rows, value)) setRows(toRows(value));
+  }
 
   const duplicates = useMemo(() => {
     const seen = new Set<string>();
@@ -62,6 +46,7 @@ export function MetadataEditor({
   }, [rows]);
 
   function update(next: Row[]) {
+    setRows(next.length > 0 ? next : [blankRow()]);
     onChange(toObject(next));
   }
 
@@ -70,24 +55,16 @@ export function MetadataEditor({
   }
 
   function removeRow(id: string) {
-    const next = rows.filter((r) => r.id !== id);
-    if (next.length === 0) {
-      onChange({});
-    } else {
-      update(next);
-    }
+    update(rows.filter((r) => r.id !== id));
   }
 
   function addRow() {
-    const next = [...rows, { id: crypto.randomUUID(), key: "", value: "" }];
-    update(next);
+    setRows([...rows, blankRow()]);
   }
 
   // The editor is a repeating group, not a single control, so it is a
   // <fieldset>/<legend> and each input carries its own accessible name —
   // a bare <Label> with no `htmlFor` labels nothing.
-  const groupId = useId();
-
   return (
     <fieldset className={cn("min-w-0 space-y-2", className)}>
       <div>
@@ -102,7 +79,6 @@ export function MetadataEditor({
           return (
             <div key={r.id} className="flex items-start gap-2">
               <Input
-                id={`${groupId}-key-${r.id}`}
                 aria-label={`${label} key ${i + 1}`}
                 aria-invalid={isDup ? true : undefined}
                 placeholder="key"
@@ -115,7 +91,6 @@ export function MetadataEditor({
                 )}
               />
               <Input
-                id={`${groupId}-value-${r.id}`}
                 aria-label={`${label} value ${i + 1}`}
                 placeholder="value"
                 value={r.value}
