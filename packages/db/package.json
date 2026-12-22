@@ -7,7 +7,9 @@
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./schema": "./src/schema/index.ts",
-    "./notification-kinds": "./src/notification-kinds.ts"
+    "./notification-kinds": "./src/notification-kinds.ts",
+    "./webhook-outbox": "./src/webhook-outbox.ts",
+    "./url-safety": "./src/url-safety.ts"
   },
   "scripts": {
     "lint": "biome lint .",
@@ -25,6 +27,7 @@
   },
   "devDependencies": {
     "@paylix/config": "workspace:*",
+    "@types/node": "^24",
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.5"
   }

@@ -8,7 +8,8 @@
     "./tsconfig.node.json": "./tsconfig.node.json",
     "./tsconfig.nextjs.json": "./tsconfig.nextjs.json",
     "./networks": "./src/networks.ts",
-    "./deployments": "./src/deployments.ts"
+    "./deployments": "./src/deployments.ts",
+    "./api-contract": "./src/api-contract.ts"
   },
   "scripts": {
     "lint": "biome lint .",
