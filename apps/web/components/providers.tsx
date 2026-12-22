@@ -13,11 +13,19 @@ createAppKit({
   networks,
   projectId,
   metadata,
+  // Base Account is a smart wallet, whose signatures the contracts cannot check.
+  enableCoinbase: false,
   features: {
     analytics: false,
     email: false,
     socials: false,
     emailShowWallets: true,
+    // Nobody swaps, buys or sends coins from a checkout, and each is a download.
+    swaps: false,
+    onramp: false,
+    send: false,
+    receive: false,
+    history: false,
   },
 });
 
@@ -30,6 +38,3 @@ export function Web3Providers({ children }: { children: React.ReactNode }) {
     </WagmiProvider>
   );
 }
-
-// Backwards-compatible alias
-export const CheckoutProviders = Web3Providers;
