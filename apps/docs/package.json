@@ -11,9 +11,11 @@
     "start": "next start",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
-    "search:index": "node scripts/build-search-index.mjs"
+    "search:index": "node scripts/build-search-index.mjs",
+    "test": "node scripts/build-search-index.mjs --check"
   },
   "dependencies": {
+    "@paylix/config": "workspace:*",
     "clsx": "^2.1.1",
     "lucide-react": "^1.92.0",
     "next": "^15.5.31",
