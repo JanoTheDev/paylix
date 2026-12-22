@@ -15,7 +15,7 @@ export async function recordAudit(args: {
   resourceType: string;
   resourceId?: string | null;
   details?: Record<string, unknown>;
-  livemode?: boolean;
+  livemode: boolean;
 }): Promise<void> {
   try {
     const db = createDb(config.databaseUrl);
@@ -27,7 +27,7 @@ export async function recordAudit(args: {
       resourceId: args.resourceId ?? null,
       details: args.details ?? {},
       ipAddress: null, // indexer has no client IP
-      livemode: args.livemode ?? false,
+      livemode: args.livemode,
     });
   } catch (err) {
     console.error("[Audit] Failed to record:", err);

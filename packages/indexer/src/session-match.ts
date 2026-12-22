@@ -1,58 +1,109 @@
+import type { Database } from "@paylix/db/client";
+import { checkoutSessions } from "@paylix/db/schema";
+import { getToken, type NetworkKey, resolveTokenAddress } from "@paylix/config/networks";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { keccak256, stringToBytes } from "viem";
 
-/**
- * Matching an on-chain event to a checkout session works by reversing the
- * customerId hash: the checkout client encodes keccak256(stringToBytes(
- * session.id)) as the on-chain customerId, so we hash candidate session ids
- * until one matches.
- *
- * The scan used to load a single page of 200 open sessions, which meant a
- * merchant with more than 200 concurrently open sessions could never match a
- * valid payment — the retry sweep re-ran the identical bounded scan and failed
- * identically. Paging removes that cliff. (The real fix is an indexed
- * keccak256 column on checkout_sessions; see audit/_requests-indexer-evm.md.)
- */
-export const SESSION_MATCH_PAGE_SIZE = 200;
-export const SESSION_MATCH_MAX_PAGES = 25; // 5,000 open sessions per merchant
-
+/** What the checkout puts on chain as `customerId`, so a payment names its session. */
 export function hashSessionId(sessionId: string): string {
   return keccak256(stringToBytes(sessionId)).toLowerCase();
 }
 
-export async function findSessionByCustomerId<T extends { id: string }>(options: {
-  /** On-chain customerId from the event (any case). */
-  targetCustomerId: string;
-  /** Loads one page of candidate sessions, newest first. */
-  fetchPage: (limit: number, offset: number) => Promise<T[]>;
-  pageSize?: number;
-  maxPages?: number;
-  /** Used in the exhaustion warning so operators can find the merchant. */
-  label?: string;
-}): Promise<T | null> {
-  const {
-    targetCustomerId,
-    fetchPage,
-    pageSize = SESSION_MATCH_PAGE_SIZE,
-    maxPages = SESSION_MATCH_MAX_PAGES,
-    label = "session match",
-  } = options;
+const PAGE = 500;
 
-  const target = targetCustomerId.toLowerCase();
+/**
+ * The session a payment names, in whatever state it is: money that arrives late
+ * still belongs to its order.
+ */
+export async function findSessionId(
+  db: Pick<Database, "select">,
+  customerId: string,
+  merchant: string,
+): Promise<string | null> {
+  const target = customerId.toLowerCase();
+  const [hit] = await db
+    .select({ id: checkoutSessions.id })
+    .from(checkoutSessions)
+    .where(eq(checkoutSessions.customerIdHash, target))
+    .limit(1);
+  if (hit) return hit.id;
 
-  for (let page = 0; page < maxPages; page++) {
-    const rows = await fetchPage(pageSize, page * pageSize);
-    if (rows.length === 0) return null;
-
-    const hit = rows.find((row) => hashSessionId(row.id) === target);
-    if (hit) return hit;
-
-    // Short page means we reached the end of the candidate set.
-    if (rows.length < pageSize) return null;
+  // Sessions from before the hash was stored: try each one of this merchant.
+  let after: string | null = null;
+  for (;;) {
+    const rows: Array<{ id: string }> = await db
+      .select({ id: checkoutSessions.id })
+      .from(checkoutSessions)
+      .where(
+        and(
+          isNull(checkoutSessions.customerIdHash),
+          sql`lower(${checkoutSessions.merchantWallet}) = lower(${merchant})`,
+          after ? gt(checkoutSessions.id, after) : undefined,
+        ),
+      )
+      .orderBy(asc(checkoutSessions.id))
+      .limit(PAGE);
+    const found = rows.find((row) => hashSessionId(row.id) === target);
+    if (found) return found.id;
+    if (rows.length < PAGE) return null;
+    after = rows[rows.length - 1].id;
   }
+}
 
-  console.warn(
-    `[Handler] ${label}: scanned ${maxPages * pageSize} open sessions without a match; ` +
-      `giving up on this pass (event will be retained for retry)`,
-  );
+/** What a payment must look like to settle an order. */
+export interface Expected {
+  livemode: boolean;
+  networkKey: string | null;
+  tokenSymbol: string | null;
+  merchant: string;
+  /** Base units. */
+  amount: bigint;
+  /** Seconds between charges; null for a one-time payment. */
+  interval: bigint | null;
+}
+
+export interface Paid {
+  livemode: boolean;
+  networkKey: string;
+  token: string;
+  merchant: string;
+  amount: bigint;
+  interval: bigint | null;
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Anyone can call the contracts with any amount and somebody else's order id,
+ * so the id alone proves nothing. Says what is wrong, or null.
+ */
+export function mismatch(expected: Expected, paid: Paid): string | null {
+  if (paid.livemode !== expected.livemode) {
+    return paid.livemode ? "Live money for a test order" : "Test money for a live order";
+  }
+  if (!expected.networkKey || !expected.tokenSymbol) {
+    return "The order had no currency yet";
+  }
+  if (paid.networkKey !== expected.networkKey) {
+    return `Paid on ${paid.networkKey}, the order is on ${expected.networkKey}`;
+  }
+  const token = getToken(expected.networkKey as NetworkKey, expected.tokenSymbol);
+  if (!same(paid.token, resolveTokenAddress(token))) {
+    return `Paid with token ${paid.token}, the order asks for ${expected.tokenSymbol}`;
+  }
+  if (!same(paid.merchant, expected.merchant)) {
+    return `Paid to ${paid.merchant}, the order asks for ${expected.merchant}`;
+  }
+  if ((paid.interval === null) !== (expected.interval === null)) {
+    return paid.interval === null
+      ? "A one-time payment for a subscription"
+      : "A subscription for a one-time order";
+  }
+  if (paid.interval !== expected.interval) {
+    return `Charged every ${paid.interval} seconds, the order says ${expected.interval}`;
+  }
+  if (paid.amount !== expected.amount) {
+    return `Paid ${paid.amount} base units, the order asks for ${expected.amount}`;
+  }
   return null;
 }
