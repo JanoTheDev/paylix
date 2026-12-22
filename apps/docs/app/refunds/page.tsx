@@ -28,7 +28,7 @@ export default function Page() {
           "it moved the payment's token from the wallet that received the payment to the wallet that paid;",
           "it moved at least the amount of the refund;",
           "all refunds together stay within the payment (`over_refund`);",
-          "the transfer was not used for another refund (`duplicate`).",
+          "the transfer is newer than the payment and was not used for another refund (`duplicate`).",
         ]}
       />
       <P>
