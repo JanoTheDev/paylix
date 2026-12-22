@@ -6,9 +6,11 @@ import {
   invoiceLineItems,
   invoices,
   merchantProfiles,
+  paymentRequests,
   payments,
   products,
 } from "@paylix/db/schema";
+import { getToken, type NetworkKey } from "@paylix/config/networks";
 import { and, eq, sql } from "drizzle-orm";
 import { normalizeEmailOrNull } from "./email-normalize";
 import type { ChainEvent } from "./events";
@@ -146,6 +148,20 @@ export async function upsertSessionCustomer(
   return updated;
 }
 
+/** The lines of a bill, whose hidden product has its id. Undefined when one is not in whole cents. */
+async function billLines(tx: Tx, billId: string) {
+  const [bill] = await tx.select().from(paymentRequests).where(eq(paymentRequests.id, billId));
+  if (!bill) return undefined;
+  const { decimals } = getToken(bill.networkKey as NetworkKey, bill.tokenSymbol);
+  const unitsPerCent = 10n ** BigInt(decimals - 2);
+  if (bill.lines.some((line) => BigInt(line.unitAmount) % unitsPerCent !== 0n)) return undefined;
+  return bill.lines.map(({ description, quantity, unitAmount }) => ({
+    description,
+    quantity,
+    unitAmountCents: Number(BigInt(unitAmount) / unitsPerCent),
+  }));
+}
+
 /**
  * Writes a confirmed payment and its invoice. Always called inside the
  * transaction that also changes the session or subscription, so a crash cannot
@@ -189,12 +205,14 @@ export async function recordPaymentWithInvoice(
     })
     .returning();
 
+  const lines = product.isInternal ? await billLines(tx, product.id) : undefined;
   const built = buildInvoice({
     profile,
     product,
     customer,
     payment,
     discountCents,
+    lines,
     sequence: profile[counter],
   });
 

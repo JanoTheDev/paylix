@@ -59,6 +59,22 @@ describe("buildInvoice", () => {
     });
   });
 
+  it("repeats the lines of a bill, but only when they add up to what was paid", () => {
+    const lines = [
+      { description: "Design work", quantity: 3, unitAmountCents: 3000 },
+      { description: "Hosting", quantity: 1, unitAmountCents: 1000 },
+    ];
+    const { lineItems, invoice } = buildInvoice({ ...base, lines });
+    expect(lineItems.map((l) => [l.description, l.quantity, l.amountCents])).toEqual([
+      ["Design work", 3, 9000],
+      ["Hosting", 1, 1000],
+    ]);
+    expect(invoice.totalCents).toBe(12000);
+    expect(buildInvoice({ ...base, lines: lines.slice(1) }).lineItems).toMatchObject([
+      { description: "Pro Plan", amountCents: 10000 },
+    ]);
+  });
+
   it("names the token that was paid", () => {
     const { invoice } = buildInvoice({ ...base, payment: { ...payment, token: "EURC" } });
     expect(invoice.currency).toBe("EURC");

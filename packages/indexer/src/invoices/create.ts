@@ -56,6 +56,8 @@ export interface BuildInvoiceArgs {
   payment: PaymentInput;
   /** Coupon discount already taken off `payment.amount`. */
   discountCents: number;
+  /** What a bill listed; without it the invoice has one line, the product. */
+  lines?: { description: string; quantity: number; unitAmountCents: number }[];
   /** The number of this invoice, counted by the caller. */
   sequence: number;
 }
@@ -131,14 +133,22 @@ export function buildInvoice(args: BuildInvoiceArgs): BuiltInvoice {
   // Whole cents only: three for 10.00 has no unit price to show.
   const grossCents = subtotalCents + discountCents;
   const splits = grossCents % payment.quantity === 0;
-  const lineItems = [
-    {
-      description: splits ? product.name : `${product.name} × ${payment.quantity}`,
-      quantity: splits ? payment.quantity : 1,
-      unitAmountCents: splits ? grossCents / payment.quantity : grossCents,
-      amountCents: grossCents,
-    },
-  ];
+  const listed = (args.lines ?? []).map((line) => ({
+    ...line,
+    amountCents: line.quantity * line.unitAmountCents,
+  }));
+  // An invoice whose lines do not add up to its total is worse than a short one.
+  const addsUp = listed.length > 0 && listed.reduce((sum, l) => sum + l.amountCents, 0) === grossCents;
+  const lineItems = addsUp
+    ? listed
+    : [
+        {
+          description: splits ? product.name : `${product.name} × ${payment.quantity}`,
+          quantity: splits ? payment.quantity : 1,
+          unitAmountCents: splits ? grossCents / payment.quantity : grossCents,
+          amountCents: grossCents,
+        },
+      ];
   if (discountCents > 0) {
     lineItems.push({
       description: "Discount",
