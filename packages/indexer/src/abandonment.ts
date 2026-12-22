@@ -5,9 +5,9 @@
 import { createElement } from "react";
 import { createDb } from "@paylix/db/client";
 import { releaseRelay } from "@paylix/db/relay-state";
-import { checkoutSessions, customers, products } from "@paylix/db/schema";
+import { checkoutSessions, customers, products, unmatchedEvents } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
-import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
 import { appUrl } from "./app-url";
 import { config, deployments } from "./config";
 import { isDisposableEmail, normalizeEmail } from "./email-normalize";
@@ -80,6 +80,13 @@ async function releaseDeadRelays(): Promise<void> {
         inArray(checkoutSessions.networkKey, caughtUp()),
         isNotNull(checkoutSessions.relayTxHash),
         lte(checkoutSessions.relayedAt, ago(RELAY_DEAD_HOURS)),
+        // The payment was read, but could not be written yet: the money is there.
+        notExists(
+          db
+            .select({ id: unmatchedEvents.id })
+            .from(unmatchedEvents)
+            .where(eq(unmatchedEvents.txHash, checkoutSessions.relayTxHash)),
+        ),
       ),
     )
     .limit(50);

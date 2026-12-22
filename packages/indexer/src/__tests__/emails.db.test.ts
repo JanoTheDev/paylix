@@ -463,6 +463,9 @@ describe.skipIf(!testServerUrl)("mails", () => {
         });
       const old = await relaying(3);
       const young = await relaying(1);
+      const kept = await relaying(3);
+      await t.sql`INSERT INTO unmatched_events (event_type, tx_hash, payload, livemode)
+        SELECT 'PaymentReceived', relay_tx_hash, '{}', true FROM checkout_sessions WHERE id = ${kept}`;
       // The payment may be on a part of the chain that was not read yet.
       chain.caughtUp = false;
       await abandonment.runCheckoutRecoveryTick();
@@ -473,6 +476,7 @@ describe.skipIf(!testServerUrl)("mails", () => {
       expect(Object.fromEntries(found.map((s) => [s.id, s.status]))).toEqual({
         [old]: "viewed",
         [young]: "relaying",
+        [kept]: "relaying",
       });
     });
 
