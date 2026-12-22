@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { checkoutSessions, faucetMints } from "@paylix/db/schema";
 import { eq, sql } from "drizzle-orm";
-import { getAddress } from "viem";
+import { getAddress, HttpRequestError } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Team, TEST_DB, call, db, hex, makeProduct, makeTeam } from "./setup";
 
@@ -14,13 +14,13 @@ const chain = vi.hoisted(() => {
     // A made-up key: nothing is sent, viem's clients are replaced below.
     MOCK_USDC_MINTER_PRIVATE_KEY: `0x${"01".repeat(32)}`,
   });
-  return { send: vi.fn() };
+  return { send: vi.fn(), receipt: vi.fn() };
 });
 vi.mock("viem", async (original) => ({
   ...(await original<typeof import("viem")>()),
   createWalletClient: () => ({ writeContract: chain.send }),
   createPublicClient: () => ({
-    waitForTransactionReceipt: async () => ({ status: "success", blockNumber: 1n }),
+    waitForTransactionReceipt: chain.receipt,
   }),
 }));
 
@@ -33,6 +33,7 @@ describe.skipIf(!TEST_DB)("test tokens", () => {
   beforeEach(async () => {
     team = await makeTeam();
     await db.execute(sql`truncate faucet_mints`);
+    chain.receipt.mockReset().mockResolvedValue({ status: "success", blockNumber: 1n });
     chain.send.mockReset().mockImplementation(async () => {
       await new Promise((r) => setTimeout(r, 30));
       return hex(32);
@@ -75,6 +76,33 @@ describe.skipIf(!TEST_DB)("test tokens", () => {
     expect(failed.status).toBe(503);
     expect(await failed.text()).not.toContain("rpc.test");
     expect((await ask(address)).status).toBe(200);
+  });
+
+  it("counts a mint that may have been sent, although nobody knows how it ended", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const lost = (method: string) => new HttpRequestError({ url: "http://rpc.test", body: { method } });
+
+    const noReceipt = hex(20);
+    chain.receipt.mockRejectedValueOnce(new Error("Timed out while waiting for the transaction"));
+    expect((await ask(noReceipt)).status).toBe(503);
+    expect((await ask(noReceipt)).status).toBe(429);
+    const [row] = await db.select().from(faucetMints).where(eq(faucetMints.walletAddress, noReceipt));
+    expect(row.txHash).toMatch(/^0x/);
+
+    const noAnswer = hex(20);
+    chain.send.mockRejectedValueOnce(lost("eth_sendRawTransaction"));
+    expect((await ask(noAnswer)).status).toBe(503);
+    expect((await ask(noAnswer)).status).toBe(429);
+
+    const neverSent = hex(20);
+    chain.send.mockRejectedValueOnce(lost("eth_estimateGas"));
+    expect((await ask(neverSent)).status).toBe(503);
+    expect((await ask(neverSent)).status).toBe(200);
+
+    const reverted = hex(20);
+    chain.receipt.mockResolvedValueOnce({ status: "reverted", blockNumber: 1n });
+    expect((await ask(reverted)).status).toBe(503);
+    expect((await ask(reverted)).status).toBe(200);
   });
 
   it("takes at most 1000 at a time and answers a repeat with the same mint", async () => {

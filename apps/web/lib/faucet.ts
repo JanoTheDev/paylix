@@ -1,4 +1,11 @@
-import { BaseError, createWalletClient, createPublicClient, http, parseAbi } from "viem";
+import {
+  BaseError,
+  createPublicClient,
+  createWalletClient,
+  type HttpRequestError,
+  http,
+  parseAbi,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { faucetMints } from "@paylix/db/schema";
 import { eq, gt, sql } from "drizzle-orm";
@@ -15,10 +22,24 @@ export interface MintResult {
   blockNumber: bigint;
 }
 
+class MintReverted extends Error {}
+
+/** True when the network may have taken a mint whose answer never came. */
+function mayHaveBeenSent(error: unknown): boolean {
+  if (!(error instanceof BaseError)) return false;
+  const lost = error.walk((e) => {
+    const { body } = e as HttpRequestError;
+    return Boolean(body && "method" in body && body.method === "eth_sendRawTransaction");
+  });
+  // Said to a second try, when only the answer to the first one was lost.
+  return lost !== null || /already known|nonce too low/i.test(error.message);
+}
+
 export async function mintMockUsdc(
   deployment: WebDeployment,
   toAddress: `0x${string}`,
   amountWei: bigint,
+  onSent?: (txHash: string) => Promise<unknown>,
 ): Promise<MintResult> {
   const key = process.env.MOCK_USDC_MINTER_PRIVATE_KEY as `0x${string}` | undefined;
   if (!key) {
@@ -43,10 +64,10 @@ export async function mintMockUsdc(
     args: [toAddress, amountWei],
   });
 
+  await onSent?.(txHash);
+
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
-  if (receipt.status !== "success") {
-    throw new Error(`MockUSDC mint reverted: ${txHash}`);
-  }
+  if (receipt.status !== "success") throw new MintReverted(`MockUSDC mint reverted: ${txHash}`);
 
   return { txHash, blockNumber: receipt.blockNumber };
 }
@@ -54,7 +75,8 @@ export async function mintMockUsdc(
 /**
  * Mints test tokens within the limits per wallet and per day. The row is
  * written before anything is sent, under a lock, so requests at the same moment
- * count each other. Throws when the mint fails; the wallet may then try again.
+ * count each other. Throws when the mint fails. The wallet may then try again,
+ * unless tokens may still be on their way.
  */
 export async function mintWithinLimits(
   deployment: WebDeployment,
@@ -96,14 +118,18 @@ export async function mintWithinLimits(
   });
   if (!reserved.ok) return reserved;
 
-  let txHash: string;
+  let sent = false;
   try {
-    ({ txHash } = await mintMockUsdc(deployment, walletAddress as `0x${string}`, amount));
+    const { txHash } = await mintMockUsdc(deployment, walletAddress as `0x${string}`, amount, (hash) => {
+      sent = true;
+      return db.update(faucetMints).set({ txHash: hash }).where(eq(faucetMints.id, reserved.id));
+    });
+    return { ok: true, txHash };
   } catch (error) {
-    await db.delete(faucetMints).where(eq(faucetMints.id, reserved.id));
+    if (error instanceof MintReverted || !(sent || mayHaveBeenSent(error))) {
+      await db.delete(faucetMints).where(eq(faucetMints.id, reserved.id));
+    }
     // viem's full message holds the RPC address, and with it its key.
     throw new Error(error instanceof BaseError ? error.shortMessage : (error as Error).message);
   }
-  await db.update(faucetMints).set({ txHash }).where(eq(faucetMints.id, reserved.id));
-  return { ok: true, txHash };
 }
