@@ -37,6 +37,9 @@ export type PendingPermitSignature = {
     // contracts had them; those cannot be replayed.
     maxFeeBps?: string;
     flow?: number;
+    // Only with a coupon that ends: base units off, and for how many charges.
+    discountAmount?: string;
+    discountCycles?: number;
   };
   priceSnapshot: {
     networkKey: string;

@@ -10,6 +10,7 @@ export * from "./api-keys";
 export * from "./webhooks";
 export * from "./webhook-deliveries";
 export * from "./checkout-sessions";
+export * from "./email-outbox";
 export * from "./system-status";
 export * from "./unmatched-events";
 export * from "./merchant-profiles";

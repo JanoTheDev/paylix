@@ -277,7 +277,7 @@ const tests = {
     // The migration's own SQL can run again without changing a row.
     const settled = await contents(sql);
     const schema = await catalog(sql);
-    for (const f of fs.readdirSync(MIGRATIONS).filter((f) => /^003[56]_.*\.sql$/.test(f))) {
+    for (const f of fs.readdirSync(MIGRATIONS).filter((f) => /^003[5-7]_.*\.sql$/.test(f))) {
       for (const stmt of fs.readFileSync(path.join(MIGRATIONS, f), "utf8").split("--> statement-breakpoint")) {
         await sql.unsafe(stmt);
       }
@@ -316,6 +316,9 @@ const tests = {
     await subscribe("arbitrum");
     await refused(subscribe("arbitrum"), "subscriptions_network_contract_on_chain_id_idx");
     await refused(sql`UPDATE webhook_deliveries SET next_retry_at = NULL WHERE status = 'pending'`, "webhook_deliveries_pending_is_due");
+    const mail = () => sql`INSERT INTO email_outbox (kind, dedupe_key, organization_id) VALUES ('receipt', 'receipt:1', 'o1') RETURNING next_attempt_at`;
+    assert.ok((await one(mail())).next_attempt_at, "a new mail is due at once");
+    await refused(mail(), "email_outbox_dedupe_idx");
     await assert.rejects(sql`INSERT INTO audit_logs (organization_id, action, resource_type) VALUES ('o1','a','r')`, /livemode/);
   },
 

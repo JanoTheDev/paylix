@@ -96,6 +96,9 @@ export const checkoutSessions = pgTable("checkout_sessions", {
   // Stored the moment the transaction is sent; nobody may send again before the
   // receipt of this one is known.
   relayTxHash: text("relay_tx_hash"),
+  // The signed transaction, so a retry sends exactly the same bytes. Never part
+  // of an answer.
+  relayRawTx: text("relay_raw_tx"),
   relayedAt: timestamp("relayed_at", { withTimezone: true }),
   recoveryEmailSentAt: timestamp("recovery_email_sent_at", { withTimezone: true }),
   livemode: boolean("livemode").notNull(),
