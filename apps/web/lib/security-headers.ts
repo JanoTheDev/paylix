@@ -27,7 +27,7 @@ const CONTENT_SECURITY_POLICY = Object.entries({
   .join("; ");
 
 /** Pages whose address alone opens them. It must never reach another site. */
-const SECRET_ADDRESSES = ["/checkout", "/portal", "/i", "/invite", "/reset-password"];
+const SECRET_ADDRESSES = ["/checkout", "/portal", "/i", "/r", "/invite", "/reset-password"];
 
 export function securityHeaders() {
   return [

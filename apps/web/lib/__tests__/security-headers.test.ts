@@ -14,7 +14,7 @@ describe("security headers", () => {
   });
 
   it("the address of a page that is opened by its link stays on this site", () => {
-    expect(secret.map((s) => s.source)).toContain("/checkout/:path*");
+    expect(secret.map((s) => s.source)).toEqual(expect.arrayContaining(["/checkout/:path*", "/r/:path*"]));
     for (const page of secret) {
       expect(page.headers).toEqual([{ key: "Referrer-Policy", value: "same-origin" }]);
     }

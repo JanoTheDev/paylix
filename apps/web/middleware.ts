@@ -160,6 +160,7 @@ export const config = {
     "/invoices/:path*",
     "/overview/:path*",
     "/payment-links/:path*",
+    "/payment-requests/:path*",
     "/payments/:path*",
     "/products/:path*",
     "/refund-requests/:path*",
