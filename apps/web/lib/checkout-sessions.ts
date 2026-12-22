@@ -71,6 +71,8 @@ export interface CreateCheckoutSessionInput {
   /** Used only while it is still valid; otherwise the full price applies. */
   couponId?: string | null;
   buyer?: { country: string | null; taxId: string | null };
+  /** Whom the merchant billed; the buyer can still change it. */
+  contact?: { name: string | null; email: string | null };
   paymentLinkId?: string | null;
   paymentRequestId?: string | null;
   restartedFrom?: string | null;
@@ -298,6 +300,7 @@ async function loadProduct(input: {
   livemode: boolean;
   productId: string;
   allowInternal?: boolean;
+  replacesSubscriptionId?: string | null;
 }): Promise<{ ok: true; product: Product } | CheckoutFailure> {
   const [product] = await db
     .select()
@@ -312,7 +315,11 @@ async function loadProduct(input: {
   if (!product || (product.isInternal && !input.allowInternal)) {
     return failure("not_found", "Product not found", 404);
   }
-  if (!product.isActive) return failure("product_inactive", "Product is inactive");
+  // Who has the plan may sign it again after it is no longer sold;
+  // lib/subscription-change.ts refuses other products.
+  if (!product.isActive && !input.replacesSubscriptionId) {
+    return failure("product_inactive", "Product is inactive");
+  }
   return { ok: true, product };
 }
 
@@ -547,6 +554,8 @@ export async function createCheckoutSession(
       collectTaxId: taxed && product.reverseChargeEligible,
       buyerCountry: buyer.country,
       buyerTaxId: buyer.taxId,
+      buyerFirstName: input.contact?.name ?? null,
+      buyerEmail: input.contact?.email ?? null,
       successUrl: input.successUrl ?? null,
       cancelUrl: input.cancelUrl ?? null,
       metadata: input.metadata ?? {},

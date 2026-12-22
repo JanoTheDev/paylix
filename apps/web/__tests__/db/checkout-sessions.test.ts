@@ -7,6 +7,7 @@ import {
   merchantProfiles,
   paymentLinks,
   productPrices,
+  products,
   subscriptions,
   user,
 } from "@paylix/db/schema";
@@ -966,6 +967,23 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       await expire(session!.id);
       expect(await restart(session!.id)).toBeNull();
       expect(redirected.to).toContain("problem=not_found");
+    });
+
+    it("sells an archived plan only to who already has it", async () => {
+      const product = await sellable({ type: "subscription", billingInterval: "monthly" });
+      const old = await subscriptionOf(product.id, (await makeCustomer(team)).id);
+      await db.update(products).set({ isActive: false }).where(eq(products.id, product.id));
+      const ask = (replacesSubscriptionId: string | null) =>
+        createCheckoutSession({
+          organizationId: team.id,
+          livemode: false,
+          productId: product.id,
+          currency: USDC,
+          ttlMs: 60_000,
+          replacesSubscriptionId,
+        });
+      expect(await ask(null)).toMatchObject({ ok: false, code: "product_inactive" });
+      expect(await ask(old.id)).toMatchObject({ ok: true });
     });
 
     it("sends a change of plan back to the portal instead of selling it twice", async () => {
