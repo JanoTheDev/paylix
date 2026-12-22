@@ -9,7 +9,8 @@
     "./tsconfig.nextjs.json": "./tsconfig.nextjs.json",
     "./networks": "./src/networks.ts",
     "./deployments": "./src/deployments.ts",
-    "./api-contract": "./src/api-contract.ts"
+    "./api-contract": "./src/api-contract.ts",
+    "./billing-intervals": "./src/billing-intervals.ts"
   },
   "scripts": {
     "lint": "biome lint .",
