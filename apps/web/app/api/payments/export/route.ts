@@ -9,6 +9,8 @@ import {
   toCsvLine,
   type CsvCell,
 } from "@/lib/csv";
+import { paymentStatusSchema } from "@/lib/api-schemas/payments";
+import { readChoice } from "../../_shared/pagination";
 import { CSV_MAX_ROWS, csvFilename, csvResponse } from "@/lib/csv-response";
 
 export async function GET(request: Request) {
@@ -18,10 +20,9 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const filters: SQL[] = [orgScope(payments, { organizationId, livemode })];
-  const statusFilter = url.searchParams.get("status");
-  if (statusFilter) {
-    filters.push(eq(payments.status, statusFilter as "pending" | "confirmed" | "failed"));
-  }
+  const status = readChoice(url.searchParams, "status", paymentStatusSchema.options);
+  if (!status.ok) return status.response;
+  if (status.value) filters.push(eq(payments.status, status.value));
 
   const rows = await db
     .select({

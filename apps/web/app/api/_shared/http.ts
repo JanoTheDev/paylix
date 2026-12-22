@@ -12,7 +12,6 @@
  */
 
 import { NextResponse } from "next/server";
-import type { z } from "zod";
 import { apiError } from "@/lib/api-error";
 import { readBodyText } from "@/lib/request-body";
 
@@ -47,8 +46,19 @@ export function parseJsonBody(rawBody: string): BodyResult<unknown> {
   }
 }
 
+interface Issues {
+  issues: readonly { message: string }[];
+}
+
+/** Any zod schema: zod 3 and zod/v4 have no common type. */
+interface Schema<T> {
+  safeParse(
+    value: unknown,
+  ): { success: true; data: T } | { success: false; error: Issues };
+}
+
 /** Uniform `validation_failed` response built from a zod error. */
-export function validationFailed(error: z.ZodError): NextResponse {
+export function validationFailed(error: Issues): NextResponse {
   return apiError(
     "validation_failed",
     error.issues.map((i) => i.message).join("; "),
@@ -59,10 +69,7 @@ export function validationFailed(error: z.ZodError): NextResponse {
  * Parse `body` with `schema`, returning the uniform 400 on failure.
  * Collapses the `safeParse` + issue-join dance repeated in ~20 routes.
  */
-export function parseWith<T extends z.ZodTypeAny>(
-  schema: T,
-  body: unknown,
-): BodyResult<z.infer<T>> {
+export function parseWith<T>(schema: Schema<T>, body: unknown): BodyResult<T> {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return { ok: false, response: validationFailed(parsed.error) };

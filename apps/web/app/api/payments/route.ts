@@ -1,45 +1,31 @@
-import { NextResponse } from "next/server";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { customers, payments } from "@paylix/db/schema";
+import { and, eq, type SQL, sql } from "drizzle-orm";
+import { apiRoute } from "@/lib/api-route";
+import { paymentStatusSchema } from "@/lib/api-schemas/payments";
 import { db } from "@/lib/db";
-import { payments, customers, checkoutSessions } from "@paylix/db/schema";
-import { authenticateApiKey } from "@/lib/api-auth";
+import { customerIdFilter } from "@/lib/find-customer";
 import { orgScope } from "@/lib/org-scope";
+import { listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
+import { paymentMetadata } from "./metadata";
 
-export async function GET(request: Request) {
-  const apiAuth = await authenticateApiKey(request, "secret");
-  if (apiAuth?.rateLimitResponse) return apiAuth.rateLimitResponse;
-  if (!apiAuth) {
-    return NextResponse.json(
-      { error: { code: "unauthorized", message: "Authentication required" } },
-      { status: 401 },
-    );
-  }
+export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
+  const params = new URL(request.url).searchParams;
+  const scope = orgScope(payments, caller);
+  const status = readChoice(params, "status", paymentStatusSchema.options);
+  if (!status.ok) return status.response;
+  const page = await readPage(request, payments, scope);
+  if (!page.ok) return page.response;
 
-  const { organizationId, livemode } = apiAuth;
-  const url = new URL(request.url);
-
-  const filters: SQL[] = [orgScope(payments, { organizationId, livemode })];
-
-  const customerIdFilter = url.searchParams.get("customerId");
-  if (customerIdFilter) {
-    filters.push(eq(customers.customerId, customerIdFilter));
-  }
-
-  const statusFilter = url.searchParams.get("status");
-  if (statusFilter) {
-    filters.push(eq(payments.status, statusFilter as "pending" | "confirmed" | "failed"));
-  }
-
-  for (const [key, value] of url.searchParams.entries()) {
-    const match = key.match(/^metadata\[(.+)]$/);
-    if (match) {
-      filters.push(
-        sql`${payments.metadata} @> ${JSON.stringify({ [match[1]]: value })}::jsonb`,
-      );
+  const filters: (SQL | undefined)[] = [scope, page.value.where];
+  if (status.value) filters.push(eq(payments.status, status.value));
+  const customerId = params.get("customerId");
+  if (customerId) filters.push(customerIdFilter(customerId));
+  for (const [name, value] of params) {
+    const key = /^metadata\[(.+)]$/.exec(name)?.[1];
+    if (key) {
+      filters.push(sql`${paymentMetadata} @> ${JSON.stringify({ [key]: value })}::jsonb`);
     }
   }
-
-  const limit = Math.min(Number(url.searchParams.get("limit")) || 100, 100);
 
   const rows = await db
     .select({
@@ -53,8 +39,8 @@ export async function GET(request: Request) {
       productId: payments.productId,
       fromAddress: payments.fromAddress,
       toAddress: payments.toAddress,
-      metadata: payments.metadata,
-      checkoutMetadata: checkoutSessions.metadata,
+      refundedCents: payments.refundedCents,
+      metadata: paymentMetadata,
       livemode: payments.livemode,
       createdAt: payments.createdAt,
       customer: {
@@ -67,27 +53,9 @@ export async function GET(request: Request) {
     })
     .from(payments)
     .innerJoin(customers, eq(payments.customerId, customers.id))
-    .leftJoin(checkoutSessions, eq(checkoutSessions.paymentId, payments.id))
     .where(and(...filters))
-    .orderBy(desc(payments.createdAt))
-    .limit(limit);
-
-  const result = rows.map((row) => ({
-    id: row.id,
-    amount: row.amount,
-    fee: row.fee,
-    status: row.status,
-    txHash: row.txHash,
-    chain: row.chain,
-    token: row.token,
-    productId: row.productId,
-    fromAddress: row.fromAddress,
-    toAddress: row.toAddress,
-    metadata: { ...row.metadata, ...row.checkoutMetadata },
-    livemode: row.livemode,
-    createdAt: row.createdAt,
-    customer: row.customer,
-  }));
-
-  return NextResponse.json(result);
-}
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const list = pageOf(rows, page.value);
+  return listResponse(list.rows, list.hasMore);
+});

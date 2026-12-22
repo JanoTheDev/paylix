@@ -20,10 +20,14 @@ import { vi } from "vitest";
 import { generateApiKey } from "@/lib/api-key-utils";
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? "";
+if (process.env.CI && !TEST_DB) {
+  throw new Error("TEST_DATABASE_URL is not set: these tests must not be skipped in CI");
+}
 
 const state = vi.hoisted(() => {
   process.env.DATABASE_URL =
     process.env.TEST_DATABASE_URL ?? "postgres://unused:unused@127.0.0.1:1/unused";
+  process.env.NEXT_PUBLIC_NETWORK = "base-sepolia";
   process.env.BETTER_AUTH_SECRET = "a-test-secret-that-is-long-enough-000000";
   return {
     headers: new Headers(),

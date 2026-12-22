@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, like, or } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   payments,
@@ -14,12 +14,12 @@ import {
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import { apiError } from "@/lib/api-error";
+import { isUuid } from "../../../_shared/pagination";
 
 /**
  * Dashboard-only composite view for a single payment. Returns the
  * payment row, its refunds, linked invoice + checkout session, and
- * related webhook deliveries (filtered to payment.* / invoice.* /
- * subscription.charged event types). Separate from the SDK GET at
+ * the webhook deliveries about it. Separate from the SDK GET at
  * /api/payments/:id which returns the verification shape.
  */
 export async function GET(
@@ -31,6 +31,7 @@ export async function GET(
   const { organizationId, livemode } = ctx;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Payment not found", 404);
 
   const [payment] = await db
     .select({
@@ -88,9 +89,8 @@ export async function GET(
     // PLATFORM-WIDE and leaked other organizations' delivery ids, event
     // names and HTTP statuses into every merchant's payment-detail pane.
     //
-    // The event-type filter is also in SQL now, so the limit applies to rows
-    // that can actually concern this payment rather than being eaten by
-    // unrelated traffic before the JS slice.
+    // Only events that name this payment. They cannot be older than it, which
+    // keeps the scan short.
     db
       .select({
         id: webhookDeliveries.id,
@@ -106,18 +106,13 @@ export async function GET(
         and(
           orgScope(webhooks, { organizationId, livemode }),
           eq(webhookDeliveries.livemode, livemode),
-          or(
-            like(webhookDeliveries.event, "payment.%"),
-            like(webhookDeliveries.event, "invoice.%"),
-            eq(webhookDeliveries.event, "subscription.charged"),
-          ),
+          gte(webhookDeliveries.createdAt, payment.createdAt),
+          sql`${webhookDeliveries.payload} #>> '{data,paymentId}' = ${id}`,
         ),
       )
       .orderBy(desc(webhookDeliveries.createdAt))
       .limit(20),
   ]);
-
-  const trimmedDeliveries = relatedDeliveries;
 
   return NextResponse.json({
     payment: {
@@ -129,7 +124,7 @@ export async function GET(
       ...r,
       createdAt: r.createdAt?.toISOString?.() ?? r.createdAt,
     })),
-    webhookDeliveries: trimmedDeliveries.map((d) => ({
+    webhookDeliveries: relatedDeliveries.map((d) => ({
       ...d,
       createdAt: d.createdAt?.toISOString?.() ?? d.createdAt,
     })),
