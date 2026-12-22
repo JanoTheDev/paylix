@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { checkoutSessions, products } from "@paylix/db/schema";
 import { getToken, type NetworkKey } from "@paylix/config/networks";
-import { checkExistingSubscription } from "../relay/dedup";
+import { checkExistingSubscription, settleEarlierPayments } from "../relay/dedup";
 import { trialSeconds } from "../relay/trial";
 import { safeMessage } from "@/lib/relayer";
 import { normalizeEmail } from "@/lib/email-normalize";
@@ -117,12 +117,16 @@ export async function GET(
     }
   }
 
-  const dedup = await checkExistingSubscription({
+  const who = {
     organizationId: session.organizationId,
     livemode: session.livemode,
     productId: session.productId,
     buyerWallet: buyer,
-    customerIdentifier: session.customerId ?? null,
+    customerIdentifier: session.customerId,
+  };
+  await settleEarlierPayments(who);
+  const dedup = await checkExistingSubscription({
+    ...who,
     buyerEmail: normalizedEmail,
     intent: "trial",
   });

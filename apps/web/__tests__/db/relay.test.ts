@@ -593,6 +593,10 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
           expect(problem).toBeNull();
         }
         expect(await uses(coupon.id)).toBe(1);
+        // Typed again for another plan it is a new use.
+        const elsewhere = { ...sent, productId: randomUUID(), status: "viewed" as const };
+        const problem = await db.transaction((tx) => takeLimits(tx, elsewhere, buyer.address));
+        expect(problem).toMatch(/^The coupon is/);
       }
     });
 
@@ -930,6 +934,12 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
         tries.push((await call(POST, { params: { id: session.id }, body: {} })).status);
       }
       expect(tries.at(-1)).toBe(429);
+      // They have used up the tries of whoever has only the id, not the buyer's.
+      const own = await makeSession();
+      for (let i = 0; i < 31; i++) await call(POST, { params: { id: own.id }, body: {} });
+      const headers = { "x-checkout-key": own.clientSecret };
+      const body = await sign(own, newBuyer());
+      expect((await call(POST, { params: { id: own.id }, body, headers })).status).toBe(200);
     } finally {
       delete process.env.TRUSTED_PROXY_HOPS;
     }
@@ -992,7 +1002,57 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     const paid = await makePlan({ productId });
     expect((await pay(paid, buyer, { acceptPaid: true })).status).toBe(200);
     const trial = await makePlan({ productId });
-    expect((await relay(trial, await signTrial(trial, buyer))).code).toBe("trial_unavailable");
+    expect((await relay(trial, await signTrial(trial, buyer))).code).toBe("duplicate_subscription");
+  });
+
+  it("does not hold a failed payment against its buyer", async () => {
+    const { id: productId } = await makeProduct(team, PLAN);
+    const buyer = newBuyer();
+    const first = await pay(await makePlan({ productId }), buyer);
+    expect((await pay(await makePlan({ productId }), buyer)).code).toBe("duplicate_subscription");
+    node.mine(first.txHash!, false);
+    expect((await pay(await makePlan({ productId }), buyer)).status).toBe(200);
+  });
+
+  it("does not count for a customer what anybody started in their name", async () => {
+    const { id: productId } = await makeProduct(team, TRIAL);
+    const known = await makeCustomer(team, { walletAddress: null, email: `${randomUUID()}@shop.test` });
+    const { customerId } = known;
+    const old = await makePlan({ productId, customerId, status: "expired" });
+    const stranger = newBuyer();
+    const restart = () => makePlan({ productId, customerId, restartedFrom: old.id });
+    const taken = await restart();
+    expect((await relay(taken, await signTrial(taken, stranger))).trial).toBe(true);
+    // The stranger's wallet has had its trial.
+    const again = await restart();
+    expect((await relay(again, await signTrial(again, stranger))).code).toBe("trial_unavailable");
+    // A payment they send in that name does not stand in the way either.
+    const paid = await restart();
+    expect((await pay(paid, newBuyer(), { acceptPaid: true })).status).toBe(200);
+    const own = await makePlan({ productId, customerId, buyerEmail: known.email });
+    expect((await relay(own, await signTrial(own, newBuyer()))).trial).toBe(true);
+  });
+
+  it("refuses a change to a plan the customer has already", async () => {
+    const buyer = newBuyer();
+    const customer = await makeCustomer(team, { walletAddress: buyer.address });
+    const [{ id: a }, { id: b }] = [await makeProduct(team, PLAN), await makeProduct(team, PLAN)];
+    const old = await makeOld(a, customer.id, buyer, { nextChargeDate: trialEnd(20) });
+    const other = await makeOld(b, customer.id, buyer);
+    const change = async (productId: string) => {
+      const session = await makePlan({
+        productId,
+        customerId: customer.customerId,
+        replacesSubscriptionId: old.id,
+      });
+      return relay(session, await signTrial(session, buyer, { deadline: typed.trialDeadline(trialEnd(20)) }));
+    };
+    for (const status of ["active", "past_due"] as const) {
+      await db.update(subscriptions).set({ status }).where(eq(subscriptions.id, other.id));
+      expect((await change(b)).code).toBe("duplicate_subscription");
+    }
+    // The same plan again, as for a new wallet.
+    expect((await change(a)).trial).toBe(true);
   });
 
   it("lets a past_due customer buy again, but not an active one", async () => {

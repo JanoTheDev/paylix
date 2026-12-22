@@ -7,6 +7,7 @@ import {
   type Customer,
   type PendingPermitSignature,
 } from "@paylix/db/schema";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { FLOW_EIP2612 } from "@/lib/contracts";
 import { db } from "@/lib/db";
@@ -19,7 +20,7 @@ import { baseUnitsPerCentFor, nativeUnitsToCentsSaturating } from "../../../_sha
 import type { Tx } from "../edit-session";
 import { checkExistingSubscription } from "./dedup";
 import { RelayError } from "./errors";
-import { completeTrialSession, holdPlan } from "./store";
+import { beingPaid, completeTrialSession, holdPlan, requireNoSubscription } from "./store";
 import type { ProductTerms, Terms } from "./terms";
 import type { ValidatedRelayInput } from "./validation";
 
@@ -97,7 +98,9 @@ export async function startTrial(start: TrialStart) {
   const { buyer } = input;
 
   const started = await db.transaction(async (tx) => {
-    if (!change) {
+    if (change) {
+      await requireNoSubscription(tx, session, buyer);
+    } else {
       // One trial per buyer, also when two checkouts start one at the same time.
       await holdPlan(tx, session);
       const earlier = await checkExistingSubscription({
@@ -110,6 +113,7 @@ export async function startTrial(start: TrialStart) {
         intent: "trial",
         reader: tx,
       });
+      if (earlier.beingPaid) throw beingPaid();
       if (earlier.exists) throw trialUnavailable();
     }
 
@@ -269,7 +273,7 @@ async function findOrCreateCustomer(
     country: session.buyerCountry,
     taxId: session.buyerTaxId,
   };
-  const isPublic = !!(session.paymentLinkId || session.restartedFrom);
+  const isPublic = isPublicCheckout(session);
   const namedByAnybody = isPublic && !!session.customerId;
   const [created] = await tx
     .insert(customers)

@@ -8,7 +8,7 @@ import {
   type Subscription,
   subscriptions,
 } from "@paylix/db/schema";
-import { and, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 import { cancelOnChain } from "./cancel-on-chain";
 import {
   type CheckoutFailure,
@@ -97,6 +97,9 @@ export async function createChangeCheckout(
       .from(products)
       .where(and(eq(products.id, productId), eq(products.organizationId, old.organizationId)));
     if (product && !product.isActive) return failure("product_inactive", "Product is inactive");
+    if ((await otherPlansHeld(old)).has(productId)) {
+      return failure("invalid_state", "This customer already has a subscription to that plan.", 409);
+    }
   }
 
   const currency = want.currency ?? (await findCurrency(old, productId, planned.startsAt !== null));
@@ -158,7 +161,32 @@ async function findCurrency(
   return onNetwork.find(canWait) ?? onNetwork[0];
 }
 
-/** Plans the customer can move to: what the shop sells now, in a coin that can wait. */
+/** The plans of this customer's other subscriptions: moving to one would charge it twice. */
+async function otherPlansHeld(old: Subscription): Promise<Set<string>> {
+  const rows = await db
+    .select({ productId: subscriptions.productId })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.customerId, old.customerId),
+        ne(subscriptions.id, old.id),
+        inArray(subscriptions.status, [
+          "trialing",
+          "active",
+          "paused",
+          "past_due",
+          "trial_conversion_failed",
+        ]),
+        isNull(subscriptions.cancelRequestedAt),
+      ),
+    );
+  return new Set(rows.map((row) => row.productId));
+}
+
+/**
+ * Plans the customer can move to: what the shop sells now and they do not have,
+ * in a coin that can wait.
+ */
 export async function listOtherPlans(old: Subscription) {
   const rows = await db
     .select({
@@ -186,7 +214,8 @@ export async function listOtherPlans(old: Subscription) {
     )
     .orderBy(productPrices.amount)
     .limit(50);
-  return rows.filter((row) => row.id !== old.productId);
+  const held = (await otherPlansHeld(old)).add(old.productId);
+  return rows.filter((row) => !held.has(row.id));
 }
 
 /**

@@ -363,6 +363,11 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       expect(ids).toContain(other.id);
       for (const id of [hidden.id, off.id, sub.productId]) expect(ids).not.toContain(id);
       expect((await startChange(customer, sub, hidden.id)).status).toBe(404);
+      // One they have already would be charged twice.
+      await makeSub(customer, { productId: other.id });
+      expect((await startChange(customer, sub, other.id)).status).toBe(404);
+      const { createChangeCheckout } = await import("@/lib/subscription-change");
+      expect(await createChangeCheckout(sub, { productId: other.id })).toMatchObject({ code: "invalid_state" });
     });
 
     it("starts the new one at the next period and ends the old one on the chain", async () => {

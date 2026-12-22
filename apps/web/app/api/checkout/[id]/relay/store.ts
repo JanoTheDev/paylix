@@ -82,14 +82,21 @@ export async function storeRelay(
 export const holdPlan = (tx: Tx, session: CheckoutSession) =>
   holdLock(tx, `plan:${session.organizationId}:${session.livemode}:${session.productId}`);
 
+export const beingPaid = () =>
+  new RelayError(
+    "duplicate_subscription",
+    "A payment for this plan is already on its way. Please wait a moment before you try again.",
+    409,
+  );
+
 /** One subscription per buyer and plan, also when two checkouts are paid at once. */
-async function requireNoSubscription(
+export async function requireNoSubscription(
   tx: Tx,
   session: CheckoutSession,
   buyer: string,
 ): Promise<void> {
   await holdPlan(tx, session);
-  const { exists } = await checkExistingSubscription({
+  const { exists, beingPaid: paid } = await checkExistingSubscription({
     organizationId: session.organizationId,
     livemode: session.livemode,
     productId: session.productId,
@@ -97,8 +104,10 @@ async function requireNoSubscription(
     customerIdentifier: session.customerId,
     buyerEmail: null,
     intent: "subscription",
+    replaces: session.replacesSubscriptionId,
     reader: tx,
   });
+  if (paid) throw beingPaid();
   if (exists) {
     throw new RelayError(
       "duplicate_subscription",

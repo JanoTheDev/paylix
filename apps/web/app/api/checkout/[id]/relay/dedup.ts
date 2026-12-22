@@ -1,13 +1,14 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, not, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import { checkoutSessions, customers, subscriptions } from "@paylix/db/schema";
 import { decodeFunctionData, type Hex, parseTransaction } from "viem";
 import { SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { orgScope } from "@/lib/org-scope";
+import { settleRelay } from "@/lib/relayer";
 
-/** Whether this buyer has the plan, or a payment for it on its way. */
-export async function checkExistingSubscription(args: {
+interface PlanBuyer {
   organizationId: string;
   /**
    * Mode the calling session runs in. Without it the "one trial per product
@@ -18,11 +19,62 @@ export async function checkExistingSubscription(args: {
   productId: string;
   buyerWallet: string;
   customerIdentifier: string | null;
-  buyerEmail: string | null;
-  intent: "trial" | "subscription";
-  /** The transaction to read in, when the answer has to hold until its end. */
-  reader?: Pick<typeof db, "select">;
-}): Promise<{ exists: boolean }> {
+}
+
+type Reader = Pick<typeof db, "select">;
+
+/** The checkouts with a payment of this buyer for this plan that was sent and not recorded yet. */
+async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]> {
+  const sent = await reader
+    .select({
+      id: checkoutSessions.id,
+      raw: checkoutSessions.relayRawTx,
+      customerId: checkoutSessions.customerId,
+      paymentLinkId: checkoutSessions.paymentLinkId,
+      paymentRequestId: checkoutSessions.paymentRequestId,
+      restartedFrom: checkoutSessions.restartedFrom,
+    })
+    .from(checkoutSessions)
+    .where(
+      and(
+        orgScope(checkoutSessions, buyer),
+        eq(checkoutSessions.productId, buyer.productId),
+        eq(checkoutSessions.type, "subscription"),
+        eq(checkoutSessions.status, "relaying"),
+      ),
+    );
+  return sent
+    .filter(
+      (checkout) =>
+        buyerOf(checkout.raw) === buyer.buyerWallet.toLowerCase() ||
+        // Who opens a public checkout in somebody's name is not them.
+        (buyer.customerIdentifier !== null &&
+          checkout.customerId === buyer.customerIdentifier &&
+          !isPublicCheckout(checkout)),
+    )
+    .map(({ id }) => id);
+}
+
+/**
+ * Looks up what became of this buyer's earlier payments for the plan. One that
+ * failed is freed, so it no longer stands in the way of the next. Asks the
+ * network, so never call it inside a transaction.
+ */
+export async function settleEarlierPayments(buyer: PlanBuyer): Promise<void> {
+  await Promise.all((await findBeingPaid(db, buyer)).map((id) => settleRelay(id)));
+}
+
+/** Whether this buyer has the plan, or a payment for it on its way. */
+export async function checkExistingSubscription(
+  args: PlanBuyer & {
+    buyerEmail: string | null;
+    intent: "trial" | "subscription";
+    /** The subscription that this one takes over from. */
+    replaces?: string | null;
+    /** The transaction to read in, when the answer has to hold until its end. */
+    reader?: Reader;
+  },
+): Promise<{ exists: boolean; beingPaid?: true }> {
   const {
     organizationId,
     livemode,
@@ -31,26 +83,13 @@ export async function checkExistingSubscription(args: {
     customerIdentifier,
     buyerEmail,
     intent,
+    replaces,
     reader = db,
   } = args;
 
   // Before the subscriptions: a payment that is recorded in between moves from
   // here to there, and must be seen in one of them.
-  const sent = await reader
-    .select({ raw: checkoutSessions.relayRawTx, customerId: checkoutSessions.customerId })
-    .from(checkoutSessions)
-    .where(
-      and(
-        orgScope(checkoutSessions, { organizationId, livemode }),
-        eq(checkoutSessions.productId, productId),
-        eq(checkoutSessions.type, "subscription"),
-        eq(checkoutSessions.status, "relaying"),
-      ),
-    );
-  const isTheirs = (checkout: (typeof sent)[number]) =>
-    (customerIdentifier !== null && checkout.customerId === customerIdentifier) ||
-    buyerOf(checkout.raw) === buyerWallet.toLowerCase();
-  if (sent.some(isTheirs)) return { exists: true };
+  if ((await findBeingPaid(reader, args)).length > 0) return { exists: true, beingPaid: true };
 
   const normalizedBuyerEmail = buyerEmail ? normalizeEmail(buyerEmail) : null;
 
@@ -70,9 +109,7 @@ export async function checkExistingSubscription(args: {
     matchedCustomer = c ?? null;
   }
 
-  const conditions = [
-    sql`lower(${subscriptions.subscriberAddress}) = lower(${buyerWallet})`,
-  ];
+  const conditions: SQL[] = [];
 
   if (matchedCustomer) {
     conditions.push(eq(subscriptions.customerId, matchedCustomer.id));
@@ -105,8 +142,28 @@ export async function checkExistingSubscription(args: {
           eq(subscriptions.status, "trial_conversion_failed"),
           eq(subscriptions.status, "expired"),
         )
-      : // A past_due customer may buy again: it is how they fix it.
-        inArray(subscriptions.status, ["trialing", "active", "paused"]);
+      : and(
+          // A past_due customer may buy again: it is how they fix it. One who
+          // changes another plan to this one would be charged for both.
+          inArray(subscriptions.status, [
+            "trialing",
+            "active",
+            "paused",
+            ...(replaces ? (["past_due", "trial_conversion_failed"] as const) : []),
+          ]),
+          // Nothing is charged for it any more.
+          isNull(subscriptions.cancelRequestedAt),
+          replaces ? ne(subscriptions.id, replaces) : undefined,
+        );
+
+  // Anybody could start such a one in the customer's name, so it counts for
+  // the wallet that signed it only.
+  const startedByAnybody = sql`exists (
+    select 1 from ${checkoutSessions}
+    where ${checkoutSessions.subscriptionId} = ${subscriptions.id}
+      and ${checkoutSessions.customerId} is not null
+      and (${checkoutSessions.paymentLinkId} is not null or ${checkoutSessions.restartedFrom} is not null)
+  )`;
 
   const existing = await reader
     .select({ id: subscriptions.id })
@@ -116,7 +173,10 @@ export async function checkExistingSubscription(args: {
         orgScope(subscriptions, { organizationId, livemode }),
         eq(subscriptions.productId, productId),
         statusFilter,
-        or(...conditions),
+        or(
+          sql`lower(${subscriptions.subscriberAddress}) = lower(${buyerWallet})`,
+          conditions.length > 0 ? and(or(...conditions), not(startedByAnybody)) : undefined,
+        ),
       ),
     )
     .limit(1);

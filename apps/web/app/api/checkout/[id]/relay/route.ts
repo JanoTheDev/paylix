@@ -32,6 +32,7 @@ import { readJsonBody } from "../../../_shared/http";
 import { isUuid } from "../../../_shared/pagination";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { checkPaymentOnChain, checkTrialOnChain, paymentCall, permitCall } from "./chain";
+import { settleEarlierPayments } from "./dedup";
 import { RelayError, unavailable, unreachable } from "./errors";
 import { acquireRelayLock, releaseRelayLock } from "./lock";
 import { replaceRelay, storeRelay } from "./store";
@@ -63,7 +64,14 @@ export async function POST(
   try {
     if (!isUuid(id)) throw refused({ code: "session_not_found" }, 404);
     requireRoom(await limitVisitor("relay", request, 10));
-    await limit(`relay-checkout:${id}`, 30);
+    const [checkout] = await db
+      .select({ id: checkoutSessions.id, clientSecret: checkoutSessions.clientSecret })
+      .from(checkoutSessions)
+      .where(eq(checkoutSessions.id, id));
+    if (!checkout) throw refused({ code: "session_not_found" }, 404);
+    // Whoever has only the id must not use up the tries of the buyer.
+    const holder = checkoutProof(request, checkout) ? "buyer" : "anybody";
+    await limit(`relay-checkout:${id}:${holder}`, 30);
     const body = await readJsonBody(request);
     if (!body.ok) return body.response;
     const parsed = parseRelayBody(body.data as Parameters<typeof parseRelayBody>[0]);
@@ -126,6 +134,13 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
     : validateDeadline(input.deadline);
   if (!deadline.ok) throw refused(deadline.error, 400);
   const intentSignature = await verifyIntent(terms, input, deployment.chainId);
+  if (terms.isSubscription) {
+    await settleEarlierPayments({
+      ...session,
+      buyerWallet: input.buyer,
+      customerIdentifier: session.customerId,
+    });
+  }
 
   if (trialEndsAt) {
     const [email] = await Promise.all([
@@ -241,8 +256,7 @@ async function requireNothingSent(id: string): Promise<void> {
     .select({ txHash: checkoutSessions.relayTxHash })
     .from(checkoutSessions)
     .where(eq(checkoutSessions.id, id));
-  if (!session) throw refused({ code: "session_not_found" }, 404);
-  if (!session.txHash) return;
+  if (!session?.txHash) return;
 
   const state = await settleRelay(id);
   if (state === "pending" || state === "confirmed") {
