@@ -260,7 +260,7 @@ export async function startLab(options: LabOptions = {}) {
         await waitFor(path.basename(s.log), async () => {
           if (s.process.exitCode !== null) return "exited";
           return (await check()) && "ready";
-        }).then((state) => {
+        }, 60_000).then((state) => {
           if (state === "exited") throw new Error(`it exited with code ${s.process.exitCode}`);
         });
       } catch (err) {
