@@ -6,6 +6,7 @@ import {
   customers,
   paymentLinks,
   payments,
+  subscriptions,
 } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, count, eq, inArray, or, sql } from "drizzle-orm";
@@ -62,7 +63,13 @@ async function takeCoupon(
     .from(couponRedemptions)
     .where(eq(couponRedemptions.checkoutSessionId, session.id))
     .limit(1);
-  if (taken) return null;
+  if (taken) {
+    await announce(tx, session, couponId);
+    return null;
+  }
+  // The relay has checked it, and the money has moved. It takes no use for a
+  // discount that goes on from the subscription this one replaces.
+  if (session.status === "relaying" || (await keepsCoupon(tx, session))) return null;
 
   const { organizationId, livemode } = session;
   const [coupon] = await tx
@@ -89,30 +96,43 @@ async function takeCoupon(
     .update(coupons)
     .set({ redemptionCount: sql`${coupons.redemptionCount} + 1` })
     .where(eq(coupons.id, couponId));
-  const discountCents = session.discountCents ?? 0;
   await tx.insert(couponRedemptions).values({
     couponId,
     organizationId,
     checkoutSessionId: session.id,
-    discountCents,
+    discountCents: session.discountCents ?? 0,
     discountAmount: session.discountAmount,
     cycleNumber: 0,
     livemode,
   });
+  await announce(tx, session, couponId);
+  return null;
+}
+
+async function keepsCoupon(tx: Tx, session: CheckoutSession): Promise<boolean> {
+  if (!session.replacesSubscriptionId) return false;
+  const [old] = await tx
+    .select({ couponId: subscriptions.appliedCouponId })
+    .from(subscriptions)
+    .where(eq(subscriptions.id, session.replacesSubscriptionId));
+  return old?.couponId === session.appliedCouponId;
+}
+
+/** Only now, because a payment that was sent can still fail. */
+async function announce(tx: Tx, session: CheckoutSession, couponId: string): Promise<void> {
   await enqueueWebhook(tx, {
-    organizationId,
-    livemode,
+    organizationId: session.organizationId,
+    livemode: session.livemode,
     event: "coupon.redeemed",
     data: {
       couponId,
       checkoutSessionId: session.id,
-      discountCents,
+      discountCents: session.discountCents ?? 0,
       amount: session.amount.toString(),
       subtotalAmount: session.subtotalAmount?.toString() ?? null,
       metadata: session.metadata ?? {},
     },
   });
-  return null;
 }
 
 async function hasPaidBefore(tx: Tx, session: CheckoutSession, payer: string): Promise<boolean> {

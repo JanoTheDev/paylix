@@ -14,6 +14,7 @@ import { orgScope } from "@/lib/org-scope";
 import { paidThroughLink } from "@/lib/payment-links";
 import type { SignedTransaction } from "@/lib/relayer";
 import { OPEN_STATUSES, type Tx } from "../edit-session";
+import { checkExistingSubscription } from "./dedup";
 import { RelayError } from "./errors";
 import { STALE_LOCK_MS } from "./lock";
 
@@ -65,6 +66,7 @@ export async function storeRelay(
   buyer: string,
   signed: SignedTransaction,
 ): Promise<void> {
+  if (session.type === "subscription") await requireNoSubscription(tx, session, buyer);
   await takeLinkUse(tx, session);
   await takeCoupon(tx, session, buyer);
   await moveSession(tx, session.id, lock, {
@@ -74,6 +76,36 @@ export async function storeRelay(
     relayedAt: new Date(),
   });
   await takeBill(tx, session);
+}
+
+/** Makes everybody who starts this plan wait for the end of `tx`. */
+export const holdPlan = (tx: Tx, session: CheckoutSession) =>
+  holdLock(tx, `plan:${session.organizationId}:${session.livemode}:${session.productId}`);
+
+/** One subscription per buyer and plan, also when two checkouts are paid at once. */
+async function requireNoSubscription(
+  tx: Tx,
+  session: CheckoutSession,
+  buyer: string,
+): Promise<void> {
+  await holdPlan(tx, session);
+  const { exists } = await checkExistingSubscription({
+    organizationId: session.organizationId,
+    livemode: session.livemode,
+    productId: session.productId,
+    buyerWallet: buyer,
+    customerIdentifier: session.customerId,
+    buyerEmail: null,
+    intent: "subscription",
+    reader: tx,
+  });
+  if (exists) {
+    throw new RelayError(
+      "duplicate_subscription",
+      "This customer already has an active or trialing subscription for this product.",
+      409,
+    );
+  }
 }
 
 /** A bill is paid once, for what it says now, however many checkouts are open for it. */
@@ -225,6 +257,8 @@ async function takeCoupon(
     cycleNumber: 0,
     livemode: session.livemode,
   });
+  // A payment can still fail: the indexer tells the merchant when it is confirmed.
+  if (!subscriptionId) return;
   await enqueueWebhook(tx, {
     ...scope,
     event: "coupon.redeemed",

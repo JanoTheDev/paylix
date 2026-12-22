@@ -983,6 +983,8 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       });
       expect(await handleEvent(paymentFor(session))).toEqual({ done: true });
       expect(await uses(coupon.id)).toBe(1);
+      const told = (await webhooksOf(team)).filter((hook) => hook.event === "coupon.redeemed");
+      expect(told).toHaveLength(1);
     });
 
     it("keep the places of a link", async () => {
