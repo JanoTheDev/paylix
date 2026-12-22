@@ -19,6 +19,7 @@ import {
   coupons,
   customers,
   paymentLinks,
+  paymentRequests,
   products,
   subscriptions,
   webhookDeliveries,
@@ -429,6 +430,79 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       expect(codes.filter((c) => c === "paid")).toHaveLength(2);
       expect(codes.filter((c) => c === "link_exhausted")).toHaveLength(4);
     });
+  });
+
+  describe("bills", () => {
+    const makeBill = async (amount = 10_000_000n) => {
+      const [bill] = await db
+        .insert(paymentRequests)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          tokenHash: randomUUID(),
+          lines: [],
+          subtotalAmount: amount,
+          amount,
+          networkKey: "base-sepolia",
+          tokenSymbol: "USDC",
+        })
+        .returning();
+      return bill;
+    };
+
+    it("takes one payment from two windows, and the next one after a failure", async () => {
+      const bill = await makeBill();
+      const windows = await Promise.all([1, 2, 3].map(() => makeSession({ paymentRequestId: bill.id })));
+      const answers = await Promise.all(windows.map((s) => pay(s)));
+      expect(answers.map((a) => a.code ?? "sent").sort()).toEqual(["invalid_state", "invalid_state", "sent"]);
+      expect(node.attempts).toBe(1);
+      const paid = answers.findIndex((a) => a.status === 200);
+      node.mine(answers[paid].txHash!, false);
+      expect(await settleRelay(windows[paid].id)).toBe("reverted");
+      expect((await pay(windows[(paid + 1) % 3])).status).toBe(200);
+    });
+
+    it("refuses a bill that was withdrawn or changed", async () => {
+      const changed = await makeBill(11_000_000n);
+      expect((await pay(await makeSession({ paymentRequestId: changed.id }))).code).toBe("invalid_state");
+      const bill = await makeBill();
+      const session = await makeSession({ paymentRequestId: bill.id });
+      await db.update(paymentRequests).set({ status: "void" }).where(eq(paymentRequests.id, bill.id));
+      expect((await pay(session)).code).toBe("invalid_state");
+      expect(await reload(session)).toMatchObject({ relayTxHash: null, relayInFlightAt: null });
+      expect(node.attempts).toBe(0);
+    });
+  });
+
+  it("frees the subscription a dead payment was to replace, unless a charge is out", async () => {
+    const until = new Date(Date.now() + 30 * 60_000);
+    for (const [lastChargeTxHash, expected] of [[null, null], ["0xabc", until]] as const) {
+      const session = await makePlan();
+      const customer = await makeCustomer(team, { walletAddress: newBuyer().address });
+      const [old] = await db
+        .insert(subscriptions)
+        .values({
+          productId: session.productId,
+          organizationId: team.id,
+          livemode: false,
+          customerId: customer.id,
+          subscriberAddress: customer.walletAddress!,
+          contractAddress: MANAGER,
+          networkKey: "base-sepolia",
+          tokenSymbol: "USDC",
+          status: "past_due",
+          chargeLeaseUntil: until,
+          lastChargeTxHash,
+        })
+        .returning();
+      await db
+        .update(checkoutSessions)
+        .set({ status: "relaying", relayTxHash: "0x01", replacesSubscriptionId: old.id })
+        .where(eq(checkoutSessions.id, session.id));
+      expect(await db.transaction((tx) => releaseRelay(tx, session.id, "0x01"))).toBe(true);
+      const [after] = await db.select().from(subscriptions).where(eq(subscriptions.id, old.id));
+      expect(after.chargeLeaseUntil).toEqual(expected);
+    }
   });
 
   describe("coupons", () => {

@@ -1,10 +1,11 @@
-import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   checkoutSessions,
   couponRedemptions,
   coupons,
   customers,
   paymentLinks,
+  paymentRequests,
   payments,
   type CheckoutSession,
 } from "@paylix/db/schema";
@@ -72,6 +73,44 @@ export async function storeRelay(
     relayRawTx: signed.raw,
     relayedAt: new Date(),
   });
+  await takeBill(tx, session);
+}
+
+/** A bill is paid once, for what it says now, however many checkouts are open for it. */
+async function takeBill(tx: Tx, session: CheckoutSession): Promise<void> {
+  if (!session.paymentRequestId) return;
+  const [bill] = await tx
+    .select()
+    .from(paymentRequests)
+    .where(eq(paymentRequests.id, session.paymentRequestId))
+    .for("update");
+  if (
+    bill?.status !== "open" ||
+    bill.amount !== session.amount ||
+    bill.networkKey !== session.networkKey ||
+    bill.tokenSymbol !== session.tokenSymbol
+  ) {
+    throw new RelayError(
+      "invalid_state",
+      "This bill was paid, changed or withdrawn. Open its link again.",
+      409,
+    );
+  }
+  // Read after the lock, so a payment from another tab is visible here.
+  const [other] = await tx
+    .select({ id: checkoutSessions.id })
+    .from(checkoutSessions)
+    .where(
+      and(
+        eq(checkoutSessions.paymentRequestId, session.paymentRequestId),
+        eq(checkoutSessions.status, "relaying"),
+        ne(checkoutSessions.id, session.id),
+      ),
+    )
+    .limit(1);
+  if (other) {
+    throw new RelayError("invalid_state", "This bill is being paid in another window.", 409);
+  }
 }
 
 /** The same payment, signed again because its nonce was taken. */
