@@ -131,10 +131,12 @@ describe("the customer portal", { timeout: 150_000 }, () => {
   test("a pause and a scheduled end stop the merchant on chain, and it is charged once after", async () => {
     await open("portal-hold");
     const { id, customerId } = await subscribed(shop);
-    const portal = await signIn(customerId);
     const until = (await row(id)).next_charge_date as Date;
-    const act = async (action: string) =>
+    // Days pass in between, and a sign-in lasts four hours.
+    const act = async (action: string) => {
+      const portal = await signIn(customerId);
       expect(await portal("POST", action, { subscriptionId: id })).toMatchObject({ status: 200 });
+    };
     const held = () => waitFor("the hold", async () => (await onChain(shop, id)).status === "past_due");
 
     await act("pause-subscription");
