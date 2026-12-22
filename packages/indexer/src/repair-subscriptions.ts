@@ -264,12 +264,16 @@ async function main() {
   });
   const open = findings.filter((f) => f.fix === null).length;
   console.log(`${checked} checked, ${findings.length - open} to correct, ${open} to look at, ${failed} failed.`);
-  process.exit(failed > 0 ? 1 : 0);
+  if (failed > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((err) => {
-    console.error(errorText(err));
-    process.exit(1);
-  });
+  main()
+    .catch((err) => {
+      console.error(errorText(err));
+      process.exitCode = 1;
+    })
+    // Not process.exit(): on Windows Node dies with a wrong exit code when
+    // connections are still closing. Without the database it ends by itself.
+    .finally(() => db.$client.end());
 }

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { canRun, DAY, MONTH, startLab, type Lab } from "./lab";
 
@@ -92,6 +93,23 @@ describe.skipIf(!canRun)("repair against a real chain", () => {
     await lab.change(sub.id, { status: "past_due", pastDueSince: new Date() });
     expect(await runThrice(sub.id)).toMatchObject([{ fix: null }]);
     expect((await lab.reload(sub.id)).nextChargeDate).toEqual(nextChargeDate);
+  });
+
+  it("ends by itself with the right exit code when run from the command line", async () => {
+    // Several at once, so that several connections are open at the end.
+    const buyer = await lab.makeBuyer();
+    for (let i = 0; i < 10; i++) await lab.subscribe(buyer);
+    const run = () =>
+      new Promise<{ code: number | null; output: string }>((done) => {
+        const tool = spawn(process.execPath, ["--import", "tsx", "src/repair-subscriptions.ts"]);
+        let output = "";
+        tool.stdout.on("data", (part) => (output += part));
+        tool.stderr.on("data", (part) => (output += part));
+        tool.on("close", (code) => done({ code, output }));
+      });
+    const good = await run();
+    expect(good.output).toContain("0 failed.");
+    expect(good.code, good.output).toBe(0);
   });
 
   it("does not take back days that nobody wrote down", async () => {
