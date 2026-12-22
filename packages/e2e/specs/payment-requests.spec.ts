@@ -84,6 +84,8 @@ describe("payment requests", { timeout: 150_000 }, () => {
     const checkout = await openCheckout(page, bill);
     // The invoice needs it, because the bill has tax.
     await page.getByLabel("Country").fill("DE");
+    // A code would show a sum that is not the bill's.
+    expect(await page.getByText("Discount code").count()).toBe(0);
     await payButton(page).click();
     await buyer.completed(checkout);
     expect(await buyer.balance()).toBe(956_000_000n);
