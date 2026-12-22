@@ -43,8 +43,9 @@ function score(haystack: string, query: string): number {
   return 0;
 }
 
-function rank(entries: Entry[], query: string): Result[] {
-  if (!query.trim()) return [];
+function rank(entries: Entry[], typed: string): Result[] {
+  const query = typed.trim(); // phone keyboards add a space
+  if (!query) return [];
   const out: Result[] = [];
   for (const entry of entries) {
     const titleScore = score(entry.title, query);
