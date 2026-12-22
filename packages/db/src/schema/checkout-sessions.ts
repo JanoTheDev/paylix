@@ -184,7 +184,7 @@ export const checkoutSessions = pgTable("checkout_sessions", {
   uniqueIndex("btc_session_address_idx")
     .on(table.btcReceiveAddress)
     .where(sql`btc_receive_address is not null`),
-  check("checkout_sessions_amount_not_negative", sql`${table.amount} >= 0`),
+  check("checkout_sessions_amount_not_negative", sql`${table.amount} >= 0 OR ${table.status} IN ('expired', 'completed')`),
   // `max_fee_bps` is NULLABLE, not `NOT NULL DEFAULT <something>`, because the
   // column records what a buyer AGREED TO. Back-filling a default would assert
   // a consent that was never given, and for sessions quoted before this column

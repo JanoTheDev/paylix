@@ -66,13 +66,14 @@ export const coupons = pgTable(
     ),
     // Dashboard list: org-scoped, newest first.
     index("coupons_org_created_idx").on(table.organizationId, table.createdAt),
+    // Old rows that break these are inactive and must stay editable.
     check(
       "coupons_percent_off_range",
-      sql`${table.percentOff} IS NULL OR (${table.percentOff} >= 1 AND ${table.percentOff} <= 100)`,
+      sql`${table.percentOff} IS NULL OR (${table.percentOff} >= 1 AND ${table.percentOff} <= 100) OR NOT ${table.isActive}`,
     ),
     check(
       "coupons_amount_off_positive",
-      sql`${table.amountOffCents} IS NULL OR ${table.amountOffCents} > 0`,
+      sql`${table.amountOffCents} IS NULL OR ${table.amountOffCents} > 0 OR NOT ${table.isActive}`,
     ),
   ],
 );

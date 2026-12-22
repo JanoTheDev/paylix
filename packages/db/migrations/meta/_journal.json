@@ -260,6 +260,13 @@
       "when": 1797947927134,
       "tag": "0037_mail_outbox_and_relay_tx",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797948417278,
+      "tag": "0038_split_customers_and_relax_checks",
+      "breakpoints": true
     }
   ]
 }

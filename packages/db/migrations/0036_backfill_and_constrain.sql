@@ -35,10 +35,10 @@ SELECT m."organization_id", min(u."wallet_address")
 FROM "member" m
 JOIN "user" u ON u."id" = m."user_id"
 WHERE m."role" ~ '\mowner\M'
-	AND u."wallet_address" ~ '^0x[0-9a-fA-F]{40}$'
-	AND u."wallet_address" !~ '^0x0{40}$'
+	AND u."wallet_address" <> ''
 GROUP BY m."organization_id"
 HAVING count(DISTINCT lower(u."wallet_address")) = 1
+	AND bool_and(u."wallet_address" ~ '^0x[0-9a-fA-F]{40}$' AND u."wallet_address" !~ '^0x0{40}$')
 ON CONFLICT ("organization_id") DO UPDATE
 SET "default_payout_wallet" = excluded."default_payout_wallet"
 WHERE "merchant_profiles"."default_payout_wallet" IS NULL;--> statement-breakpoint
@@ -190,16 +190,13 @@ ALTER TABLE "webhook_deliveries" ALTER COLUMN "next_retry_at" SET DEFAULT now();
 -- ---------------------------------------------------------------------------
 -- 8. Checks. New rows must pass; if an old row does not, the check stays
 --    unvalidated and the table is named, instead of the upgrade failing.
+--    Prices, coupons and checkouts get theirs in 0038.
 -- ---------------------------------------------------------------------------
 DO $$
 DECLARE
 	c record;
 BEGIN
 	FOR c IN SELECT * FROM (VALUES
-		('checkout_sessions', 'checkout_sessions_amount_not_negative', '"checkout_sessions"."amount" >= 0'),
-		('product_prices', 'product_prices_amount_positive', '"product_prices"."amount" > 0'),
-		('coupons', 'coupons_percent_off_range', '"coupons"."percent_off" IS NULL OR ("coupons"."percent_off" >= 1 AND "coupons"."percent_off" <= 100)'),
-		('coupons', 'coupons_amount_off_positive', '"coupons"."amount_off_cents" IS NULL OR "coupons"."amount_off_cents" > 0'),
 		('refunds', 'refunds_tx_hash_lowercase', '"refunds"."tx_hash" NOT LIKE ''0x%'' OR "refunds"."tx_hash" = lower("refunds"."tx_hash")'),
 		('webhook_deliveries', 'webhook_deliveries_pending_is_due', '"webhook_deliveries"."status" <> ''pending'' OR "webhook_deliveries"."next_retry_at" IS NOT NULL')
 	) AS v(tbl, name, rule) LOOP

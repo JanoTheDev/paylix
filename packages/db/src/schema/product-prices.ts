@@ -50,7 +50,8 @@ export const productPrices = pgTable(
       t.tokenSymbol,
     ),
     index("product_prices_product_idx").on(t.productId),
-    check("product_prices_amount_positive", sql`${t.amount} > 0`),
+    // Old rows that break the rule are inactive and must stay editable.
+    check("product_prices_amount_positive", sql`${t.amount} > 0 OR NOT ${t.isActive}`),
   ],
 );
 
