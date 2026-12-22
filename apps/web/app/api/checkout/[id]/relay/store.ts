@@ -15,9 +15,9 @@ import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { orgScope } from "@/lib/org-scope";
 import { paidThroughLink } from "@/lib/payment-links";
 import type { SignedTransaction } from "@/lib/relayer";
-import { findChangesBeingPaid, holdUnpaid, stillHeld } from "@/lib/subscription-change";
+import { holdUnpaid, stillHeld } from "@/lib/subscription-change";
 import { OPEN_STATUSES, type Tx } from "../edit-session";
-import { checkExistingSubscription } from "./dedup";
+import { checkExistingSubscription, findPaymentsForOld } from "./dedup";
 import { chargeRunning, RelayError } from "./errors";
 import { STALE_LOCK_MS } from "./lock";
 
@@ -78,8 +78,8 @@ export async function storeRelay(
       ? await stillHeld(tx, oldId, signedUntil)
       : await holdUnpaid(tx, session, buyer, signedUntil);
     if (!held) throw chargeRunning();
-    // After the hold: a change that got there first is stored by now.
-    if (!oldId && (await findChangesBeingPaid(tx, session, buyer)).length > 0) throw beingPaid();
+    // After the hold: a payment that got there first is stored by now.
+    if ((await findPaymentsForOld(tx, session, buyer)).length > 0) throw beingPaid();
     await requireNoSubscription(tx, session, buyer);
   }
   await takeLinkUse(tx, session);

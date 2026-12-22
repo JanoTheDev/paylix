@@ -1139,7 +1139,9 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
         const session = await makePlan({ productId, customerId: customer.customerId });
         const body = await sign(session, buyer);
         expect((await relay(session, body)).status).toBe(200);
-        expect((await leaseOf(old))!.getTime()).toBeGreaterThan(Number(body.deadline) * 1000);
+        // Longer than the indexer needs to see a payment of the last second.
+        const signedUntil = Number(body.deadline) * 1000;
+        expect((await leaseOf(old))!.getTime()).toBeGreaterThan(signedUntil + 20 * 60_000);
         // The same wallet pays for another customer of the merchant.
         expect(await leaseOf(theirs)).toBeNull();
       }
@@ -1220,6 +1222,43 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
         db.transaction((tx) => storeRelay(tx, change, new Date(), buyer.address, signed, until)),
       ).rejects.toMatchObject({ code: "invalid_state" });
     });
+
+    it.each(["a change", "a purchase", "a purchase through a link"])(
+      "sends no change next to %s that is paid and not recorded yet",
+      async (kind) => {
+        const { buyer, customer, productId, old } = await unpaid();
+        const { customerId } = customer;
+        const change = async (wallet = buyer) => {
+          const { id } = await makeProduct(team, PLAN);
+          const session = await makePlan({ productId: id, customerId, replacesSubscriptionId: old.id });
+          return pay(session, wallet);
+        };
+        const buy = async (values: Parameters<typeof makePlan>[0]) =>
+          pay(await makePlan({ productId, ...values }), buyer);
+        // Also when another wallet signs the change than the one that paid.
+        const another = newBuyer();
+        const first = async () => {
+          if (kind === "a change") return change();
+          if (kind === "a purchase") return buy({ customerId });
+          const ended = await makePlan({ productId, status: "expired" });
+          return buy({ customerId: null, restartedFrom: ended.id });
+        };
+        const { txHash } = await first();
+        // The signature has ended, and the indexer is still behind.
+        const holdEnds = () =>
+          db
+            .update(subscriptions)
+            .set({ chargeLeaseUntil: new Date(Date.now() - 1000) })
+            .where(eq(subscriptions.id, old.id));
+        await holdEnds();
+        node.mine(txHash!, true);
+        expect((await change(another)).code).toBe("duplicate_subscription");
+        // One that failed is in nobody's way.
+        node.mine(txHash!, false);
+        await holdEnds();
+        expect((await change(another)).status).toBe(200);
+      },
+    );
 
     it("takes over only from one that has not ended meanwhile", async () => {
       const { requireNoSubscription } = await import("@/app/api/checkout/[id]/relay/store");

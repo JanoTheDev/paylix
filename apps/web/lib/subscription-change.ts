@@ -34,8 +34,11 @@ import { emitSubscriptionEvent } from "./subscription-events";
 const TTL_MS = 24 * 60 * 60 * 1000;
 /** Closer to the renewal than this, both could be charged. */
 const RENEWAL_GUARD_MS = 10 * 60 * 1000;
-/** After its signature has ended, a payment that was sent can still be in a block. */
-const SIGNATURE_MARGIN_MS = 60 * 1000;
+/**
+ * A payment can land in the last second of its signature, and the indexer reads
+ * a block only once it is confirmed: minutes later, or about 20 for `finalized`.
+ */
+const SIGNATURE_MARGIN_MS = 30 * 60 * 1000;
 
 type Reader = Pick<typeof db, "select">;
 
@@ -407,8 +410,8 @@ export async function findChangesBeingPaid(
  * A keeper that took the row but has sent nothing loses it here: it sends only
  * while its own lease stands.
  *
- * shortcut: a payment that fails leaves the hold until its signature ends, at
- * most an hour. Store the held row on the checkout if that is ever too long.
+ * shortcut: a payment that fails leaves the hold until it runs out, at most an
+ * hour and a half. Store the held row on the checkout if that is ever too long.
  */
 export async function holdUnpaid(
   tx: Tx,

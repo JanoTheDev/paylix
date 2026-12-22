@@ -34,9 +34,12 @@ interface PlanBuyer {
 
 type Reader = Pick<typeof db, "select">;
 
-/** The checkouts with a payment of this buyer for this plan that was sent and not recorded yet. */
-async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]> {
-  const sent = await reader
+/** The checkouts with a payment for this plan that was sent and not recorded yet. */
+const sentFor = (
+  reader: Reader,
+  plan: Pick<PlanBuyer, "organizationId" | "livemode" | "productId">,
+) =>
+  reader
     .select({
       id: checkoutSessions.id,
       raw: checkoutSessions.relayRawTx,
@@ -48,13 +51,16 @@ async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]
     .from(checkoutSessions)
     .where(
       and(
-        orgScope(checkoutSessions, buyer),
-        eq(checkoutSessions.productId, buyer.productId),
+        orgScope(checkoutSessions, plan),
+        eq(checkoutSessions.productId, plan.productId),
         eq(checkoutSessions.type, "subscription"),
         eq(checkoutSessions.status, "relaying"),
       ),
     );
-  return sent
+
+/** Those of this buyer. */
+async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]> {
+  return (await sentFor(reader, buyer))
     .filter(
       (checkout) =>
         (buyerOf(checkout.raw) === buyer.buyerWallet.toLowerCase() &&
@@ -68,20 +74,53 @@ async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]
 }
 
 /**
+ * The checkouts with a payment on its way that ends the same old subscription as
+ * this one: a change of it or, next to a change, a new purchase of its plan.
+ */
+export async function findPaymentsForOld(
+  reader: Reader,
+  session: CheckoutSession,
+  wallet: string,
+): Promise<string[]> {
+  const changes = await findChangesBeingPaid(reader, session, wallet);
+  if (!session.replacesSubscriptionId) return changes;
+  const [old] = await reader
+    .select({
+      productId: subscriptions.productId,
+      wallet: subscriptions.subscriberAddress,
+      customerId: customers.customerId,
+      customerWallet: customers.walletAddress,
+    })
+    .from(subscriptions)
+    .innerJoin(customers, eq(subscriptions.customerId, customers.id))
+    .where(eq(subscriptions.id, session.replacesSubscriptionId));
+  if (!old) return changes;
+  // Its own wallets, not `wallet`: a change may be signed by a new one.
+  const wallets = [old.wallet, old.customerWallet].map((w) => w?.toLowerCase());
+  const purchases = (await sentFor(reader, { ...session, productId: old.productId })).filter(
+    (checkout) =>
+      checkout.customerId && !isPublicCheckout(checkout)
+        ? checkout.customerId === old.customerId
+        : wallets.includes(buyerOf(checkout.raw) ?? "unknown"),
+  );
+  return [...changes, ...purchases.map(({ id }) => id)];
+}
+
+/**
  * Looks up what became of this buyer's earlier payments for the plan. One that
  * failed is freed, so it no longer stands in the way of the next. Asks the
  * network, so never call it inside a transaction.
  */
 export async function settleEarlierPayments(
   buyer: PlanBuyer,
-  /** The checkout being paid: a change that failed still holds what it was to replace. */
+  /** The checkout being paid: one that failed can still hold what this one ends. */
   session?: CheckoutSession,
 ): Promise<void> {
-  const [samePlan, changes] = await Promise.all([
+  const [samePlan, sameOld] = await Promise.all([
     findBeingPaid(db, buyer),
-    session ? findChangesBeingPaid(db, session, buyer.buyerWallet) : [],
+    session ? findPaymentsForOld(db, session, buyer.buyerWallet) : [],
   ]);
-  await Promise.all([...new Set([...samePlan, ...changes])].map((id) => settleRelay(id)));
+  await Promise.all([...new Set([...samePlan, ...sameOld])].map((id) => settleRelay(id)));
 }
 
 /** Whether this buyer has the plan, or a payment for it on its way. */
