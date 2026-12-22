@@ -1,11 +1,11 @@
 import { createElement } from "react";
-import { BrandedEmail, EMPTY_BRANDING, type EmailBranding } from "./branding";
+import { BrandedEmail, EMPTY_BRANDING, EmailButton, type EmailBranding } from "./branding";
 
 export interface TrialStartedEmailProps {
   productName: string;
-  trialLabel: string;
   amountLabel: string;
   firstChargeDate: string;
+  portalUrl: string | null;
   branding?: EmailBranding;
 }
 
@@ -17,12 +17,15 @@ export function TrialStartedEmail(props: TrialStartedEmailProps) {
     createElement(
       "p",
       null,
-      `You've started a ${props.trialLabel} free trial of ${props.productName}. You won't be charged until ${props.firstChargeDate}, when the first payment of ${props.amountLabel} will be collected automatically.`,
+      `You've started a free trial of ${props.productName}. You won't be charged until ${props.firstChargeDate}, when the first payment of ${props.amountLabel} will be collected automatically.`,
     ),
     createElement(
       "p",
       { style: { color: "#6b7280", fontSize: 13 } },
       "You can cancel any time before then — no charge will be made.",
     ),
+    props.portalUrl
+      ? createElement(EmailButton, { href: props.portalUrl }, "Manage subscription")
+      : null,
   );
 }

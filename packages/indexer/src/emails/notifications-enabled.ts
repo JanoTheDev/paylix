@@ -10,11 +10,9 @@ import { config } from "../config";
 const db = createDb(config.databaseUrl);
 
 /**
- * Returns whether a specific email notification kind is enabled for the
- * merchant. Both the master `notificationsEnabled` switch AND the per-kind
- * preference must be true. Defaults to `true` if no profile row exists yet,
- * matching the schema defaults so newly-created orgs don't accidentally go
- * silent.
+ * Whether the merchant wants this mail to go out: the master switch and the
+ * switch of the kind. A team without a profile, or one saved before a kind
+ * existed, gets the defaults.
  */
 export async function isNotificationEnabled(
   organizationId: string,
@@ -29,9 +27,6 @@ export async function isNotificationEnabled(
     .where(eq(merchantProfiles.organizationId, organizationId))
     .limit(1);
 
-  if (!row) return true;
-  if (!row.enabled) return false;
-
-  const prefs = row.preferences ?? DEFAULT_NOTIFICATION_PREFERENCES;
-  return prefs[kind] ?? true;
+  if (row && !row.enabled) return false;
+  return row?.preferences?.[kind] ?? DEFAULT_NOTIFICATION_PREFERENCES[kind];
 }

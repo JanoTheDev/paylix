@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { BrandedEmail, EMPTY_BRANDING, type EmailBranding } from "./branding";
+import { BrandedEmail, EMPTY_BRANDING, EmailButton, type EmailBranding } from "./branding";
 
 export type TrialConversionFailureReason =
   | "insufficient_balance"
@@ -12,15 +12,16 @@ export type TrialConversionFailureReason =
 export interface TrialConversionFailedEmailProps {
   productName: string;
   reason: TrialConversionFailureReason;
-  restartUrl: string;
+  restartUrl: string | null;
+  tokenSymbol: string;
   branding?: EmailBranding;
 }
 
 const REASON_COPY: Record<TrialConversionFailureReason, string> = {
   insufficient_balance:
-    "your wallet didn't have enough USDC when we tried to process the first charge",
+    "your wallet didn't have enough TOKEN when we tried to process the first charge",
   allowance_revoked:
-    "the USDC allowance on your wallet was revoked before the trial ended",
+    "the TOKEN allowance on your wallet was revoked before the trial ended",
   permit_expired:
     "the authorization signature expired before we could process the first charge",
   nonce_drift:
@@ -42,28 +43,16 @@ export function TrialConversionFailedEmail(props: TrialConversionFailedEmailProp
     createElement(
       "p",
       null,
-      `Your trial of ${props.productName} ended, but we couldn't process the first charge — ${REASON_COPY[props.reason]}.`,
+      `Your trial of ${props.productName} ended, but we couldn't process the first charge — ${REASON_COPY[props.reason].replace("TOKEN", props.tokenSymbol)}.`,
     ),
-    createElement(
-      "p",
-      null,
-      createElement(
-        "a",
-        {
-          href: props.restartUrl,
-          style: {
-            display: "inline-block",
-            backgroundColor: "#06d6a0",
-            color: "#07070a",
-            padding: "10px 16px",
-            borderRadius: 6,
-            textDecoration: "none",
-            fontWeight: 600,
-            fontSize: 14,
-          },
-        },
-        "Restart subscription",
-      ),
-    ),
+    props.restartUrl
+      ? createElement(EmailButton, { href: props.restartUrl }, "Restart subscription")
+      : null,
   );
+}
+
+export function toFailureReason(reason: string | undefined): TrialConversionFailureReason {
+  return reason && Object.hasOwn(REASON_COPY, reason)
+    ? (reason as TrialConversionFailureReason)
+    : "unknown";
 }

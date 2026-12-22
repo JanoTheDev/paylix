@@ -5,6 +5,8 @@ export interface EmailBranding {
   logoUrl: string | null;
   supportEmail: string | null;
   invoiceFooter: string | null;
+  /** Set on mails a customer can opt out of. */
+  unsubscribeUrl?: string | null;
 }
 
 export const EMPTY_BRANDING: EmailBranding = {
@@ -59,7 +61,7 @@ export function BrandingHeader({ branding }: { branding: EmailBranding }) {
 export function BrandingFooter({ branding }: { branding: EmailBranding }) {
   const support = branding.supportEmail?.trim();
   const footer = branding.invoiceFooter?.trim();
-  if (!support && !footer) return null;
+  if (!support && !footer && !branding.unsubscribeUrl) return null;
   return createElement(
     "div",
     {
@@ -89,6 +91,17 @@ export function BrandingFooter({ branding }: { branding: EmailBranding }) {
         )
       : null,
     footer ? createElement("p", { style: { margin: 0 } }, footer) : null,
+    branding.unsubscribeUrl
+      ? createElement(
+          "p",
+          { style: { margin: "6px 0 0 0" } },
+          createElement(
+            "a",
+            { href: branding.unsubscribeUrl, style: { color: "#6b7280" } },
+            "Unsubscribe from these mails",
+          ),
+        )
+      : null,
   );
 }
 
@@ -118,6 +131,31 @@ export function BrandedEmail({
     createElement(BrandingHeader, { branding }),
     children,
     createElement(BrandingFooter, { branding }),
+  );
+}
+
+/** The one button a mail has. */
+export function EmailButton({ href, children }: { href: string; children?: ReactNode }) {
+  return createElement(
+    "p",
+    null,
+    createElement(
+      "a",
+      {
+        href,
+        style: {
+          display: "inline-block",
+          padding: "10px 16px",
+          borderRadius: 8,
+          background: "#06d6a0",
+          color: "#07070a",
+          textDecoration: "none",
+          fontWeight: 600,
+          fontSize: 14,
+        },
+      },
+      children,
+    ),
   );
 }
 
