@@ -171,7 +171,7 @@ Workarounds until the routes ship:
 - `createPaymentLink` prefers the server-issued `url` and only falls back
   to `${backendUrl}/pay/${id}`, which is wrong when the public checkout
   host differs from the API host.
-- `sideEffects: false`, `engines.node >= 18`, `publishConfig.access`, and
+- `sideEffects: false`, `engines.node >= 20`, `publishConfig.access`, and
   `README.md` / `LICENSE` in `files` so npm renders the page, ships the
   AGPL text, and lets bundlers tree-shake unused modules.
 - All path parameters are URL-encoded.
