@@ -12,7 +12,7 @@ import { clientIp } from "../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../_shared/http";
 import { isUuid } from "../../_shared/pagination";
 import { hasPaymentUnderWay } from "../../checkout/[id]/edit-session";
-import { checkPrices, checkProduct, hasTrial, withPrices } from "../checks";
+import { checkInterval, checkPrices, checkProduct, hasTrial, withPrices } from "../checks";
 
 const notFound = () => apiError("not_found", "Not found", 404);
 
@@ -79,6 +79,10 @@ export const PATCH = apiRoute<{ id: string }>(
       const pricesMatter = prices || (hasTrial(next) && !hasTrial(existing));
       const refused =
         checkProduct(next) ??
+        // An old product can still get a new name.
+        (next.billingInterval !== existing.billingInterval
+          ? checkInterval(next.billingInterval, existing.livemode)
+          : null) ??
         (pricesMatter ? checkPrices(activePrices, next, existing.livemode) : null);
       if (refused) return refused;
       // The buyer signed the old terms, and the payment is matched against them.

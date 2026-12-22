@@ -11,7 +11,7 @@ import { orgScope } from "@/lib/org-scope";
 import { clientIp } from "../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../_shared/http";
 import { listResponse, pageOf, readPage } from "../_shared/pagination";
-import { checkPrices, checkProduct, hasTrial, withPrices } from "./checks";
+import { checkInterval, checkPrices, checkProduct, hasTrial, withPrices } from "./checks";
 
 export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
   const scope = and(orgScope(products, caller), eq(products.isInternal, false)) as SQL;
@@ -43,7 +43,10 @@ export const POST = apiRoute({ allowKey: true }, (request, caller) =>
     if (!parsed.ok) return parsed.response;
     const data = parsed.data;
 
-    const refused = checkProduct(data) ?? checkPrices(data.prices, data, livemode);
+    const refused =
+      checkProduct(data) ??
+      checkInterval(data.billingInterval, livemode) ??
+      checkPrices(data.prices, data, livemode);
     if (refused) return refused;
 
     const isSubscription = data.type === "subscription";

@@ -47,6 +47,16 @@ export function checkProduct(product: Shape): NextResponse | null {
   return null;
 }
 
+/** The operator pays the gas of every renewal: one a minute is for tests only. */
+export function checkInterval(
+  interval: Product["billingInterval"] | undefined,
+  livemode: boolean,
+): NextResponse | null {
+  return livemode && interval === "minutely"
+    ? apiError("validation_failed", "The billing interval minutely only works in test mode")
+    : null;
+}
+
 /** Every price must be one a buyer can pay on this server. */
 export function checkPrices(
   prices: { networkKey: string; tokenSymbol: string }[],

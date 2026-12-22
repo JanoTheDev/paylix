@@ -102,6 +102,26 @@ describe.skipIf(!TEST_DB)("products", () => {
     expect((await get(id)).billingInterval).toBeNull();
   });
 
+  it("renews every minute in test mode only", async () => {
+    const minutely = { type: "subscription", billingInterval: "minutely" };
+    expect((await post(minutely)).status).toBe(201);
+
+    const live = await makeTeam(true);
+    const refused = await call(create, {
+      key: live.key,
+      body: { name: "Pro", prices: [usdc()], ...minutely },
+    });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error.message).toContain("test mode");
+    const change = async (interval: "monthly" | "minutely", body: object) => {
+      const { id } = await makeProduct(live, { type: "subscription", billingInterval: interval });
+      return (await call(update, { key: live.key, method: "PATCH", params: { id }, body })).status;
+    };
+    expect(await change("monthly", { billingInterval: "minutely" })).toBe(400);
+    expect(await change("minutely", { name: "Old" })).toBe(200);
+    expect(await change("minutely", { billingInterval: "monthly" })).toBe(200);
+  });
+
   it("keeps its type and interval while a payment is under way", async () => {
     const monthly = { type: "subscription", billingInterval: "monthly" };
     const { id } = await (await post(monthly)).json();
