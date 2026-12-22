@@ -3,7 +3,8 @@
 A whole Paylix on your machine that tests can drive: Postgres with the real
 migrations, two local chains with the real contracts and tokens with 6, 8 and
 18 decimals, the web app, the indexer and a mail catcher. All keys are fake,
-everything listens on 127.0.0.1, and nothing talks to a real network.
+everything listens on 127.0.0.1, and names outside this machine do not resolve in
+the web app, the indexer or the test browser.
 
 You need Docker, Node 24 and pnpm. For the specs with a browser, once:
 

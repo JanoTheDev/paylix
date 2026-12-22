@@ -1,6 +1,17 @@
 // Loaded before the web app and the indexer (node --import). It lets the lab
-// move their clock together with the chain's and the database's, and ends the
-// process when the lab that started it is gone.
+// move their clock together with the chain's and the database's, ends the
+// process when the lab that started it is gone, and keeps it off the internet.
+import dns from "node:dns";
+import { syncBuiltinESMExports } from "node:module";
+
+const { lookup } = dns;
+dns.lookup = (host, options, callback = options) => {
+  if (!host || host === "localhost" || /^[\d.]+$|:/.test(host)) return lookup(host, options, callback);
+  const err = Object.assign(new Error(`the lab has no internet: ${host}`), { code: "ENOTFOUND", hostname: host });
+  process.nextTick(callback, err);
+};
+syncBuiltinESMExports();
+
 let offset = 0;
 const RealDate = Date;
 const now = () => RealDate.now() + offset;
