@@ -2,15 +2,21 @@ import { payments, type Subscription, subscriptions } from "@paylix/db/schema";
 import { and, eq, type SQL } from "drizzle-orm";
 import { isUuid } from "@/app/api/_shared/pagination";
 import { recordAudit } from "./audit";
-import { cancelOnChain, deploymentOf, readOnChain } from "./cancel-on-chain";
+import { cancelOnChain, deploymentOf, holdQuietly, readOnChain } from "./cancel-on-chain";
 import { type CheckoutFailure, failure } from "./checkout-sessions";
-import { ERC20_ABI, ON_CHAIN_SUBSCRIPTION_STATUS, SUBSCRIPTION_MANAGER_ABI } from "./contracts";
+import {
+  ERC20_ABI,
+  ON_CHAIN_SUBSCRIPTION_STATUS,
+  PERMIT2_ALLOWANCE_ABI,
+  SUBSCRIPTION_MANAGER_ABI,
+} from "./contracts";
 import { db } from "./db";
 import { formatAmount, formatDate } from "./format";
 import { createRelayerClient, safeMessage } from "./relayer";
 import { emitSubscriptionEvent } from "./subscription-events";
 import { PERMIT2_ADDRESS } from "./typed-data";
-import { getToken, type NetworkKey } from "@paylix/config/networks";
+import { getToken, type NetworkKey, resolveTokenAddress } from "@paylix/config/networks";
+import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, type Hex, parseAbi } from "viem";
 
 /**
  * Everything a merchant or a customer can do to a running subscription. The
@@ -182,8 +188,8 @@ export function cancelTrial(access: Access, id: string): Promise<Result> {
 }
 
 /** Active until the paid period is over; then the keeper cancels it on the chain. */
-export function scheduleCancel(access: Access, id: string): Promise<Result> {
-  return change(access, id, "subscription.cancel_scheduled", (sub) => {
+export async function scheduleCancel(access: Access, id: string): Promise<Result> {
+  const result = await change(access, id, "subscription.cancel_scheduled", (sub) => {
     if (sub.status !== "active" || sub.isGift) {
       return wrongStatus("Only an active, paid subscription can be cancelled at the end of its period.");
     }
@@ -194,7 +200,13 @@ export function scheduleCancel(access: Access, id: string): Promise<Result> {
     const cancelAt = nextChargeDate.toISOString();
     return (
       ending(sub) ?? {
-        set: { cancelAtPeriodEnd: true, cancelScheduledAt: sub.cancelScheduledAt ?? new Date() },
+        set: {
+          cancelAtPeriodEnd: true,
+          cancelScheduledAt: sub.cancelScheduledAt ?? new Date(),
+          // Once the customer has asked for it, it is theirs to take back.
+          cancelScheduledBy:
+            sub.cancelAtPeriodEnd && sub.cancelScheduledBy !== "merchant" ? "customer" : access.by,
+        },
         details: { cancelAt },
         // Asking twice changes nothing, so the merchant hears it once.
         event: sub.cancelAtPeriodEnd
@@ -203,6 +215,9 @@ export function scheduleCancel(access: Access, id: string): Promise<Result> {
       }
     );
   });
+  // Or the merchant's wallet could charge in the second the period ends.
+  if (result.ok) await holdQuietly(result.sub);
+  return result;
 }
 
 export function undoScheduledCancel(access: Access, id: string): Promise<Result> {
@@ -210,7 +225,24 @@ export function undoScheduledCancel(access: Access, id: string): Promise<Result>
     if (!sub.cancelAtPeriodEnd || !["active", "paused"].includes(sub.status)) {
       return failure("not_scheduled", "No cancellation is scheduled.", 409);
     }
-    return ending(sub) ?? { set: { cancelAtPeriodEnd: false, cancelScheduledAt: null } };
+    // Older rows do not say who it was, and only the customer can lose money.
+    if ((sub.cancelScheduledBy ?? "customer") !== access.by) {
+      return failure(
+        "forbidden",
+        access.by === "merchant"
+          ? "The customer asked for this cancellation, and only they can take it back."
+          : "The shop scheduled this cancellation. Please ask them.",
+        403,
+      );
+    }
+    if ((sub.chargeLeaseUntil?.getTime() ?? 0) > Date.now()) {
+      return failure("invalid_state", "The cancellation is being carried out right now.", 409);
+    }
+    return (
+      ending(sub) ?? {
+        set: { cancelAtPeriodEnd: false, cancelScheduledAt: null, cancelScheduledBy: null },
+      }
+    );
   });
 }
 
@@ -220,8 +252,8 @@ export function undoScheduledCancel(access: Access, id: string): Promise<Result>
  * Only from `active`: a long pause of a past due subscription would end it the
  * moment it is resumed.
  */
-export function pause(access: Access, id: string): Promise<Result> {
-  return change(access, id, "subscription.paused", (sub) => {
+export async function pause(access: Access, id: string): Promise<Result> {
+  const result = await change(access, id, "subscription.paused", (sub) => {
     if (sub.status !== "active" || sub.isGift) {
       return failure("invalid_state", "Only an active, paid subscription can be paused.", 409);
     }
@@ -235,6 +267,8 @@ export function pause(access: Access, id: string): Promise<Result> {
       }
     );
   });
+  if (result.ok) await holdQuietly(result.sub);
+  return result;
 }
 
 /** The paid period and the next charge move on by the time paused. */
@@ -289,6 +323,19 @@ async function askChain(sub: Subscription) {
 const chainUnavailable = () =>
   failure("chain_unavailable", "The network could not be reached. Try again.", 503);
 
+/** Will the contract never charge it again? Null when it cannot be asked. */
+async function isStuck(chain: NonNullable<Awaited<ReturnType<typeof askChain>>>) {
+  if (chain.status === ON_CHAIN_SUBSCRIPTION_STATUS.Active) return false;
+  if (chain.status !== ON_CHAIN_SUBSCRIPTION_STATUS.PastDue) return true;
+  try {
+    const client = createRelayerClient(chain.deployment);
+    return await isFirstVersion(client, chain.deployment.subscriptionManager);
+  } catch (err) {
+    console.error("[subscriptions] contract version not readable:", safeMessage(err));
+    return null;
+  }
+}
+
 /**
  * One period for free. The contract knows nothing of it: our date moves one
  * period past the chain's, and the keeper charges on the later of the two.
@@ -301,7 +348,9 @@ export async function giveFreePeriod(access: Access, id: string) {
     if (!chain) return chainUnavailable();
     // Active here and past due there would never be charged again on a contract
     // that cannot leave that state.
-    if (chain.status !== ON_CHAIN_SUBSCRIPTION_STATUS.Active) {
+    const stuck = await isStuck(chain);
+    if (stuck === null) return chainUnavailable();
+    if (stuck) {
       return failure(
         "invalid_state",
         "The contract has already marked this renewal as failed. The customer has to pay or subscribe again.",
@@ -437,6 +486,8 @@ export function extendTrial(access: Access, id: string, days: number): Promise<R
     if (sub.trialConversionSubmittedAt) {
       return failure("invalid_state", "The first payment is being taken right now.", 409);
     }
+    const busy = beingCharged(sub);
+    if (busy) return busy;
     const from = Math.max(sub.trialEndsAt?.getTime() ?? 0, sub.status === "trialing" ? 0 : Date.now());
     const trialEndsAt = new Date((from || Date.now()) + days * DAY_MS);
     // The signature for the first charge cannot be extended. One day is left
@@ -462,8 +513,20 @@ export function extendTrial(access: Access, id: string, days: number): Promise<R
   });
 }
 
-/** The converter tries the first charge again within a minute. */
-export function retryTrial(access: Access, id: string): Promise<Result> {
+/** The stored signature can never be charged; only a new one helps. */
+const WORTHLESS = ["permit_expired", "nonce_drift", "intent_schema_outdated"];
+
+/**
+ * The converter tries the first charge again within a minute. The wallet is
+ * looked at first: every try without money is one more failure for everybody.
+ */
+export async function retryTrial(access: Access, id: string): Promise<Result> {
+  const before = await findSubscription(access, id);
+  if (!before) return notFound();
+  if (before.status === "trial_conversion_failed" && (signedUntil(before) ?? 0) > Date.now()) {
+    const poor = await cannotPayTrial(before);
+    if (poor) return poor;
+  }
   return change(access, id, "subscription.trial_retried", (sub) => {
     if (sub.status !== "trial_conversion_failed") {
       return failure("not_failed_trial", "Only a failed trial can be tried again.", 409);
@@ -471,7 +534,9 @@ export function retryTrial(access: Access, id: string): Promise<Result> {
     if (sub.trialConversionSubmittedAt) {
       return failure("invalid_state", "The first payment is being taken right now.", 409);
     }
-    if ((signedUntil(sub) ?? 0) <= Date.now()) {
+    const busy = beingCharged(sub);
+    if (busy) return busy;
+    if ((signedUntil(sub) ?? 0) <= Date.now() || WORTHLESS.includes(sub.trialConversionLastError ?? "")) {
       return failure(
         "missing_signature",
         "The customer's signature is no longer valid. They have to subscribe again.",
@@ -489,6 +554,54 @@ export function retryTrial(access: Access, id: string): Promise<Result> {
   });
 }
 
+async function cannotPayTrial(sub: Subscription): Promise<CheckoutFailure | null> {
+  const deployment = deploymentOf(sub);
+  if (!deployment || !sub.pendingPermitSignature) return null;
+  const token = getToken(sub.networkKey as NetworkKey, sub.tokenSymbol);
+  const amount = sub.amount ?? BigInt(sub.pendingPermitSignature.intent.amount);
+  try {
+    const balance = await createRelayerClient(deployment).readContract({
+      address: resolveTokenAddress(token),
+      abi: ERC20_ABI,
+      functionName: "balanceOf",
+      args: [sub.subscriberAddress as `0x${string}`],
+    });
+    return balance < amount ? tooPoor(balance, amount, token.decimals, sub.tokenSymbol) : null;
+  } catch (err) {
+    console.error(`[subscriptions] wallet of ${sub.id} not readable:`, safeMessage(err));
+    return chainUnavailable();
+  }
+}
+
+function tooPoor(balance: bigint, amount: bigint, decimals: number, symbol: string) {
+  const money = (value: bigint) => formatAmount(value, { decimals, symbol });
+  return failure(
+    "insufficient_balance",
+    `The wallet holds ${money(balance)} and the payment is ${money(amount)}. Add money, or pay with another wallet.`,
+    409,
+  );
+}
+
+/** They have no `version()`. Any other failure is the network's. */
+async function isFirstVersion(
+  client: ReturnType<typeof createRelayerClient>,
+  address: Hex,
+): Promise<boolean> {
+  try {
+    const abi = parseAbi(["function version() view returns (string)"]);
+    return (await client.readContract({ address, abi, functionName: "version" })) === "1";
+  } catch (err) {
+    const missing =
+      err instanceof BaseError &&
+      err.walk(
+        (e) =>
+          e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError,
+      );
+    if (missing) return true;
+    throw err;
+  }
+}
+
 // ── A failed renewal ───────────────────────────────────────────────
 
 /**
@@ -502,6 +615,12 @@ export async function payNow(access: Access, id: string): Promise<Result> {
   if (before.status !== "past_due") return wrongStatus("No payment is overdue.");
   const chain = await askChain(before);
   if (!chain) return chainUnavailable();
+  const signAgain = () =>
+    failure(
+      "approval_required",
+      "The wallet no longer allows this payment. Pay with a new signature instead.",
+      409,
+    );
 
   const token = getToken(before.networkKey as NetworkKey, before.tokenSymbol);
   const manager = chain.deployment.subscriptionManager;
@@ -510,6 +629,17 @@ export async function payNow(access: Access, id: string): Promise<Result> {
   let wallets: { balance: bigint; allowance: bigint }[];
   try {
     const client = createRelayerClient(chain.deployment);
+    // The first contracts never charge again what they once called past due.
+    if (
+      chain.status === ON_CHAIN_SUBSCRIPTION_STATUS.PastDue &&
+      (await isFirstVersion(client, manager))
+    ) {
+      return failure(
+        "approval_required",
+        "This payment can only be made with a new signature.",
+        409,
+      );
+    }
     const backups = viaPermit2
       ? []
       : await client.readContract({
@@ -519,6 +649,15 @@ export async function payNow(access: Access, id: string): Promise<Result> {
           args: [BigInt(before.onChainId as string)],
         });
     const at = { address: chain.token, abi: ERC20_ABI } as const;
+    if (viaPermit2) {
+      const [allowed, until] = await client.readContract({
+        address: PERMIT2_ADDRESS,
+        abi: PERMIT2_ALLOWANCE_ABI,
+        functionName: "allowance",
+        args: [chain.subscriber, chain.token, manager],
+      });
+      if (allowed < chain.amount || until * 1000 <= Date.now()) return signAgain();
+    }
     wallets = await Promise.all(
       [chain.subscriber, ...backups].map(async (owner) => {
         const [balance, allowance] = await Promise.all([
@@ -536,21 +675,11 @@ export async function payNow(access: Access, id: string): Promise<Result> {
     console.error(`[subscriptions] wallet of ${id} not readable:`, safeMessage(err));
     return chainUnavailable();
   }
-  const money = (amount: bigint) =>
-    formatAmount(amount, { decimals: token.decimals, symbol: before.tokenSymbol });
   if (!wallets.some((w) => w.balance >= chain.amount && w.allowance >= chain.amount)) {
     const [{ balance }] = wallets;
     return balance < chain.amount
-      ? failure(
-          "insufficient_balance",
-          `The wallet holds ${money(balance)} and the payment is ${money(chain.amount)}. Add money, or pay with another wallet.`,
-          409,
-        )
-      : failure(
-          "approval_required",
-          "The wallet no longer allows this payment. Pay with a new signature instead.",
-          409,
-        );
+      ? tooPoor(balance, chain.amount, token.decimals, before.tokenSymbol)
+      : signAgain();
   }
   return change(access, id, "subscription.payment_retried", (sub) => {
     if (sub.status !== "past_due") return wrongStatus("No payment is overdue.");

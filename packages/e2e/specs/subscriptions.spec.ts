@@ -128,6 +128,46 @@ describe("the customer portal", { timeout: 150_000 }, () => {
     expect(await shop.receiver.waitFor("subscription.changed", 2)).toBeTruthy();
   });
 
+  test("a pause and a scheduled end stop the merchant on chain, and it is charged once after", async () => {
+    await open("portal-hold");
+    const { id, customerId } = await subscribed(shop);
+    const portal = await signIn(customerId);
+    const until = (await row(id)).next_charge_date as Date;
+    const act = async (action: string) =>
+      expect(await portal("POST", action, { subscriptionId: id })).toMatchObject({ status: 200 });
+    const held = () => waitFor("the hold", async () => (await onChain(shop, id)).status === "past_due");
+
+    await act("pause-subscription");
+    await held();
+    await lab.advance(5 * 86_400);
+    await act("resume-subscription");
+    const later = (await row(id)).next_charge_date as Date;
+    expect(later.getTime()).toBeGreaterThan(until.getTime() + 4 * 86_400_000);
+    // Held there and running here is no failed payment.
+    await lab.advance(Math.ceil((until.getTime() - lab.now().getTime()) / 1000) + 3600);
+    await lab.indexed(lab.live);
+    await lab.tool("repair-subscriptions", "--apply");
+    expect(await row(id)).toMatchObject({ status: "active", next_charge_date: later });
+    expect(await shop.payments()).toHaveLength(1);
+
+    await lab.advance(Math.ceil((later.getTime() - lab.now().getTime()) / 1000) + 5);
+    await paid(shop, 2, 60_000);
+    await lab.indexed(lab.live);
+    expect((await onChain(shop, id)).status).toBe("active");
+    expect(await shop.payments()).toHaveLength(2);
+
+    await act("cancel-at-period-end");
+    await held();
+    // The shop cannot take back what the customer asked for.
+    expect((await shop.api("POST", `/api/subscriptions/${id}/resume-schedule`)).status).toBe(403);
+    await act("resume-schedule");
+    await act("cancel-at-period-end");
+    await lab.advance(MONTH + 5);
+    await waitFor("the end", async () => (await row(id)).status === "cancelled", 40_000);
+    expect((await onChain(shop, id)).status).toBe("cancelled");
+    expect(await shop.payments()).toHaveLength(2);
+  });
+
   test("C11 a backup wallet pays when the subscriber cannot", async () => {
     await open("c11");
     const { buyer, id, customerId } = await subscribed(shop);

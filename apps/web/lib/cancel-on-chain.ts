@@ -110,6 +110,23 @@ export async function cancelOnChain(
   return { ok: true, txHash };
 }
 
+/**
+ * Keeps the merchant's wallet from charging a subscription that is paused here
+ * or about to end: the contract knows neither. The keeper can still charge it,
+ * and that ends the hold. Best effort, because the change here has been made;
+ * contracts of version 1 cannot do it.
+ */
+export async function holdQuietly(sub: Subscription): Promise<void> {
+  const deployment = deploymentOf(sub);
+  if (!deployment || !sub.onChainId) return;
+  try {
+    const { status } = await readOnChain(deployment, sub.onChainId);
+    if (status === ON_CHAIN_SUBSCRIPTION_STATUS.Active) await holdOnChain(deployment, sub.onChainId);
+  } catch (err) {
+    console.error(`[subscriptions] ${sub.id} could not be held on chain:`, safeMessage(err));
+  }
+}
+
 /** Until the cancel can go through, this keeps the merchant from charging. */
 async function holdOnChain(deployment: WebDeployment, onChainId: string): Promise<void> {
   const relayer = createRelayerClient(deployment);

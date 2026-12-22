@@ -219,6 +219,41 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
     expect((await read(sub.id)).cancelAtPeriodEnd).toBe(false);
   });
 
+  it("only who scheduled the end may take it back", async () => {
+    const actions = await import("@/lib/subscription-actions");
+    const owns = eq(subscriptions.organizationId, team.id);
+    const sub = await makeSub();
+    await act(sub.id, "cancel", { when: "period_end" });
+    expect((await actions.undoScheduledCancel({ by: "customer", owns }, sub.id)).ok).toBe(false);
+    // The customer asks for it as well, and the shop cannot undo that.
+    await actions.scheduleCancel({ by: "customer", owns }, sub.id);
+    await act(sub.id, "cancel", { when: "period_end" });
+    expect((await act(sub.id, "resume-schedule")).status).toBe(403);
+    expect((await read(sub.id)).cancelAtPeriodEnd).toBe(true);
+
+    const beingEnded = inDays(1);
+    await db.update(subscriptions).set({ chargeLeaseUntil: beingEnded }).where(eq(subscriptions.id, sub.id));
+    expect((await actions.undoScheduledCancel({ by: "customer", owns }, sub.id)).ok).toBe(false);
+    await db
+      .update(subscriptions)
+      .set({ chargeLeaseUntil: null, cancelScheduledBy: null })
+      .where(eq(subscriptions.id, sub.id));
+    expect((await act(sub.id, "resume-schedule")).status).toBe(403);
+    expect((await actions.undoScheduledCancel({ by: "customer", owns }, sub.id)).ok).toBe(true);
+  });
+
+  it("a pause and a scheduled end stop the merchant's wallet on the chain too", async () => {
+    const paused = await makeSub();
+    await act(paused.id, "pause");
+    const ending = await makeSub();
+    await act(ending.id, "cancel", { when: "period_end" });
+    for (const sub of [paused, ending]) expect(chain.subs.get(sub.onChainId!)!.status).toBe(2);
+    // The chain not answering does not undo the pause.
+    const offline = await makeSub();
+    chain.node.down = true;
+    expect((await act(offline.id, "pause")).status).toBe(200);
+  });
+
   it("a pause moves the next charge and the end of the period alike", async () => {
     const sub = await makeSub();
     expect((await act(sub.id, "pause")).status).toBe(200);
@@ -275,7 +310,13 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
     it("is refused when the contract has given up, or a charge is on its way", async () => {
       const failed = await makeSub({ status: "past_due" });
       chain.subs.get(failed.onChainId!)!.status = 2;
+      chain.node.version = "1";
       expect((await act(failed.id, "comp-charge")).status).toBe(409);
+      // Newer contracts are charged again by the keeper.
+      const held = await makeSub({ status: "past_due" });
+      chain.subs.get(held.onChainId!)!.status = 2;
+      chain.node.version = "2";
+      expect((await act(held.id, "comp-charge")).status).toBe(200);
       const busy = await makeSub({ lastChargeTxHash: hex(32) });
       expect((await act(busy.id, "comp-charge")).status).toBe(409);
       const free = await db
@@ -318,6 +359,15 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
       pendingPermitSignature: signature(inDays(-1)),
     });
     expect((await act(late.id, "retry-trial")).body.error.code).toBe("missing_signature");
+
+    // Its replacement is being paid.
+    const held = await makeSub({
+      status: "trial_conversion_failed",
+      onChainId: null,
+      chargeLeaseUntil: inDays(1),
+      pendingPermitSignature: signature(inDays(14)),
+    });
+    expect((await act(held.id, "extend-trial", { days: 1 })).status).toBe(409);
   });
 
   it("never shows a stored signature, and does not find another team's rows", async () => {
