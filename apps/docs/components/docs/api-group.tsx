@@ -5,7 +5,7 @@ import { FIELD_NOTES } from "@/lib/field-notes";
 import { CodeBlock, P, Sample, SectionHeading, SubsectionHeading, Table } from "@/components/docs";
 
 interface Schema {
-  type?: string;
+  type?: string | string[];
   format?: string;
   enum?: string[];
   const?: unknown;
@@ -27,6 +27,10 @@ const paths = openapi.paths as unknown as Record<string, Record<string, Operatio
 const EXAMPLE_ID = "7f1c0f6e-4f0a-4c53-9d61-0a4e5f0c1a00";
 
 function typeName(schema: Schema): string {
+  // A nullable field can come as `["string", "null"]`.
+  if (Array.isArray(schema.type)) {
+    return schema.type.map((type) => typeName(type === "null" ? { type } : { ...schema, type })).join(" or ");
+  }
   if (schema.anyOf) return schema.anyOf.map(typeName).join(" or ");
   if (schema.const !== undefined) return JSON.stringify(schema.const);
   // The list of event names has a page of its own.
