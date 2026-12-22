@@ -78,6 +78,22 @@ describe("cheating", () => {
     expect(JSON.stringify(page.body)).not.toMatch(/portal\/[^"]*token=/);
   });
 
+  test("B7 who opened a payment link does not see the customer that paid through it", async () => {
+    const [buyer, stranger] = await Promise.all([createBuyer(lab), createBuyer(lab)]);
+    const link = await shop.paymentLink(await shop.product(), { token: "USDC" });
+    const own = await shop.openLink(link);
+    await buyer.pay(own);
+    // A new customer's first checkout does open their portal, so the key is worth something.
+    expect((await buyer.completed(own)).portalToken).toBeTruthy();
+
+    const passedOn = await shop.openLink(link);
+    await stranger.open(passedOn);
+    await buyer.pay(passedOn);
+    const seen = await stranger.completed(passedOn);
+    expect(seen.portalToken ?? null).toBeNull();
+    expect(seen.customerUuid ?? null).toBeNull();
+  });
+
   test("B8 a stranger cannot change a checkout", async () => {
     const stranger = await createBuyer(lab);
     const checkout = await shop.checkout(await shop.product({ prices: { USDC: "10", DAI: "10" } }), { customerId: "b8" });

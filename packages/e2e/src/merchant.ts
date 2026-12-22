@@ -123,6 +123,14 @@ export async function createMerchant(lab: Lab, input: { livemode?: boolean; defa
       return row.id;
     },
 
+    /** Opens a payment link as a visitor does. Returns the id of the checkout it makes. */
+    async openLink(linkId: string): Promise<string> {
+      await fetch(`${lab.url}/pay/${linkId}`, { redirect: "manual" }).then((r) => r.text());
+      const [row] = await sql`SELECT id FROM checkout_sessions WHERE payment_link_id = ${linkId} ORDER BY created_at DESC LIMIT 1`;
+      if (!row) throw new Error("the payment link made no checkout");
+      return row.id;
+    },
+
     session: async (checkoutId: string) => (await sql`SELECT * FROM checkout_sessions WHERE id = ${checkoutId}`)[0],
     payments: () => sql`SELECT * FROM payments WHERE organization_id = ${org} ORDER BY created_at`,
     subscriptions: () => sql`SELECT * FROM subscriptions WHERE organization_id = ${org} ORDER BY created_at`,

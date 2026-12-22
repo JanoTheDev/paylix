@@ -73,7 +73,9 @@ describe("paying", () => {
       body: JSON.stringify({ productId: product }),
     });
     expect(viaDashboard.status).toBe(201);
-    const checkouts = [await team.checkout(product, { token: "USDC" }), await team.checkout(product)];
+    const { id: dashboardLink } = await viaDashboard.json();
+    const paymentLink = await team.openLink(await team.paymentLink(product, { token: "USDC" }));
+    const checkouts = [await team.checkout(product, { token: "USDC" }), await team.checkout(product), dashboardLink, paymentLink];
     await buyer.open(checkouts[1]);
     await buyer.pick(checkouts[1], "USDC");
     for (const checkout of checkouts) {
@@ -81,7 +83,7 @@ describe("paying", () => {
       await buyer.pay(checkout);
       await buyer.completed(checkout);
     }
-    expect(await team.balance()).toBe(19_900_000n);
+    expect(await team.balance()).toBe(39_800_000n);
   });
 
   test.each(["10", "1000", "1000000"])("A8 %s of a token with 18 decimals", async (price) => {
