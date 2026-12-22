@@ -45,6 +45,10 @@ updates:
     groups:
       images:
         patterns: ["*"]
+    ignore:
+      # A new major Node goes together with .nvmrc, and from 25 on it lacks corepack.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: docker-compose
     directory: /

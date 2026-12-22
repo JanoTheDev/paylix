@@ -16,6 +16,10 @@ typechain-types/
 broadcast/
 graphify-out/
 
+# Backups made as in SELFHOST.md: customer data and signatures
+*.dump
+/uploads/
+
 # AI assistant + planning artifacts
 .claude/
 CLAUDE.md

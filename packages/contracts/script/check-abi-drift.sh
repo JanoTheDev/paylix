@@ -8,10 +8,7 @@
 # drift silently breaks any consumer that decodes events or calls the newer
 # functions.
 #
-# CI usage — add to .github/workflows/forge-test.yml after the test step:
-#
-#   - name: Check ABI freshness
-#     run: ./script/check-abi-drift.sh
+# CI runs it, see .github/workflows/ci.yml.
 #
 # NOTE: this compares the regenerated ABIs against what git has committed. In
 # CI the checkout is clean, so any difference means the committed ABIs are

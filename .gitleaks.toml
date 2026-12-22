@@ -1,6 +1,14 @@
 [extend]
 useDefault = true
 
+# The default rules know a key by the name of its variable. These two forms have none.
+[[rules]]
+id = "evm-private-key"
+description = "A private key given straight to viem or to Foundry"
+regex = '''(?i)(?:privateKeyToAccount\(\s*["'`]|--private-key[=\s]+["']?)(0x[0-9a-f]{64})\b'''
+secretGroup = 1
+keywords = ["privatekeytoaccount", "--private-key"]
+
 [[allowlists]]
 description = "Made-up API keys in tests"
 regexes = ['''sk_test_wrongwrongwrongwrong''', '''sk_live_0123456789abcdef0123''']
