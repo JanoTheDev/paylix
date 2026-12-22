@@ -49,7 +49,8 @@ export const accountEvents = {
           const returned = ctx.context.returned as Record<string, unknown> | Error | null | undefined;
           if (!returned || returned instanceof Error) return;
 
-          let [action, resourceType] = EVENTS[ctx.path];
+          const [event, resourceType] = EVENTS[ctx.path];
+          let action = event;
           const created = ctx.context.newSession;
           // The same address confirms the setup when somebody is signed in already.
           const session = created ?? (await getSessionFromCtx(ctx));
@@ -77,7 +78,9 @@ export const accountEvents = {
             userId: session.user.id,
             action,
             resourceType,
-            resourceId: resourceType === "user" ? session.user.id : subject.id,
+            // The id of an invitation is its link, and members read this log.
+            resourceId:
+              resourceType === "invitation" ? null : resourceType === "user" ? session.user.id : subject.id,
             details:
               resourceType === "user"
                 ? {}
