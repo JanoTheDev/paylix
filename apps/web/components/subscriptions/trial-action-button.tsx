@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ConfirmDialog, ActionMenu } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { errorMessage } from "@/lib/error-message";
 import { RefreshCw, Trash2 } from "lucide-react";
 
 interface TrialActionButtonProps {
@@ -22,6 +23,17 @@ export function TrialActionButton({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  /** Throws what went wrong, in words to show. */
+  async function post() {
+    const res = await fetch(`/api/subscriptions/${subscriptionId}/${action}-trial`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      throw new Error(errorMessage(await res.json().catch(() => null), "This did not work. Try again."));
+    }
+    router.refresh();
+  }
+
   if (action === "cancel") {
     const items: ActionItem[] = [
       {
@@ -31,19 +43,6 @@ export function TrialActionButton({
         onSelect: () => setOpen(true),
       },
     ];
-
-    async function handleConfirm() {
-      const res = await fetch(
-        `/api/subscriptions/${subscriptionId}/cancel-trial`,
-        { method: "POST" },
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Cancel trial failed");
-      }
-      router.refresh();
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    }
 
     return (
       <>
@@ -59,7 +58,7 @@ export function TrialActionButton({
           }
           confirmLabel="Cancel trial"
           variant="destructive"
-          onConfirm={handleConfirm}
+          onConfirm={post}
         />
       </>
     );
@@ -68,21 +67,10 @@ export function TrialActionButton({
   async function handleRetry() {
     setBusy(true);
     try {
-      const res = await fetch(
-        `/api/subscriptions/${subscriptionId}/retry-trial`,
-        { method: "POST" },
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        // A `title` attribute is not an error surface — the merchant needs to
-        // be told the retry failed.
-        toast.error(err.error?.message ?? err.error ?? "Retry failed");
-        return;
-      }
-      toast.success("Trial conversion retried");
-      router.refresh();
+      await post();
+      toast.success("The first payment is tried again within a minute");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Retry failed");
+      toast.error(errorMessage(err, "This did not work. Try again."));
     } finally {
       setBusy(false);
     }

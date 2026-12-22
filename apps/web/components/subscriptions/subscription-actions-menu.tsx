@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { PauseCircle, PlayCircle, Trash2 } from "lucide-react";
 import { ActionMenu, ConfirmDialog } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { errorMessage } from "@/lib/error-message";
 
 type ActionableStatus = "active" | "paused" | "past_due";
 
@@ -19,37 +20,28 @@ interface Props {
 export function SubscriptionActionsMenu({ subscriptionId, status, productName, pausedBy }: Props) {
   const router = useRouter();
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  async function handlePause() {
-    const res = await fetch(`/api/subscriptions/${subscriptionId}/pause`, { method: "POST" });
-    if (res.ok) {
-      toast.success("Subscription paused");
-      router.refresh();
-    } else {
-      const data = await res.json().catch(() => ({}));
-      toast.error(data?.error?.message ?? "Failed to pause");
-    }
-  }
-
-  async function handleResume() {
-    const res = await fetch(`/api/subscriptions/${subscriptionId}/resume`, { method: "POST" });
-    if (res.ok) {
-      toast.success("Subscription resumed");
-      router.refresh();
-    } else {
-      const data = await res.json().catch(() => ({}));
-      toast.error(data?.error?.message ?? "Failed to resume");
-    }
-  }
-
-  async function handleCancelConfirm() {
-    const res = await fetch(`/api/subscriptions/${subscriptionId}/cancel-gasless`, { method: "POST" });
+  /** Throws what went wrong, in words to show. */
+  async function post(action: "pause" | "resume" | "cancel-gasless") {
+    const res = await fetch(`/api/subscriptions/${subscriptionId}/${action}`, { method: "POST" });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || "Cancel failed");
+      throw new Error(errorMessage(await res.json().catch(() => null), "This did not work. Try again."));
     }
     router.refresh();
-    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+
+  async function changePause(action: "pause" | "resume", done: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await post(action);
+      toast.success(done);
+    } catch (err) {
+      toast.error(errorMessage(err, "This did not work. Try again."));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const cancelItem: ActionItem = {
@@ -65,7 +57,8 @@ export function SubscriptionActionsMenu({ subscriptionId, status, productName, p
       {
         label: "Pause subscription",
         icon: <PauseCircle className="h-3.5 w-3.5" />,
-        onSelect: handlePause,
+        onSelect: () => changePause("pause", "Subscription paused"),
+        disabled: busy,
       },
       { ...cancelItem, separatorBefore: true },
     ];
@@ -75,8 +68,8 @@ export function SubscriptionActionsMenu({ subscriptionId, status, productName, p
       {
         label: customerPaused ? "Paused by customer" : "Resume subscription",
         icon: <PlayCircle className="h-3.5 w-3.5" />,
-        onSelect: handleResume,
-        disabled: customerPaused,
+        onSelect: () => changePause("resume", "Subscription resumed"),
+        disabled: customerPaused || busy,
       },
       { ...cancelItem, separatorBefore: true },
     ];
@@ -98,7 +91,7 @@ export function SubscriptionActionsMenu({ subscriptionId, status, productName, p
         }
         confirmLabel="Cancel subscription"
         variant="destructive"
-        onConfirm={handleCancelConfirm}
+        onConfirm={() => post("cancel-gasless")}
       />
     </>
   );
