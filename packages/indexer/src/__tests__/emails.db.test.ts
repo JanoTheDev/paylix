@@ -495,6 +495,11 @@ describe.skipIf(!testServerUrl)("mails", () => {
       await add("ancient", { status: "active", expires_at: inDays(-30) });
       await add("left, not reminded", { buyer_email: "a@b.example", viewed_at: new Date() });
       await add("just over", { status: "viewed", expires_at: new Date() });
+      await add("transaction died", {
+        status: "relaying",
+        relay_tx_hash: "0x2",
+        relayed_at: new Date(Date.now() - 3 * 3_600_000),
+      });
       await add("being paid", { status: "viewed", relay_tx_hash: "0x1" });
       await add("bitcoin", { status: "viewed", btc_receive_address: "bc1q" });
       await add("paid", { status: "completed" });
@@ -509,9 +514,15 @@ describe.skipIf(!testServerUrl)("mails", () => {
       chain.caughtUp = true;
       await abandonment.runCheckoutRecoveryTick();
       await abandonment.runCheckoutRecoveryTick();
-      expect(await expired()).toEqual(["ancient", "left, reminded", "no currency", "viewed"]);
+      expect(await expired()).toEqual([
+        "ancient",
+        "left, reminded",
+        "no currency",
+        "transaction died",
+        "viewed",
+      ]);
       const events = await t.sql`SELECT payload->'data' AS data FROM webhook_deliveries`;
-      expect(events).toHaveLength(3);
+      expect(events).toHaveLength(4);
       expect(events.some((e) => e.data.customerId === "user_1" && e.data.metadata)).toBe(true);
     });
   });
