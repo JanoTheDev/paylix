@@ -6,6 +6,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkoutSessions,
+  coupons,
   customers,
   merchantPayoutWallets,
   type PendingPermitSignature,
@@ -210,6 +211,18 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       await vi.waitFor(() => expect(mails).toHaveLength(2));
     });
 
+    it("mails a deleted customer who is still charged, and no other", async () => {
+      const email = `${randomUUID()}@gone.test`;
+      const paying = await makeCustomer(team, { email, deletedAt: new Date() });
+      await makeSub(paying);
+      const done = await makeCustomer(team, { email, deletedAt: new Date() });
+      await makeSub(done, { status: "cancelled" });
+      await call(link.POST, { body: { customerId: done.id } });
+      await call(link.POST, { body: { customerId: paying.id } });
+      await vi.waitFor(() => expect(mails).toHaveLength(1));
+      expect(mails[0].text).toContain(`/portal/${paying.id}?token=`);
+    });
+
     it("stops somebody who has mails sent again and again", async () => {
       const customer = await makeCustomer(team);
       const codes = [];
@@ -412,6 +425,91 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       expect((await read(sub.id)).chargeLeaseUntil!.getTime()).toBeGreaterThan(Date.now());
     });
 
+    it("holds the old one until the new signature ends, unless it changed meanwhile", async () => {
+      const { loadChange, holdOldCharge } = await import("@/lib/subscription-change");
+      const until = typed.paymentDeadline();
+      const plan = async (values: Partial<typeof subscriptions.$inferInsert>) => {
+        const sub = await makeSub(await makeCustomer(team), {
+          status: "past_due",
+          nextChargeDate: inDays(-2),
+          ...values,
+        });
+        const planned = await loadChange({ replacesSubscriptionId: sub.id });
+        if (!planned?.ok) throw new Error("no plan");
+        return { sub, planned };
+      };
+      const held = await plan({});
+      const lease = await holdOldCharge(held.planned, until);
+      expect(lease!.getTime()).toBeGreaterThan(Number(until) * 1000);
+
+      for (const meanwhile of [
+        { status: "active" as const, nextChargeDate: inDays(28) },
+        { cancelRequestedAt: new Date() },
+      ]) {
+        const { sub, planned } = await plan({});
+        await db.update(subscriptions).set(meanwhile).where(eq(subscriptions.id, sub.id));
+        expect(await holdOldCharge(planned, until)).toBeNull();
+      }
+    });
+
+    it("works for one that began as a trial, once its first charge is in", async () => {
+      const customer = await makeCustomer(team);
+      const stamp = { trialConversionSubmittedAt: inDays(-20), trialConversionTxHash: hex(32) };
+      const sub = await makeSub(customer, stamp);
+      expect((await startChange(customer, sub)).status).toBe(200);
+      const first = await makeSub(customer, { ...stamp, status: "trialing", onChainId: null, trialEndsAt: inDays(3) });
+      expect((await startChange(customer, first)).status).toBe(409);
+    });
+
+    it("keeps a discount without redeeming it again", async () => {
+      const customer = await makeCustomer(team, { walletAddress: buyer.address });
+      const [coupon] = await db
+        .insert(coupons)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          code: randomUUID().slice(0, 8).toUpperCase(),
+          type: "percent",
+          percentOff: 10,
+          duration: "forever",
+          firstTimeCustomerOnly: true,
+          redemptionCount: 1,
+        })
+        .returning();
+      const sub = await makeSub(customer, { appliedCouponId: coupon.id });
+      await makePayment(team, sub.productId, customer.id);
+      const { checkout } = await startChange(customer, sub);
+      expect(checkout!.amount).toBe(9_000_000n);
+      const answer = await signAndSend(checkout!, sub.nextChargeDate);
+      expect(answer.status).toBe(200);
+      expect((await read(answer.body.subscriptionId)).appliedCouponId).toBe(coupon.id);
+      const [after] = await db.select().from(coupons).where(eq(coupons.id, coupon.id));
+      expect(after.redemptionCount).toBe(1);
+    });
+
+    it("stores no checkout for a coin that cannot wait", async () => {
+      const { createChangeCheckout } = await import("@/lib/subscription-change");
+      const sub = await makeSub(await makeCustomer(team));
+      const currency = { networkKey: "base", tokenSymbol: "DAI" };
+      expect(await createChangeCheckout(sub, { currency })).toMatchObject({ code: "not_supported" });
+      const stored = await db
+        .select()
+        .from(checkoutSessions)
+        .where(eq(checkoutSessions.replacesSubscriptionId, sub.id));
+      expect(stored).toHaveLength(0);
+    });
+
+    it("lets a customer change only a few times a day", async () => {
+      const customer = await makeCustomer(team, { walletAddress: buyer.address });
+      const statuses = [];
+      for (let i = 0; i < 6; i++) {
+        const sub = await makeSub(customer);
+        const { checkout } = await startChange(customer, sub);
+        statuses.push((await signAndSend(checkout!, sub.nextChargeDate)).status);
+      }
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    });
+
     it("keeps a stranger's address off a customer that a public checkout names", async () => {
       const { createCheckoutSession } = await import("@/lib/checkout-sessions");
       const make = async (customerId: string | null, restartedFrom: string | null) => {
@@ -512,15 +610,43 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       expect((await read(sub.id)).lastChargeAttemptAt).toBeNull();
     });
 
-    it("tries a failed trial again", async () => {
-      const customer = await makeCustomer(team);
-      const sub = await makeSub(customer, {
+    const failedTrial = (customer: Customer, values: Partial<typeof subscriptions.$inferInsert> = {}) =>
+      makeSub(customer, {
         status: "trial_conversion_failed",
         onChainId: null,
         pendingPermitSignature: {
           permit: { deadline: Date.now() / 1000 + 86_400 },
         } as unknown as PendingPermitSignature,
+        ...values,
       });
+
+    it("does not try what cannot work", async () => {
+      const customer = await makeCustomer(team);
+      const pay = (sub: Sub) => act(customer, "pay-now", { subscriptionId: sub.id });
+
+      chain.node.balance = 1_000_000n;
+      expect((await pay(await failedTrial(customer))).body.error.code).toBe("insufficient_balance");
+      chain.node.balance = 10n ** 12n;
+      chain.node.allowance = 10n ** 12n;
+      const outdated = await failedTrial(customer, { trialConversionLastError: "intent_schema_outdated" });
+      expect((await pay(outdated)).status).toBe(409);
+      // Held, because its replacement is being paid.
+      const held = await failedTrial(customer, { chargeLeaseUntil: inDays(1) });
+      expect((await pay(held)).status).toBe(409);
+      expect((await read(held.id)).status).toBe("trial_conversion_failed");
+
+      const stuck = await makeSub(customer, { status: "past_due", nextChargeDate: inDays(-2) });
+      chain.subs.get(stuck.onChainId!)!.status = 2;
+      chain.node.version = "1";
+      expect((await pay(stuck)).body.error.code).toBe("approval_required");
+      chain.node.version = "2";
+      expect((await pay(stuck)).status).toBe(200);
+    });
+
+    it("tries a failed trial again", async () => {
+      const customer = await makeCustomer(team);
+      const sub = await failedTrial(customer);
+      chain.node.balance = 10n ** 12n;
       expect((await act(customer, "pay-now", { subscriptionId: sub.id })).status).toBe(200);
       expect((await read(sub.id)).status).toBe("trialing");
     });

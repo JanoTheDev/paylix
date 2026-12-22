@@ -8,7 +8,7 @@ import {
   type Subscription,
   subscriptions,
 } from "@paylix/db/schema";
-import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { cancelOnChain } from "./cancel-on-chain";
 import {
   type CheckoutFailure,
@@ -32,6 +32,8 @@ import { emitSubscriptionEvent } from "./subscription-events";
 const TTL_MS = 24 * 60 * 60 * 1000;
 /** Closer to the renewal than this, both could be charged. */
 const RENEWAL_GUARD_MS = 10 * 60 * 1000;
+/** After its signature has ended, a payment that was sent can still be in a block. */
+const SIGNATURE_MARGIN_MS = 60 * 1000;
 
 export interface PlannedChange {
   old: Subscription;
@@ -47,7 +49,8 @@ function plan(old: Subscription): ({ ok: true } & PlannedChange) | CheckoutFailu
   if (old.status === "paused") {
     return failure("invalid_status", "Resume the subscription before you change it.", 409);
   }
-  if (old.lastChargeTxHash || old.trialConversionSubmittedAt) {
+  // The stamp of the first charge stays on the row after it was taken.
+  if (old.lastChargeTxHash || (old.trialConversionSubmittedAt && !old.onChainId)) {
     return failure("invalid_state", "A payment is being taken right now. Try again in a few minutes.", 409);
   }
   if (old.status === "past_due" || old.status === "trial_conversion_failed") {
@@ -86,25 +89,27 @@ export async function createChangeCheckout(
   const planned = plan(old);
   if (!planned.ok) return planned;
   const productId = want.productId ?? old.productId;
+  const sameProduct = productId === old.productId;
+  // The same plan can be signed again after the shop has stopped selling it.
+  if (!sameProduct) {
+    const [product] = await db
+      .select({ isActive: products.isActive })
+      .from(products)
+      .where(and(eq(products.id, productId), eq(products.organizationId, old.organizationId)));
+    if (product && !product.isActive) return failure("product_inactive", "Product is inactive");
+  }
 
-  let currency = want.currency;
-  if (!currency) {
-    const [samePrice] = await db
-      .select({ id: productPrices.id })
-      .from(productPrices)
-      .where(
-        and(
-          eq(productPrices.productId, productId),
-          eq(productPrices.networkKey, old.networkKey),
-          eq(productPrices.tokenSymbol, old.tokenSymbol),
-          eq(productPrices.isActive, true),
-        ),
-      );
-    if (samePrice) currency = { networkKey: old.networkKey, tokenSymbol: old.tokenSymbol };
+  const currency = want.currency ?? (await findCurrency(old, productId, planned.startsAt !== null));
+  // Only such a signature can be kept until the paid period is over.
+  if (planned.startsAt && currency && !canWait(currency)) {
+    return failure(
+      "not_supported",
+      `A subscription in ${currency.tokenSymbol} cannot be changed while it runs. Cancel it at the end of the period and subscribe again.`,
+      409,
+    );
   }
   const [customer] = await db.select().from(customers).where(eq(customers.id, old.customerId));
-  const sameProduct = productId === old.productId;
-  const made = await createCheckoutSession({
+  return createCheckoutSession({
     organizationId: old.organizationId,
     livemode: old.livemode,
     productId,
@@ -120,17 +125,37 @@ export async function createChangeCheckout(
     cancelUrl: want.cancelUrl,
     replacesSubscriptionId: old.id,
   });
-  if (!made.ok || !planned.startsAt) return made;
-  const { networkKey, tokenSymbol } = made.session;
-  // Only such a signature can be kept until the paid period is over.
-  if (getToken(networkKey as NetworkKey, tokenSymbol as string).signatureScheme !== "eip2612") {
-    return failure(
-      "not_supported",
-      `A subscription in ${tokenSymbol} cannot be changed while it runs. Cancel it at the end of the period and subscribe again.`,
-      409,
-    );
+}
+
+interface Currency {
+  networkKey: string;
+  tokenSymbol: string;
+}
+
+function canWait({ networkKey, tokenSymbol }: Currency): boolean {
+  try {
+    return getToken(networkKey as NetworkKey, tokenSymbol).signatureScheme === "eip2612";
+  } catch {
+    return false;
   }
-  return made;
+}
+
+/** The coin they pay with now, or else one the plan has a price in. */
+async function findCurrency(
+  old: Subscription,
+  productId: string,
+  mustWait: boolean,
+): Promise<Currency | undefined> {
+  const prices = await db
+    .select({ networkKey: productPrices.networkKey, tokenSymbol: productPrices.tokenSymbol })
+    .from(productPrices)
+    .where(and(eq(productPrices.productId, productId), eq(productPrices.isActive, true)));
+  const same = prices.find(
+    (p) => p.networkKey === old.networkKey && p.tokenSymbol === old.tokenSymbol,
+  );
+  if (same || !mustWait) return same;
+  const onNetwork = prices.filter((p) => p.networkKey === old.networkKey);
+  return onNetwork.find(canWait) ?? onNetwork[0];
 }
 
 /** Plans the customer can move to: what the shop sells now, in a coin that can wait. */
@@ -162,6 +187,16 @@ export async function listOtherPlans(old: Subscription) {
     .orderBy(productPrices.amount)
     .limit(50);
   return rows.filter((row) => row.id !== old.productId);
+}
+
+/**
+ * The checkout as its coupon has to be counted: a discount the customer already
+ * has goes on, so it is not redeemed again and its limits do not matter.
+ */
+export function withoutKeptCoupon(session: CheckoutSession, change: PlannedChange): CheckoutSession {
+  return session.appliedCouponId === change.old.appliedCouponId
+    ? { ...session, appliedCouponId: null }
+    : session;
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -217,16 +252,23 @@ export async function finishChange(change: PlannedChange): Promise<void> {
  * new one is on its way: money that arrives in between must not pay both.
  * Null when a charge is running already.
  */
-export async function holdOldCharge(change: PlannedChange): Promise<Date | null> {
-  const until = new Date(Date.now() + RENEWAL_GUARD_MS);
+export async function holdOldCharge(
+  change: PlannedChange,
+  signedUntil: bigint,
+): Promise<Date | null> {
+  // For as long as the payment can land. `releaseRelay` ends it when it cannot any more.
+  const until = new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS);
   const held = await db
     .update(subscriptions)
     .set({ chargeLeaseUntil: until })
     .where(
       and(
         eq(subscriptions.id, change.old.id),
+        // A retry may have been paid since the change was planned.
+        inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
+        isNull(subscriptions.cancelRequestedAt),
         isNull(subscriptions.lastChargeTxHash),
-        isNull(subscriptions.trialConversionSubmittedAt),
+        or(isNotNull(subscriptions.onChainId), isNull(subscriptions.trialConversionSubmittedAt)),
         or(isNull(subscriptions.chargeLeaseUntil), lte(subscriptions.chargeLeaseUntil, new Date())),
       ),
     )

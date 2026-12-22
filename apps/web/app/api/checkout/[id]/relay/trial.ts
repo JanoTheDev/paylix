@@ -13,7 +13,7 @@ import { db } from "@/lib/db";
 import type { WebDeployment } from "@/lib/deployment";
 import { isDisposableEmail, normalizeEmail } from "@/lib/email-normalize";
 import { signPortalToken } from "@/lib/portal-tokens";
-import { type PlannedChange, takeOver } from "@/lib/subscription-change";
+import { type PlannedChange, takeOver, withoutKeptCoupon } from "@/lib/subscription-change";
 import { checkWalletActivity } from "@/lib/wallet-activity";
 import { baseUnitsPerCentFor, nativeUnitsToCentsSaturating } from "../../../_shared/token-scale";
 import type { Tx } from "../edit-session";
@@ -144,7 +144,8 @@ export async function startTrial(start: TrialStart) {
         }),
       })
       .returning();
-    await completeTrialSession(tx, session, start.lock, buyer, subscription.id);
+    const paid = change ? withoutKeptCoupon(session, change) : session;
+    await completeTrialSession(tx, paid, start.lock, buyer, subscription.id);
 
     const result = {
       subscriptionId: subscription.id,

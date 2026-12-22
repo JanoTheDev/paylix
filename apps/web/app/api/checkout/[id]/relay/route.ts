@@ -24,6 +24,7 @@ import {
   holdOldCharge,
   loadChange,
   releaseOldCharge,
+  withoutKeptCoupon,
 } from "@/lib/subscription-change";
 import { clientIpKey } from "../../../_shared/client-ip";
 import { readJsonBody } from "../../../_shared/http";
@@ -123,6 +124,7 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
       requireNotBlocked(session, input.buyer),
       checkTrialOnChain(terms, input, deployment),
     ]);
+    if (change) await limitChanges(change.old.customerId);
     const started = await startTrial({
       session,
       lock,
@@ -144,8 +146,9 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
     requireNotBlocked(session, input.buyer),
     terms.isSubscription ? requireNoSubscription(session, input.buyer) : null,
   ]);
+  if (change) await limitChanges(change.old.customerId);
   await requireGasAllowance(session);
-  const held = change && (await holdOldCharge(change));
+  const held = change && (await holdOldCharge(change, input.deadline));
   if (change && !held) {
     throw new RelayError(
       "invalid_state",
@@ -154,7 +157,8 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
     );
   }
   try {
-    return { txHash: await send(session, lock, input.buyer, terms, { data, gas }, deployment) };
+    const paid = change ? withoutKeptCoupon(session, change) : session;
+    return { txHash: await send(paid, lock, input.buyer, terms, { data, gas }, deployment) };
   } catch (err) {
     if (change && held) await releaseOldCharge(change, held);
     throw err;
@@ -310,6 +314,9 @@ async function requireGasAllowance(session: CheckoutSession): Promise<void> {
     DAY_MS,
   );
 }
+
+/** Every change costs the operator gas, and the shop's allowance is for its buyers. */
+const limitChanges = (customerId: string) => limit(`relay-change:${customerId}`, 5, DAY_MS);
 
 async function limit(key: string, max: number, windowMs = 60_000): Promise<void> {
   const { ok, retryAfterMs } = await checkRateLimitAsync(key, max, windowMs);

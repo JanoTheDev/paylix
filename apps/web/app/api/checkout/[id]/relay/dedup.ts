@@ -1,4 +1,4 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { customers, subscriptions } from "@paylix/db/schema";
 import { normalizeEmail } from "@/lib/email-normalize";
@@ -79,12 +79,13 @@ export async function checkExistingSubscription(args: {
           eq(subscriptions.status, "trialing"),
           eq(subscriptions.status, "active"),
           eq(subscriptions.status, "past_due"),
+          eq(subscriptions.status, "paused"),
           eq(subscriptions.status, "cancelled"),
           eq(subscriptions.status, "trial_conversion_failed"),
           eq(subscriptions.status, "expired"),
         )
       : // A past_due customer may buy again: it is how they fix it.
-        or(eq(subscriptions.status, "trialing"), eq(subscriptions.status, "active"));
+        inArray(subscriptions.status, ["trialing", "active", "paused"]);
 
   const existing = await reader
     .select({ id: subscriptions.id })
