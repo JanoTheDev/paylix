@@ -124,11 +124,15 @@ async function rescanRange(
   apply: boolean,
 ): Promise<void> {
   if (from > to) throw new Error("--from is after --to");
+  let found = 0;
   for (let start = from; start <= to; start += CHUNK) {
     const end = start + CHUNK - 1n > to ? to : start + CHUNK - 1n;
-    await applyEvents(await fetchEvents(client, deployment, start, end), apply);
+    const events = await fetchEvents(client, deployment, start, end);
+    found += events.length;
+    await applyEvents(events, apply);
   }
   if (apply) await closeGaps(deployment.networkKey, from, to);
+  console.log(`${found} event(s) in blocks ${from} to ${to}.`);
 }
 
 const USAGE = `Usage:
