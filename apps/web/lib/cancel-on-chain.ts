@@ -1,6 +1,13 @@
 import { emailOutbox, type Subscription, subscriptions } from "@paylix/db/schema";
 import { eq, sql } from "drizzle-orm";
-import type { Hex } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  type Hex,
+  parseAbi,
+  zeroAddress,
+} from "viem";
 import { type CheckoutFailure, failure } from "./checkout-sessions";
 import { ON_CHAIN_SUBSCRIPTION_STATUS, SUBSCRIPTION_MANAGER_ABI } from "./contracts";
 import { db } from "./db";
@@ -27,14 +34,45 @@ export function deploymentOf(sub: Subscription): WebDeployment | null {
   }
 }
 
+/** Whether a read failed because the contract does not have the function. */
+export function isMissingFunction(err: unknown): boolean {
+  return (
+    err instanceof BaseError &&
+    err.walk(
+      (e) =>
+        e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError,
+    ) !== null
+  );
+}
+
+const FLOW_ABI = parseAbi(["function FLOW_EIP2612() view returns (uint8)"]);
+
 export async function readOnChain(deployment: WebDeployment, onChainId: string) {
-  const [subscriber, merchant, token, amount, interval, next, , , , status] =
-    await createRelayerClient(deployment).readContract({
-      address: deployment.subscriptionManager,
-      abi: SUBSCRIPTION_MANAGER_ABI,
-      functionName: "subscriptions",
-      args: [BigInt(onChainId)],
-    });
+  const client = createRelayerClient(deployment);
+  const address = deployment.subscriptionManager;
+  const [[subscriber, merchant, token, amount, interval, next, , , , stored], isFirst] =
+    await Promise.all([
+      client.readContract({
+        address,
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "subscriptions",
+        args: [BigInt(onChainId)],
+      }),
+      client.readContract({ address, abi: FLOW_ABI, functionName: "FLOW_EIP2612" }).then(
+        () => false,
+        (err) => {
+          if (isMissingFunction(err)) return true;
+          throw err;
+        },
+      ),
+    ]);
+  // The first contracts counted without "none": active is 0 there.
+  const status =
+    subscriber === zeroAddress
+      ? ON_CHAIN_SUBSCRIPTION_STATUS.None
+      : isFirst
+        ? stored + 1
+        : stored;
   return {
     subscriber,
     merchant,

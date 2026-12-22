@@ -27,6 +27,8 @@ export async function startSubscriptionChain() {
     subs,
     /** What happens to the next cancels. */
     cancels: "land" as "land" | "revert" | "wait" | "limit",
+    /** One of the first contracts: no FLOW_EIP2612, and its states count from 0. */
+    first: false,
     /** Runs while a cancel is on its way. */
     meanwhile: null as null | (() => Promise<void>),
     /** Cancels that were sent. */
@@ -41,7 +43,7 @@ export async function startSubscriptionChain() {
     },
     reset() {
       node.reset();
-      Object.assign(chain, { cancels: "land", meanwhile: null, sent: 0 });
+      Object.assign(chain, { cancels: "land", first: false, meanwhile: null, sent: 0 });
     },
     close: () => {
       server.close();
@@ -65,6 +67,9 @@ export async function startSubscriptionChain() {
       const { data } = first as { data: Hex };
       if (data.startsWith(toFunctionSelector("function acceptedTokens(address)"))) {
         return { result: `0x${"1".padStart(64, "0")}` };
+      }
+      if (data.startsWith(toFunctionSelector("function FLOW_EIP2612()"))) {
+        return { result: chain.first ? "0x" : `0x${"1".padStart(64, "0")}` };
       }
       if (data.startsWith(toFunctionSelector("function getSubscriptionBackups(uint256)"))) {
         return {
@@ -92,7 +97,7 @@ export async function startSubscriptionChain() {
               ZERO32,
               ZERO32,
               0n,
-              sub?.status ?? 0,
+              sub ? sub.status - (chain.first ? 1 : 0) : 0,
               0n,
             ],
           }),

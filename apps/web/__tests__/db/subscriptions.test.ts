@@ -132,6 +132,14 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
       expect(mails).toHaveLength(1);
     });
 
+    it("also on one of the first contracts", async () => {
+      const sub = await makeSub();
+      chain.first = true;
+      expect((await act(sub.id, "cancel")).status).toBe(200);
+      expect(chain.subs.get(sub.onChainId!)!.status).toBe(3);
+      expect((await read(sub.id)).status).toBe("cancelled");
+    });
+
     it.each(["paused", "past_due"] as const)("also when it is %s", async (status) => {
       const sub = await makeSub({ status });
       expect((await act(sub.id, "cancel-gasless")).status).toBe(200);

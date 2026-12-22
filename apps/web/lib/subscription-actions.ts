@@ -2,7 +2,13 @@ import { payments, type Subscription, subscriptions } from "@paylix/db/schema";
 import { and, eq, type SQL } from "drizzle-orm";
 import { isUuid } from "@/app/api/_shared/pagination";
 import { recordAudit } from "./audit";
-import { cancelOnChain, deploymentOf, holdQuietly, readOnChain } from "./cancel-on-chain";
+import {
+  cancelOnChain,
+  deploymentOf,
+  holdQuietly,
+  isMissingFunction,
+  readOnChain,
+} from "./cancel-on-chain";
 import { type CheckoutFailure, failure } from "./checkout-sessions";
 import {
   ERC20_ABI,
@@ -16,7 +22,7 @@ import { createRelayerClient, safeMessage } from "./relayer";
 import { emitSubscriptionEvent } from "./subscription-events";
 import { PERMIT2_ADDRESS } from "./typed-data";
 import { getToken, type NetworkKey, resolveTokenAddress } from "@paylix/config/networks";
-import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, type Hex, parseAbi } from "viem";
+import { type Hex, parseAbi } from "viem";
 
 /**
  * Everything a merchant or a customer can do to a running subscription. The
@@ -591,13 +597,7 @@ async function isFirstVersion(
     const abi = parseAbi(["function version() view returns (string)"]);
     return (await client.readContract({ address, abi, functionName: "version" })) === "1";
   } catch (err) {
-    const missing =
-      err instanceof BaseError &&
-      err.walk(
-        (e) =>
-          e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError,
-      );
-    if (missing) return true;
+    if (isMissingFunction(err)) return true;
     throw err;
   }
 }
