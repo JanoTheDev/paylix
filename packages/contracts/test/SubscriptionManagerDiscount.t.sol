@@ -183,7 +183,8 @@ contract SubscriptionManagerDiscountTest is Test {
     /// Split like the contract's own `_hashDiscountIntent` — every field is a
     /// value type, so two encodes concatenated are byte-identical to one.
     function _discountStructHash(
-        SubscriptionManager.CreateSubPermitDiscountParams memory p
+        SubscriptionManager.CreateSubPermitDiscountParams memory p,
+        uint256 nonce
     ) internal view returns (bytes32) {
         return keccak256(
             bytes.concat(
@@ -203,7 +204,7 @@ contract SubscriptionManagerDiscountTest is Test {
                     p.discountCycles,
                     p.maxFeeBps,
                     subs.FLOW_EIP2612(),
-                    subs.getIntentNonce(buyer),
+                    nonce,
                     p.deadline
                 )
             )
@@ -213,11 +214,12 @@ contract SubscriptionManagerDiscountTest is Test {
     function _signIntent(
         SubscriptionManager.CreateSubPermitDiscountParams memory p
     ) internal view returns (bytes memory) {
-        bytes32 structHash = _discountStructHash(p);
+        uint256 nonce = vm.randomUint();
+        bytes32 structHash = _discountStructHash(p, nonce);
         bytes32 digest = keccak256(
             abi.encodePacked("\x19\x01", subs.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPrivateKey, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 }

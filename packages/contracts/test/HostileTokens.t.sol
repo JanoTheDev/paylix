@@ -170,6 +170,7 @@ contract HostileTokensTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             abi.encode(
                 PAYMENT_INTENT_TYPEHASH,
@@ -181,13 +182,13 @@ contract HostileTokensTest is Test {
                 bytes32("c"),
                 MAX_FEE_BPS,
                 vault.FLOW_PERMIT2(),
-                vault.getIntentNonce(buyer),
+                nonce,
                 deadline
             )
         );
         bytes32 digest =
             keccak256(abi.encodePacked("\x19\x01", vault.domainSeparator(), structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPk, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 }

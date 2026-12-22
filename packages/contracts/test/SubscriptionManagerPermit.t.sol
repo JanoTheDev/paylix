@@ -60,7 +60,7 @@ contract SubscriptionManagerPermitTest is Test {
         uint256 fee = (AMOUNT * 50) / 10000;
         assertEq(usdc.balanceOf(merchant), AMOUNT - fee);
         assertEq(usdc.balanceOf(platformWallet), fee);
-        assertEq(subs.getIntentNonce(buyer), 1);
+        assertTrue(subs.intentNonceUsed(buyer, _nonceOf(intentSig)));
     }
 
     function test_enables_recurring_charges() public {
@@ -208,12 +208,10 @@ contract SubscriptionManagerPermitTest is Test {
         vm.prank(relayer);
         subs.createSubscriptionWithPermit(p, intentSig);
 
-        // Rebuild the permit with a fresh token-nonce (so permit step doesn't
-        // mask the intent check), reuse the same intent signature — nonce has
-        // already been incremented so recovery fails.
+        // The permit is fresh, only the intent is used a second time.
         SubscriptionManager.CreateSubPermitParams memory p2 = _signPermitOnly(p, buyerPrivateKey);
         vm.prank(relayer);
-        vm.expectRevert("Invalid intent signature");
+        vm.expectRevert("Intent nonce used");
         subs.createSubscriptionWithPermit(p2, intentSig);
     }
 
@@ -228,7 +226,46 @@ contract SubscriptionManagerPermitTest is Test {
         subs.createSubscriptionWithPermit(p, intentSig);
     }
 
+    /// A trial: the intent is signed now and settled weeks later. Meanwhile the
+    /// buyer starts another subscription with the same token. The trial's permit
+    /// was submitted when the trial began, so its allowance is waiting.
+    function test_trial_intent_survives_another_subscription() public {
+        (SubscriptionManager.CreateSubPermitParams memory trial, bytes memory trialSig) =
+            _buildCall(merchant, AMOUNT, MONTHLY, AMOUNT * 1000, block.timestamp + 26 days);
+        usdc.permit(
+            buyer, address(subs), trial.permitValue, trial.deadline, trial.v, trial.r, trial.s
+        );
+
+        vm.warp(block.timestamp + 3 days);
+        (SubscriptionManager.CreateSubPermitParams memory other, bytes memory otherSig) =
+            _buildCall(merchant, AMOUNT * 2, MONTHLY, AMOUNT * 2000, block.timestamp + 1 hours);
+        vm.prank(relayer);
+        subs.createSubscriptionWithPermit(other, otherSig);
+
+        vm.warp(block.timestamp + 11 days);
+        uint256 before = usdc.balanceOf(buyer);
+        vm.prank(relayer);
+        uint256 subId = subs.createSubscriptionWithPermit(trial, trialSig);
+
+        assertEq(usdc.balanceOf(buyer), before - AMOUNT);
+        vm.warp(block.timestamp + MONTHLY);
+        vm.prank(relayer);
+        subs.chargeSubscription(subId);
+        assertEq(usdc.balanceOf(buyer), before - 2 * AMOUNT, "renews as well");
+    }
+
+    function test_version() public view {
+        assertEq(subs.version(), "2");
+    }
+
     // ----- Helpers -----
+
+    /// The nonce sits behind the 65-byte signature.
+    function _nonceOf(bytes memory intentSig) internal pure returns (uint256 nonce) {
+        assembly {
+            nonce := mload(add(intentSig, 97))
+        }
+    }
 
     function _buildCall(
         address merchant_,
@@ -295,27 +332,34 @@ contract SubscriptionManagerPermitTest is Test {
         SubscriptionManager.CreateSubPermitParams memory p,
         uint256 signerKey
     ) internal view returns (bytes memory) {
+        uint256 nonce = vm.randomUint();
+        // Two encodes, or the stack is too deep. Every field is one word, so the
+        // bytes are the same as from a single encode.
         bytes32 structHash = keccak256(
-            abi.encode(
-                SUBSCRIPTION_INTENT_TYPEHASH,
-                p.buyer,
-                p.token,
-                p.merchant,
-                p.amount,
-                p.interval,
-                p.productId,
-                p.customerId,
-                p.permitValue,
-                p.maxFeeBps,
-                subs.FLOW_EIP2612(),
-                subs.getIntentNonce(buyer),
-                p.deadline
+            bytes.concat(
+                abi.encode(
+                    SUBSCRIPTION_INTENT_TYPEHASH,
+                    p.buyer,
+                    p.token,
+                    p.merchant,
+                    p.amount,
+                    p.interval,
+                    p.productId
+                ),
+                abi.encode(
+                    p.customerId,
+                    p.permitValue,
+                    p.maxFeeBps,
+                    subs.FLOW_EIP2612(),
+                    nonce,
+                    p.deadline
+                )
             )
         );
         bytes32 digest = keccak256(
             abi.encodePacked("\x19\x01", subs.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 }

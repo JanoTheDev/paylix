@@ -95,6 +95,7 @@ contract PaymentVaultDaiPermitTest is Test {
         bytes32 typeHash = keccak256(
             "PaymentIntent(address buyer,address token,address merchant,uint256 amount,bytes32 productId,bytes32 customerId,uint256 maxFeeBps,uint8 flow,uint256 nonce,uint256 deadline)"
         );
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             abi.encode(
                 typeHash,
@@ -106,13 +107,13 @@ contract PaymentVaultDaiPermitTest is Test {
                 customerId,
                 MAX_FEE_BPS,
                 vault.FLOW_DAI_PERMIT(),
-                uint256(0),
+                nonce,
                 deadline
             )
         );
         bytes32 digest = keccak256(abi.encodePacked("\x19\x01", vault.domainSeparator(), structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPk, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 
     function _payment(uint256 amount, uint256 deadline, bytes memory intent)

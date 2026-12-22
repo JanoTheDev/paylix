@@ -155,6 +155,7 @@ contract PaymentVaultPauseTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             abi.encode(
                 PAYMENT_INTENT_TYPEHASH,
@@ -166,7 +167,7 @@ contract PaymentVaultPauseTest is Test {
                 customerId,
                 MAX_FEE_BPS,
                 vault.FLOW_EIP2612(),
-                vault.getIntentNonce(buyer),
+                nonce,
                 deadline
             )
         );
@@ -174,6 +175,6 @@ contract PaymentVaultPauseTest is Test {
             abi.encodePacked("\x19\x01", vault.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPrivateKey, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 }

@@ -34,18 +34,15 @@ contract PaymentVaultMainnetForkTest is Test {
     // Circle's native USDC on Base mainnet
     address constant USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
 
-    // A whale address with plenty of USDC on mainnet. Coinbase hot wallet —
-    // holds billions in USDC. If this goes cold in the future, pick another
-    // from https://basescan.org/token/0x833589fCD6eDb6E08f4c7C32D4f71b54bDA02913#balances
-    address constant USDC_WHALE = 0xF977814e90dA44bFA03b6295A0616a897441aceC;
-
     PaymentVault public vault;
     address public platformWallet = makeAddr("platform");
     address public merchant = makeAddr("merchant");
     address public relayer = makeAddr("relayer");
     address public owner = makeAddr("owner");
 
-    uint256 public buyerPrivateKey = 0xCAFE;
+    // Not a short, well-known key: those accounts have delegated code on mainnet,
+    // and USDC then asks that code instead of checking the signature.
+    uint256 public buyerPrivateKey = uint256(keccak256("paylix fork test buyer"));
     address public buyer = vm.addr(buyerPrivateKey);
 
     bytes32 public productId = keccak256("prod_fork");
@@ -72,9 +69,8 @@ contract PaymentVaultMainnetForkTest is Test {
         vault.setRelayer(relayer);
         vm.stopPrank();
 
-        // Fund the buyer with real USDC from the whale
-        vm.prank(USDC_WHALE);
-        IUSDC(USDC).transfer(buyer, 1000e6);
+        // Give the buyer real USDC.
+        deal(USDC, buyer, 1000e6);
     }
 
     function test_fork_USDC_version_is_2() public view {
@@ -132,6 +128,7 @@ contract PaymentVaultMainnetForkTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             abi.encode(
                 PAYMENT_INTENT_TYPEHASH,
@@ -143,7 +140,7 @@ contract PaymentVaultMainnetForkTest is Test {
                 customerId,
                 MAX_FEE_BPS,
                 vault.FLOW_EIP2612(),
-                vault.getIntentNonce(buyer),
+                nonce,
                 deadline
             )
         );
@@ -151,7 +148,7 @@ contract PaymentVaultMainnetForkTest is Test {
             abi.encodePacked("\x19\x01", vault.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPrivateKey, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 
     function test_fork_createPaymentWithPermit_against_real_USDC() public {

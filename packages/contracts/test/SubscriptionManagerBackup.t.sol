@@ -433,27 +433,54 @@ contract SubscriptionManagerBackupTest is Test {
     function test_adding_a_backup_does_not_void_a_pending_subscription_intent() public {
         uint256 subId = _createSub();
 
-        // Buyer signs a second subscription intent (a checkout tab left open).
-        uint256 nonceBefore = subs.getIntentNonce(buyer);
+        // A checkout tab left open: signed now, settled after the backup is added.
+        (SubscriptionManager.CreateSubPermitParams memory p, bytes memory pending) = _buildSub();
 
         _addBackup(subId, backup, backupPrivateKey, AMOUNT * 1000, BACKUP_CAP);
-
-        assertEq(subs.getIntentNonce(buyer), nonceBefore, "checkout intent nonce untouched");
         assertEq(subs.getBackupAuthNonce(buyer), 1, "auth consumed its own counter");
+        assertEq(subs.getBackupConsentNonce(backup), 1, "consent consumed its own counter");
 
-        // ...and that pending intent still settles.
-        uint256 secondSub = _createSub();
-        assertEq(secondSub, subId + 1);
+        vm.prank(relayer);
+        assertEq(subs.createSubscriptionWithPermit(p, pending), subId + 1);
     }
 
-    function test_backup_consent_does_not_burn_the_backup_wallets_intent_nonce() public {
+    // ----- Past due -----
+
+    /// A second wallet is one way out of a failed payment, so it can be added
+    /// while the subscription is past due.
+    function test_backup_added_while_past_due_pays_the_open_cycle() public {
         uint256 subId = _createSub();
-        uint256 backupIntentNonce = subs.getIntentNonce(backup);
+        uint256 buyerBal = usdc.balanceOf(buyer);
+        vm.prank(buyer);
+        usdc.transfer(address(0xdead), buyerBal);
+        vm.warp(block.timestamp + MONTHLY);
+        vm.prank(relayer);
+        subs.chargeSubscription(subId);
 
         _addBackup(subId, backup, backupPrivateKey, AMOUNT * 1000, BACKUP_CAP);
+        uint256 backupBefore = usdc.balanceOf(backup);
+        vm.prank(relayer);
+        subs.chargeSubscription(subId);
 
-        assertEq(subs.getIntentNonce(backup), backupIntentNonce);
-        assertEq(subs.getBackupConsentNonce(backup), 1);
+        assertEq(usdc.balanceOf(backup), backupBefore - AMOUNT);
+        (, , , , , , , , , SubscriptionManager.Status st, ) = subs.subscriptions(subId);
+        assertEq(uint256(st), uint256(SubscriptionManager.Status.Active));
+    }
+
+    function test_add_reverts_on_cancelled_subscription() public {
+        uint256 subId = _createSub();
+        vm.prank(buyer);
+        subs.cancelSubscription(subId);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory authSig = _signBackupAuth(subId, backup, buyer, buyerPrivateKey, deadline);
+        bytes memory consent =
+            _signBackupConsent(subId, buyer, backup, backupPrivateKey, BACKUP_CAP, deadline);
+        SubscriptionManager.BackupPayerParams memory p =
+            _buildBackupParams(subId, backup, backupPrivateKey, AMOUNT * 1000, BACKUP_CAP, deadline);
+        vm.prank(relayer);
+        vm.expectRevert("Not active");
+        subs.addSubscriptionBackupPayer(p, authSig, consent);
     }
 
     // ----- Wallet migration clears consent -----
@@ -578,8 +605,20 @@ contract SubscriptionManagerBackupTest is Test {
     // ----- Helpers -----
 
     function _createSub() internal returns (uint256) {
+        // Build the signature BEFORE the prank — vm.prank applies to the next
+        // call, and the signing helper makes view calls of its own.
+        (SubscriptionManager.CreateSubPermitParams memory p, bytes memory intentSig) = _buildSub();
+        vm.prank(relayer);
+        return subs.createSubscriptionWithPermit(p, intentSig);
+    }
+
+    function _buildSub()
+        internal
+        view
+        returns (SubscriptionManager.CreateSubPermitParams memory p, bytes memory intentSig)
+    {
         uint256 deadline = block.timestamp + 1 hours;
-        SubscriptionManager.CreateSubPermitParams memory p = SubscriptionManager.CreateSubPermitParams({
+        p = SubscriptionManager.CreateSubPermitParams({
             token: address(usdc),
             buyer: buyer,
             merchant: merchant,
@@ -614,11 +653,7 @@ contract SubscriptionManagerBackupTest is Test {
         );
         (p.v, p.r, p.s) = vm.sign(buyerPrivateKey, permitDigest);
 
-        // Build the signature BEFORE the prank — vm.prank applies to the next
-        // call, and the signing helper makes view calls of its own.
-        bytes memory intentSig = _signSubIntent(p);
-        vm.prank(relayer);
-        return subs.createSubscriptionWithPermit(p, intentSig);
+        intentSig = _signSubIntent(p);
     }
 
     function _signSubIntent(SubscriptionManager.CreateSubPermitParams memory p)
@@ -626,28 +661,35 @@ contract SubscriptionManagerBackupTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
+        // Two encodes, or the stack is too deep. Every field is one word, so the
+        // bytes are the same as from a single encode.
         bytes32 structHash = keccak256(
-            abi.encode(
-                SUBSCRIPTION_INTENT_TYPEHASH,
-                p.buyer,
-                p.token,
-                p.merchant,
-                p.amount,
-                p.interval,
-                p.productId,
-                p.customerId,
-                p.permitValue,
-                p.maxFeeBps,
-                subs.FLOW_EIP2612(),
-                subs.getIntentNonce(buyer),
-                p.deadline
+            bytes.concat(
+                abi.encode(
+                    SUBSCRIPTION_INTENT_TYPEHASH,
+                    p.buyer,
+                    p.token,
+                    p.merchant,
+                    p.amount,
+                    p.interval,
+                    p.productId
+                ),
+                abi.encode(
+                    p.customerId,
+                    p.permitValue,
+                    p.maxFeeBps,
+                    subs.FLOW_EIP2612(),
+                    nonce,
+                    p.deadline
+                )
             )
         );
         bytes32 digest = keccak256(
             abi.encodePacked("\x19\x01", subs.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPrivateKey, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 
     function _addBackup(
@@ -708,7 +750,7 @@ contract SubscriptionManagerBackupTest is Test {
         });
     }
 
-    /// @dev The BackupPayerAuth nonce is the *subscriber's* intent nonce.
+    /// @dev The BackupPayerAuth nonce is the *subscriber's* own counter.
     /// `signerKey` is separate so tests can sign with the wrong key.
     function _signBackupAuth(
         uint256 subId,

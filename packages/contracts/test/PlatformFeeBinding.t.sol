@@ -215,6 +215,7 @@ contract PlatformFeeBindingTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             abi.encode(
                 PAYMENT_INTENT_TYPEHASH,
@@ -226,7 +227,7 @@ contract PlatformFeeBindingTest is Test {
                 d.customerId,
                 d.maxFeeBps,
                 vault.FLOW_EIP2612(),
-                vault.getIntentNonce(buyer),
+                nonce,
                 d.deadline
             )
         );
@@ -234,7 +235,7 @@ contract PlatformFeeBindingTest is Test {
             abi.encodePacked("\x19\x01", vault.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPk, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 
     function _subParams(uint256 maxFeeBps, uint256 deadline)
@@ -277,28 +278,35 @@ contract PlatformFeeBindingTest is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
+        // Two encodes, or the stack is too deep. Every field is one word, so the
+        // bytes are the same as from a single encode.
         bytes32 structHash = keccak256(
-            abi.encode(
-                SUBSCRIPTION_INTENT_TYPEHASH,
-                p.buyer,
-                p.token,
-                p.merchant,
-                p.amount,
-                p.interval,
-                p.productId,
-                p.customerId,
-                p.permitValue,
-                p.maxFeeBps,
-                subs.FLOW_EIP2612(),
-                subs.getIntentNonce(buyer),
-                p.deadline
+            bytes.concat(
+                abi.encode(
+                    SUBSCRIPTION_INTENT_TYPEHASH,
+                    p.buyer,
+                    p.token,
+                    p.merchant,
+                    p.amount,
+                    p.interval,
+                    p.productId
+                ),
+                abi.encode(
+                    p.customerId,
+                    p.permitValue,
+                    p.maxFeeBps,
+                    subs.FLOW_EIP2612(),
+                    nonce,
+                    p.deadline
+                )
             )
         );
         bytes32 digest = keccak256(
             abi.encodePacked("\x19\x01", subs.domainSeparator(), structHash)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(buyerPk, digest);
-        return abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v, nonce);
     }
 
     function _createSubWithPermit(uint256 maxFeeBps) internal returns (uint256) {
