@@ -11,7 +11,8 @@
     "./webhook-outbox": "./src/webhook-outbox.ts",
     "./url-safety": "./src/url-safety.ts",
     "./relayer-queue": "./src/relayer-queue.ts",
-    "./relay-state": "./src/relay-state.ts"
+    "./relay-state": "./src/relay-state.ts",
+    "./payment-request-link": "./src/payment-request-link.ts"
   },
   "scripts": {
     "lint": "biome lint .",

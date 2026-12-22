@@ -37,6 +37,8 @@ export async function runCheckoutRecoveryTick(): Promise<{ scanned: number }> {
     eq(checkoutSessions.status, "abandoned"),
     isNotNull(checkoutSessions.buyerEmail),
     isNull(checkoutSessions.recoveryEmailSentAt),
+    // A bill has reminders of its own, which the merchant can switch off.
+    isNull(checkoutSessions.paymentRequestId),
     // Not somebody who closed the tab a moment ago, and not last month's.
     lte(checkoutSessions.viewedAt, ago(1)),
     gt(checkoutSessions.viewedAt, ago(RECOVERY_HOURS)),
@@ -122,6 +124,7 @@ async function expireSessions(): Promise<void> {
             or(
               isNull(checkoutSessions.buyerEmail),
               isNotNull(checkoutSessions.recoveryEmailSentAt),
+              isNotNull(checkoutSessions.paymentRequestId),
               isNull(checkoutSessions.viewedAt),
               lte(checkoutSessions.viewedAt, ago(RECOVERY_HOURS)),
             ),
