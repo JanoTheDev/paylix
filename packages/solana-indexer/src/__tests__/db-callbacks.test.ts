@@ -318,32 +318,17 @@ describe("makeSolanaDbCallbacks().recordPayment", () => {
     expect(insertCalls.find((c) => c.table === "payments")).toBeUndefined();
   });
 
-  it("dispatches payment.confirmed to a matching webhook", async () => {
+  it("writes payment.confirmed for the team's webhook", async () => {
     queueSelect("checkoutSessions", [matchingSession()]);
     queueInsert("payments", [{ id: PAYMENT_UUID }]);
-    queueSelect("webhooks", [
-      {
-        id: "wh_1",
-        // Literal public IP so the URL guard needs no DNS in tests.
-        url: "https://93.184.216.34/paylix",
-        secret: "shh",
-        events: ["payment.confirmed"],
-        isActive: true,
-        livemode: false,
-      },
-    ]);
-    queueInsert("webhookDeliveries", [{ id: "del_1" }]);
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }) as unknown as Response);
-    vi.stubGlobal("fetch", fetchMock);
+    queueSelect("webhooks", [{ id: "wh_1" }]);
 
     const callbacks = makeSolanaDbCallbacks({ db: mockDb as never, networkKey: "solana" });
     await callbacks.recordPayment(basePaymentEvent);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://93.184.216.34/paylix");
-    expect((init.headers as Record<string, string>)["x-paylix-signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
-    vi.unstubAllGlobals();
+    expect(insertCalls.find((c) => c.table === "webhookDeliveries")?.values).toMatchObject([
+      { webhookId: "wh_1", event: "payment.confirmed", payload: { event: "payment.confirmed" } },
+    ]);
   });
 });
 
