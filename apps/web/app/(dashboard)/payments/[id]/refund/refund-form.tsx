@@ -12,7 +12,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-message";
 import { formatAmount, formatDate, formatDateTime } from "@/lib/format";
+import type { RefundState } from "./state/route";
 import {
+  hasChanged,
   keyOf,
   readAnswer,
   readCents,
@@ -55,16 +57,18 @@ const RefundWallet = dynamic(() => import("./refund-wallet"), {
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Whether this payment has a refund with that transaction. False when nobody can tell. */
-async function isRecorded(paymentId: string, txHash: string): Promise<boolean> {
+/** What the server knows now. NULL when it cannot be asked. */
+async function readState(paymentId: string): Promise<RefundState | null> {
   try {
-    const res = await fetch(`/api/payments/${paymentId}/detail`, { cache: "no-store" });
-    const body: { refunds?: { txHash: string }[] } = await res.json();
-    return body.refunds?.some((row) => row.txHash === txHash.toLowerCase()) ?? false;
+    const res = await fetch(`/payments/${paymentId}/refund/state`, { cache: "no-store" });
+    return res.ok ? await res.json() : null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+const has = (state: RefundState | null, txHash: string) =>
+  state?.recorded.includes(txHash.toLowerCase()) ?? false;
 
 export function RefundForm({
   payment,
@@ -86,6 +90,8 @@ export function RefundForm({
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  /** The request a refund was sent for, when somebody has closed it since. */
+  const [closedRequest, setClosedRequest] = useState<string | null>(null);
   const busy = useRef(false);
   const here = useRef(true);
   const requestId = request?.id ?? null;
@@ -99,12 +105,18 @@ export function RefundForm({
       setAmount((found.cents / 100).toFixed(2));
       setReason(found.reason);
     }
-    // Recorded, but the answer never arrived.
-    if (found?.txHash && !(requestId && found.requestId === requestId)) {
-      void isRecorded(payment.id, found.txHash).then((recorded) => {
-        if (!recorded || readSentRefund(payment.id)?.txHash !== found.txHash) return;
-        saveSentRefund(payment.id, null);
-        if (here.current) setSent(null);
+    if (found && !(requestId && found.requestId === requestId)) {
+      void readState(payment.id).then((state) => {
+        if (!state || readSentRefund(payment.id)?.at !== found.at) return;
+        // Recorded, but the answer never arrived.
+        if (found.txHash && has(state, found.txHash)) {
+          saveSentRefund(payment.id, null);
+          if (here.current) setSent(null);
+        } else if (found.requestId && !state.openRequests.includes(found.requestId)) {
+          if (!here.current) return;
+          setClosedRequest(found.requestId);
+          if (!requestId) setAmount((found.cents / 100).toFixed(2));
+        }
       });
     }
     const follow = (event: StorageEvent) => {
@@ -119,7 +131,9 @@ export function RefundForm({
 
   const cents = request ? request.amount : readCents(amount, left);
   /** What was sent belongs to another request, or to the payment itself. */
-  const otherJob = sent !== null && (sent.requestId ?? null) !== requestId;
+  const closed = sent?.requestId != null && sent.requestId === closedRequest;
+  const sentFor = closed ? null : (sent?.requestId ?? null);
+  const otherJob = sent !== null && sentFor !== requestId;
   /** What the browser knew before this try, to go back to when the wallet refuses. */
   const before = useRef<SentRefund | null>(null);
   const back = request ? "/refund-requests" : "/payments";
@@ -154,7 +168,7 @@ export function RefundForm({
           ok: res.ok,
           code,
           forRequest: request !== null,
-          recorded: !res.ok && (await isRecorded(payment.id, txHash)),
+          recorded: !res.ok && has(await readState(payment.id), txHash),
         });
         // An old transaction entered by mistake says nothing about the one sent last.
         const isLast = readSentRefund(payment.id)?.txHash?.toLowerCase() === txHash.toLowerCase();
@@ -262,7 +276,12 @@ export function RefundForm({
           <Alert>
             <AlertDescription>
               A refund of {formatAmount(sent.cents)}{" "}
-              {sent.requestId ? "for a request of the customer" : "without a request"} was started
+              {closed
+                ? "for a request that is closed now"
+                : sent.requestId
+                  ? "for a request of the customer"
+                  : "without a request"}{" "}
+              was started
               here on {formatDateTime(sent.at)}
               {sent.txHash && (
                 <>
@@ -275,7 +294,7 @@ export function RefundForm({
           </Alert>
           <Button asChild>
             <Link
-              href={`/payments/${payment.id}/refund${sent.requestId ? `?request=${sent.requestId}` : ""}`}
+              href={`/payments/${payment.id}/refund${sentFor ? `?request=${sentFor}` : ""}`}
             >
               Go to that refund
             </Link>
@@ -289,6 +308,7 @@ export function RefundForm({
               You sent {formatAmount(sent.cents)} on {formatDateTime(sent.at)} (
               <HashText hash={sent.txHash} networkKey={payment.networkKey} />
               ). It is not recorded yet. Do not send it again.
+              {closed && " The request it was for is closed, so it is recorded without one."}
             </AlertDescription>
           </Alert>
           <Button
@@ -360,13 +380,34 @@ export function RefundForm({
               cents={cents}
               recording={recording}
               onError={setError}
-              onStart={() => {
+              onStart={async () => {
                 if (cents === null) return "Enter an amount.";
+                const others =
+                  "Another tab has sent or started a refund of this payment. Nothing was sent here.";
+                // First the browser, then the server: another tab forgets its
+                // refund only once the server has it, so one of the two knows.
+                if (hasChanged(payment.id, sent)) {
+                  setSent(readSentRefund(payment.id));
+                  return others;
+                }
+                // shortcut: two people pressing within the same seconds still both
+                // send, reserve the refund on the server when teams run into that.
+                const state = await readState(payment.id);
+                if (!state) {
+                  return "Paylix could not check what was refunded already. Nothing was sent. Please try again.";
+                }
+                if (requestId && !state.openRequests.includes(requestId)) {
+                  return "This request is no longer open. Somebody approved or declined it. Nothing was sent.";
+                }
+                if (state.refundedCents !== payment.refundedCents) {
+                  router.refresh();
+                  return "This payment was refunded in the meantime. Nothing was sent. Check the amounts before you go on.";
+                }
                 const next = { cents, reason, txHash: null, at: new Date().toISOString(), requestId };
                 const started = startRefund(payment.id, sent, next);
                 if (started === "changed") {
                   setSent(readSentRefund(payment.id));
-                  return "Another tab has sent or started a refund of this payment. Nothing was sent here.";
+                  return others;
                 }
                 if (started === "not_kept") {
                   return "This browser does not let the page remember a sent refund. Allow site data, or send it another way and enter the transaction.";

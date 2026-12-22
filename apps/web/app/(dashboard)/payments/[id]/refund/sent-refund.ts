@@ -37,6 +37,12 @@ export function saveSentRefund(paymentId: string, refund: SentRefund | null): bo
   }
 }
 
+/** Has another tab sent or started a refund since `shown` was put on this page? */
+export function hasChanged(paymentId: string, shown: SentRefund | null): boolean {
+  const now = readSentRefund(paymentId);
+  return Boolean(now?.txHash) || now?.at !== shown?.at;
+}
+
 /**
  * Writes down a refund right before the wallet opens. `shown` is what the page
  * told the merchant about an earlier one: when another tab has changed that
@@ -47,8 +53,7 @@ export function startRefund(
   shown: SentRefund | null,
   next: SentRefund,
 ): "started" | "changed" | "not_kept" {
-  const now = readSentRefund(paymentId);
-  if (now?.txHash || now?.at !== shown?.at) return "changed";
+  if (hasChanged(paymentId, shown)) return "changed";
   return saveSentRefund(paymentId, next) ? "started" : "not_kept";
 }
 

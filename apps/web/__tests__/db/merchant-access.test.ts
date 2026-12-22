@@ -1,6 +1,8 @@
 // First: it sets the database address before anything opens a connection.
 import {
+  call,
   db,
+  hex,
   makeCustomer,
   makeMember,
   makePayment,
@@ -9,7 +11,7 @@ import {
   signIn,
   TEST_DB,
 } from "./setup";
-import { invoices, refundRequests, webhooks } from "@paylix/db/schema";
+import { invoices, refundRequests, refunds, webhooks } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +27,7 @@ import CustomerPage from "@/app/(dashboard)/customers/[id]/page";
 import InvoicePage from "@/app/(dashboard)/invoices/[id]/page";
 import RefundPage from "@/app/(dashboard)/payments/[id]/refund/page";
 import EditProductPage from "@/app/(dashboard)/products/[id]/edit/page";
+import { GET as refundState } from "@/app/(dashboard)/payments/[id]/refund/state/route";
 import WebhookPage from "@/app/(dashboard)/webhooks/[id]/page";
 
 type Open = (id: string) => Promise<unknown>;
@@ -112,6 +115,31 @@ describe.skipIf(!TEST_DB)("the pages of one thing", () => {
     for (const [name, open, id] of pages) {
       await expect(open(id), `${name} for a visitor`).rejects.toThrow(/NEXT_REDIRECT/);
     }
+  });
+
+  it("tell an open refund page how the payment stands now", async () => {
+    const ask = async () => {
+      const res = await call(refundState, { params: { id: paymentId } });
+      return res.status === 200 ? res.json() : res.status;
+    };
+    signIn({ userId: owner, organizationId: teamId });
+    expect(await ask()).toEqual({ refundedCents: 0, recorded: [], openRequests: [requestId] });
+    const txHash = hex(32);
+    await db.insert(refunds).values({
+      paymentId,
+      organizationId: teamId,
+      livemode: false,
+      amount: 100,
+      txHash,
+      networkKey: "base-sepolia",
+      status: "confirmed",
+    });
+    expect((await ask()).recorded).toEqual([txHash]);
+    const other = await makeTeam();
+    signIn({ userId: await makeMember(other.id, "owner"), organizationId: other.id });
+    expect(await ask()).toBe(404);
+    signIn(null);
+    expect(await ask()).toBe(401);
   });
 
   const refund = async (query: Record<string, string> = {}) =>

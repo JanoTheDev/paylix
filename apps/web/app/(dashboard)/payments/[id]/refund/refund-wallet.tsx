@@ -20,7 +20,7 @@ interface Props {
   recording: boolean;
   onError: (message: string | null) => void;
   /** Right before the wallet opens. Gives the reason when it must stay closed. */
-  onStart: () => string | null;
+  onStart: () => Promise<string | null>;
   /** This try sent nothing. */
   onCancelled: () => void;
   onSent: (txHash: string) => void;
@@ -120,7 +120,7 @@ function SendButton({ payment, token, cents, recording, ...on }: Props) {
         );
         return;
       }
-      const stop = on.onStart();
+      const stop = await on.onStart();
       if (stop) {
         on.onError(stop);
         return;
