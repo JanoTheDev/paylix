@@ -1,6 +1,4 @@
-import Link from "next/link";
 import { FileQuestion } from "lucide-react";
-import { Button } from "@/components/ui/button";
 
 export default function NotFound() {
   return (
@@ -17,11 +15,9 @@ export default function NotFound() {
           Page not found
         </h1>
         <p className="text-sm leading-relaxed text-foreground-muted">
-          The page you were looking for doesn&apos;t exist or has moved.
+          The page you were looking for doesn&apos;t exist or has moved. If someone sent you
+          the link, ask them for a new one.
         </p>
-        <Button variant="outline" className="mt-6" asChild>
-          <Link href="/overview">Back to dashboard</Link>
-        </Button>
       </div>
     </div>
   );
