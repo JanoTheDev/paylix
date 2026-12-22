@@ -16,15 +16,20 @@ import {
   blocklistEntries,
   checkoutSessions,
   coupons,
+  customers,
   invoices,
   merchantPayoutWallets,
   merchantProfiles,
   paymentLinks,
+  payments,
   productPrices,
   refundRequests,
   subscriptions,
 } from "@paylix/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { GET as exportCustomers } from "@/app/api/customers/export/route";
+import { GET as exportInvoices } from "@/app/api/invoices/export/route";
+import { GET as exportSubscriptions } from "@/app/api/subscriptions/export/route";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -199,6 +204,18 @@ describe.skipIf(!TEST_DB)("the merchant pages", () => {
       })
       .returning();
     expect(await names({ group: "past-due" })).toEqual(["ann@example.com"]);
+    // Late or paused is still a subscriber.
+    for (const status of ["past_due", "paused", "trialing"] as const) {
+      await db.update(subscriptions).set({ status }).where(eq(subscriptions.id, sub.id));
+      expect(await names({ group: "one-time" }), status).toEqual([]);
+    }
+    // Nothing they paid: one payment is not there yet, the other was free.
+    const looker = await makeCustomer(team, { email: "looker@example.com" });
+    await makePayment(team, product.id, looker.id, { amount: 700, status: "pending" });
+    await makePayment(team, product.id, looker.id, { amount: 0 });
+    expect(await names({ group: "one-time" })).toEqual([]);
+    await db.delete(payments).where(eq(payments.customerId, looker.id));
+    await db.delete(customers).where(eq(customers.id, looker.id));
     await db.update(subscriptions).set({ status: "active" }).where(eq(subscriptions.id, sub.id));
     expect(await names({ group: "subscribers" })).toEqual(["ann@example.com"]);
     expect(await names({ group: "one-time" })).toEqual([]);
@@ -214,6 +231,34 @@ describe.skipIf(!TEST_DB)("the merchant pages", () => {
     const stranger = await makeCustomer(await makeTeam());
     await expect(view(stranger.id)).rejects.toThrow(/404|NOT_FOUND/);
     await expect(view("nope")).rejects.toThrow(/404|NOT_FOUND/);
+  });
+
+  it("writes files without an end, with the filters of the page", async () => {
+    const crowd = await makeTeam();
+    signIn({ userId: await makeMember(crowd.id, "owner"), organizationId: crowd.id });
+    // More than two batches, many in the same microsecond.
+    await db.execute(sql`insert into customers (organization_id, livemode, customer_id, created_at)
+      select ${crowd.id}, false, 'c' || n, timestamptz '2026-01-01' + (n / 700) * interval '1 microsecond'
+      from generate_series(1, 10500) n`);
+    const lines = async (route: unknown, query = "") => {
+      const res = await call(route as typeof exportInvoices, { path: `/export${query}` });
+      expect(res.status).toBe(200);
+      return (await res.text()).trim().split("\r\n");
+    };
+    const ids = (await lines(exportCustomers)).slice(1).map((line) => line.split(",")[0]);
+    expect(ids).toHaveLength(10_500);
+    expect(new Set(ids).size).toBe(10_500);
+    as(owner);
+    expect(await lines(exportInvoices)).toHaveLength(2);
+    expect(await lines(exportInvoices, "?q=000007")).toHaveLength(2);
+    expect(await lines(exportInvoices, "?q=000008")).toHaveLength(1);
+    expect(await lines(exportInvoices, "?to=2020-01-01")).toHaveLength(1);
+    await db.update(subscriptions).set({ metadata: { b: "2", a: "1" } }).where(eq(subscriptions.organizationId, team.id));
+    const [head, row] = await lines(exportSubscriptions);
+    expect(head).toMatch(/metadata\.a,metadata\.b$/);
+    expect(row).toMatch(/,1,2$/);
+    const page = await open(InvoicesPage, { q: "x", from: "2026-01-01", starting_after: "gone" });
+    expect(page.exportHref).toBe("/api/invoices/export?q=x&from=2026-01-01");
   });
 
   it("lets the buyer pick when a product has several prices", async () => {

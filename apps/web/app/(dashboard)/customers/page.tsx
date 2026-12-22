@@ -1,5 +1,5 @@
 import { customers, payments, subscriptions } from "@paylix/db/schema";
-import { and, eq, exists, ilike, isNotNull, isNull, notExists, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, gt, ilike, inArray, isNotNull, isNull, notExists, or, type SQL, sql } from "drizzle-orm";
 import { isUuid } from "@/app/api/_shared/pagination";
 import { db } from "@/lib/db";
 import { contains, readListPage, type SearchParams } from "@/lib/list-page";
@@ -11,7 +11,7 @@ type Status = (typeof subscriptions.$inferSelect)["status"];
 
 /** The groups above the list. */
 function groupFilter(ctx: Ctx, group: string | null): SQL | undefined {
-  const has = (status: Status) =>
+  const has = (...status: Status[]) =>
     db
       .select({ one: sql`1` })
       .from(subscriptions)
@@ -19,7 +19,7 @@ function groupFilter(ctx: Ctx, group: string | null): SQL | undefined {
         and(
           orgScope(subscriptions, ctx),
           eq(subscriptions.customerId, customers.id),
-          eq(subscriptions.status, status),
+          inArray(subscriptions.status, status),
         ),
       );
   if (group === "deleted") return isNotNull(customers.deletedAt);
@@ -29,12 +29,18 @@ function groupFilter(ctx: Ctx, group: string | null): SQL | undefined {
   if (group === "one-time") {
     return and(
       present,
-      notExists(has("active")),
+      notExists(has("active", "trialing", "past_due", "paused")),
       exists(
         db
           .select({ one: sql`1` })
           .from(payments)
-          .where(eq(payments.customerId, customers.id)),
+          .where(
+            and(
+              eq(payments.customerId, customers.id),
+              eq(payments.status, "confirmed"),
+              gt(payments.amount, 0),
+            ),
+          ),
       ),
     );
   }
