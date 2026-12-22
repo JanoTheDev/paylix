@@ -1,0 +1,13 @@
+{
+  "extends": "@paylix/config/tsconfig.node.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowImportingTsExtensions": false,
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src", "specs", "vitest.config.ts"],
+  "exclude": ["node_modules", ".lab"]
+}
