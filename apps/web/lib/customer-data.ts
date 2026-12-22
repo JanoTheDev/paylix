@@ -62,6 +62,13 @@ function sessionsOf(reader: Reader, customer: Customer): SQL {
           .from(subscriptions)
           .where(eq(subscriptions.customerId, customer.id)),
       ),
+      inArray(
+        checkoutSessions.paymentRequestId,
+        reader
+          .select({ id: paymentRequests.id })
+          .from(paymentRequests)
+          .where(eq(paymentRequests.customerId, customer.id)),
+      ),
     ),
   ) as SQL;
 }
@@ -259,7 +266,7 @@ export async function eraseCustomer({ id }: Customer): Promise<{
       .where(eq(customerNotificationPreferences.customerId, id));
     await tx
       .update(paymentRequests)
-      .set({ recipientName: null, recipientEmail: null })
+      .set({ recipientName: null, recipientEmail: null, note: null })
       .where(eq(paymentRequests.customerId, id));
     // Nobody is left to pay an open one, and paying would write a new customer.
     await tx
@@ -319,6 +326,8 @@ export async function eraseCustomer({ id }: Customer): Promise<{
           or(
             sql`strpos(${idempotencyKeys.responseBody}::text, ${id}) > 0`,
             sql`${idempotencyKeys.responseBody} ->> 'paymentId' in ${theirPayments}`,
+            // The answer to a new bill holds the merchant's id for them, not ours.
+            sql`${idempotencyKeys.responseBody} ->> 'id' in (select ${paymentRequests.id}::text from ${paymentRequests} where ${paymentRequests.customerId} = ${id})`,
           ),
         ),
       );
