@@ -278,8 +278,9 @@ async function checkVersion(chain: ChainState, client: PublicClient): Promise<vo
 
 /** Sleeps in short slices, so a stop does not wait out the whole interval. */
 async function sleepUntilStopped(ms: number): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!stopped && Date.now() < deadline) {
-    await sleep(Math.min(250, deadline - Date.now()));
+  // Not Date: a corrected system clock must not stop the polling.
+  const deadline = performance.now() + ms;
+  while (!stopped && performance.now() < deadline) {
+    await sleep(Math.min(250, deadline - performance.now()));
   }
 }
