@@ -187,6 +187,7 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
         ? (subscription.trialEndsAt?.toISOString() ?? null)
         : null,
     change: await changeOf(row),
+    takesCoupon: !session.paymentRequestId,
     fields: fieldsOf(row),
     buyer: {
       firstName: (mine && session.buyerFirstName) || "",

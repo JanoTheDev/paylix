@@ -251,7 +251,7 @@ export function CheckoutClient({
                     details={details}
                     disabled={paying}
                   />
-                  <CouponBox {...optionProps} />
+                  {checkout.takesCoupon && <CouponBox {...optionProps} />}
                 </>
               )}
               {trialRefused && (
