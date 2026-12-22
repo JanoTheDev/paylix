@@ -104,8 +104,9 @@ describe("the customer portal", { timeout: 150_000 }, () => {
     const until = (await row(id)).next_charge_date as Date;
     const plan = await portal("POST", "change-subscription", { subscriptionId: id, productId: bigger });
     const answer = await confirm(buyer, checkoutOf(plan), until);
+    // The buyer does not wait for the old one to end. Its row says so only after the chain does.
+    await waitFor("the old one to end", async () => (await row(id)).status === "cancelled", 40_000);
     expect((await onChain(shop, id)).status).toBe("cancelled");
-    expect((await row(id)).status).toBe("cancelled");
     const second = answer.subscriptionId!;
     expect(await row(second)).toMatchObject({ status: "trialing", trial_ends_at: until });
     expect(await shop.payments()).toHaveLength(1);
