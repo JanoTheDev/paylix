@@ -117,7 +117,7 @@ export default function PaymentsView({
           onSelect: () => window.open(`/i/${row.invoiceHostedToken}/pdf`, "_blank", "noopener"),
         });
       }
-      if (canRefund && row.status === "confirmed" && state !== "full") {
+      if (canRefund && row.status === "confirmed" && row.refundedCents < row.amount) {
         items.push({
           label: state === "partial" ? "Refund the rest" : "Refund",
           onSelect: () => router.push(`/payments/${row.id}/refund`),
@@ -131,7 +131,7 @@ export default function PaymentsView({
     <PageShell>
       <PageHeader
         title="Payments"
-        description="All payments received by your account, including subscription charges. Dates are UTC."
+        description="All payments received by your account, including subscription charges. Dates are UTC. The CSV holds the confirmed payments of this list and their refunds, each on the day it was recorded."
         action={<ExportButton href={exportHref} label="Accounting CSV" />}
       />
       {unmatched > 0 && (

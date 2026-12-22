@@ -1,9 +1,10 @@
 import { invoices } from "@paylix/db/schema";
-import { and, ilike, or } from "drizzle-orm";
+import { and } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { contains, readListPage, type SearchParams } from "@/lib/list-page";
+import { readListPage, type SearchParams } from "@/lib/list-page";
 import { orgScope } from "@/lib/org-scope";
 import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
+import { invoiceFilter } from "./filters";
 import InvoicesView from "./invoices-view";
 
 export default async function InvoicesPage({ searchParams }: { searchParams: SearchParams }) {
@@ -12,7 +13,6 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
   const list = await readListPage("/invoices", searchParams, invoices, scope, {
     by: invoices.issuedAt,
   });
-  const like = contains(list.q);
   const found = await db
     .select({
       id: invoices.id,
@@ -27,24 +27,13 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
       hostedToken: invoices.hostedToken,
     })
     .from(invoices)
-    .where(
-      and(
-        scope,
-        list.page.where,
-        list.q
-          ? or(
-              ilike(invoices.number, like),
-              ilike(invoices.customerEmail, like),
-              ilike(invoices.customerName, like),
-            )
-          : undefined,
-      ),
-    )
+    .where(and(invoiceFilter(ctx, list.q), list.page.where))
     .orderBy(...list.page.orderBy)
     .limit(list.page.limit + 1);
   return (
     <InvoicesView
       {...list.finish(found)}
+      exportHref={list.fileHref("/api/invoices/export")}
       filtered={["q", "from", "to"].some((name) => list.params.has(name))}
     />
   );

@@ -23,6 +23,12 @@ export function readDays(params: URLSearchParams): { from?: Date; before?: Date 
   return { from: read("from", 0), before: read("to", 1) };
 }
 
+/** The search of a list, or empty. */
+export function readSearch(params: URLSearchParams): string {
+  // Postgres cannot take a NUL.
+  return (params.get("q") ?? "").replaceAll("\0", "").trim().slice(0, 200);
+}
+
 /** The words of a search as an ILIKE pattern that finds them anywhere. */
 export function contains(words: string): string {
   return `%${words.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
@@ -34,6 +40,8 @@ export interface ListPage {
   /** The search, or empty. */
   q: string;
   page: Page;
+  /** The address of a file with the same filters, over all pages. */
+  fileHref: (path: string) => string;
   /** Cuts the extra row off and says where the neighbouring pages are. */
   finish: <T extends { id: string }>(
     rows: T[],
@@ -78,16 +86,17 @@ export async function readListPage(
   if (!page.ok) throw new Error("a list without a cursor cannot be refused");
   const { value } = page;
 
-  const href = (cursor: string | null) => {
+  const href = (cursor: string | null, to = path) => {
     const next = new URLSearchParams(params);
     next.delete("starting_after");
     if (cursor) next.set("starting_after", cursor);
-    return next.size > 0 ? `${path}?${next}` : path;
+    return next.size > 0 ? `${to}?${next}` : to;
   };
   return {
     params,
-    q: (params.get("q") ?? "").trim().slice(0, 200),
+    q: readSearch(params),
     page: value,
+    fileHref: (to) => href(null, to),
     finish(found) {
       const { rows, hasMore } = pageOf(found, value);
       return {

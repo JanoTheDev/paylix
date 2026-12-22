@@ -39,18 +39,12 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
     db.$count(unmatchedEvents, orgScope(unmatchedEvents, ctx)),
   ]);
 
-  // The file holds what the list shows, over all its pages.
-  const wanted = new URLSearchParams();
-  for (const name of ["q", "from", "to"]) {
-    const value = list.params.get(name);
-    if (value) wanted.set(name, value);
-  }
   return (
     <PaymentsView
       {...list.finish(found)}
       unmatched={unmatched}
       filtered={["q", "status", "from", "to"].some((name) => list.params.has(name))}
-      exportHref={`/payments/export?${wanted}`}
+      exportHref={list.fileHref("/payments/export")}
       canRefund={hasRole(ctx)}
     />
   );

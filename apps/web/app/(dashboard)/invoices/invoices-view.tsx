@@ -52,8 +52,10 @@ export function InvoiceTable({
 
   async function resend(row: InvoiceRow) {
     try {
-      await send("POST", `/api/invoices/${row.id}/resend`);
-      toast.success(`Sent to ${row.customerEmail}`);
+      // It answers 200 also when the mail could not be sent.
+      const sent = await send<{ ok: boolean; error?: string }>("POST", `/api/invoices/${row.id}/resend`);
+      if (sent.ok) toast.success(`Sent to ${row.customerEmail}`);
+      else toast.error(sent.error ?? "The mail could not be sent. Try again later.");
       router.refresh();
     } catch (err) {
       toast.error(errorMessage(err, "The mail could not be sent. Try again later."));
@@ -109,17 +111,19 @@ export default function InvoicesView({
   rows,
   paging,
   filtered,
+  exportHref,
 }: {
   rows: InvoiceRow[];
   paging: { olderHref: string | null; newestHref: string | null };
   filtered: boolean;
+  exportHref: string;
 }) {
   return (
     <PageShell>
       <PageHeader
         title="Invoices"
         description="One is issued for every payment. Dates are UTC."
-        action={<ExportButton href="/api/invoices/export" label="Export all" />}
+        action={<ExportButton href={exportHref} />}
       />
       <div className="flex flex-col gap-4">
         <FilterBar>

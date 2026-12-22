@@ -155,6 +155,41 @@ describe.skipIf(!TEST_DB)("the payments list and its file", () => {
     expect((await file("?q=bob_1")).length).toBe(3);
   });
 
+  it("holds what the state above the list says", async () => {
+    expect((await file("?status=refunded")).map((r) => r.type)).toEqual(["payment", "refund"]);
+  });
+
+  it("splits the tax over several refunds without losing a cent", async () => {
+    const shop = await makeTeam();
+    signIn({ userId: await makeMember(shop.id, "member"), organizationId: shop.id });
+    const sold = await makePayment(shop, (await makeProduct(shop)).id, (await makeCustomer(shop)).id, {
+      amount: 1000,
+      taxCents: 167,
+      refundedCents: 1000,
+      createdAt: on("2026-03-01"),
+    });
+    const part = (amount: number, status: "confirmed" | "failed", day: string) => ({
+      paymentId: sold.id,
+      organizationId: shop.id,
+      livemode: false,
+      amount,
+      status,
+      txHash: hex(32),
+      networkKey: "base-sepolia",
+      createdAt: on(day),
+    });
+    await db
+      .insert(refunds)
+      .values([
+        part(500, "confirmed", "2026-03-02"),
+        part(300, "failed", "2026-03-03"),
+        part(500, "confirmed", "2026-03-04"),
+      ]);
+    expect((await file()).map((r) => r.tax)).toEqual(["1.67", "-0.84", "-0.83"]);
+    // A file that starts later still knows of the first one.
+    expect((await file("?from=2026-03-04")).map((r) => r.tax)).toEqual(["-0.83"]);
+  });
+
   it("refuses a visitor", async () => {
     signIn(null);
     expect((await call(exportPayments, { path: "/payments/export" })).status).toBe(401);
