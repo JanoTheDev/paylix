@@ -13,7 +13,7 @@ import {
   type ChainSubscription,
   type Route,
 } from "./chain-subscription";
-import { hasEvent, revertOf, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI } from "./subscription-abi";
+import { hasEvent, revertOf, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI, VERSION_2_ABI } from "./subscription-abi";
 import { errorText } from "./error-text";
 import { alertOperator } from "./operator-alert";
 import { lookUpTx, NotSentError, RECEIPT_TIMEOUT_MS, sendTx, waitForTx } from "./send-tx";
@@ -412,7 +412,12 @@ async function cancelRow(route: Route, access: Access, id: string) {
     await cancelOnChain(route, access, sub, reason);
   } catch (err) {
     console.error(`[Keeper] Cancelling ${id} failed:`, errorText(err));
-    if (revertOf(err)?.reason === "Relayer cancel limit") await tellCancelLimit(route);
+    if (sub && revertOf(err)?.reason === "Relayer cancel limit") {
+      await tellCancelLimit(route);
+      await hold(route, access, sub).catch((holdErr) =>
+        console.error(`[Keeper] Holding ${id} failed:`, errorText(holdErr)),
+      );
+    }
     if (sub) await release(sub, OUR_FAULT_WAIT_MS).catch(() => {});
   }
 }
@@ -428,6 +433,20 @@ async function tellCancelLimit(route: Route) {
     contract: route.manager,
     help: "Cancellations wait until tomorrow (UTC). The owner can raise it with setRelayerCancelLimit().",
   }).catch((err) => console.error("[Keeper] Telling the operator failed:", errorText(err)));
+}
+
+/** The cancel has to wait; until then the merchant must not be able to charge. */
+async function hold(route: Route, access: Access, sub: Subscription) {
+  const id = BigInt(sub.onChainId as string);
+  if (!access.relayer || (await readSubscription(route, id)).status !== "active") return;
+  const hash = await sendTx({
+    db,
+    route,
+    account: access.relayer,
+    data: encodeFunctionData({ abi: VERSION_2_ABI, functionName: "holdSubscription", args: [id] }),
+    store: async () => true,
+  });
+  if (hash && !(await waitForTx(route, hash)).ok) throw new Error(`${hash} was reverted`);
 }
 
 async function isPaidOrPending(route: Route, sub: Subscription): Promise<boolean> {

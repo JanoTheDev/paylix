@@ -33,6 +33,7 @@ export const SUBSCRIPTION_MANAGER_ABI = parseAbi([
 export const VERSION_2_ABI = parseAbi([
   "function version() view returns (string)",
   "function keeper() view returns (address)",
+  "function holdSubscription(uint256 subscriptionId)",
 ]);
 
 /** Errors of the token itself reach us through the manager. */

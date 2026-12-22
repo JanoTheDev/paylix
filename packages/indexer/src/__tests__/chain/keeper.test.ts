@@ -344,6 +344,7 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
 
   it("keeps a cancel for tomorrow when the contract's daily limit is reached", async () => {
     if (!lab.isV2) return;
+    const { repairSubscriptions: repair } = await import("../../repair-subscriptions");
     const alerts = vi.spyOn(await import("../../operator-alert"), "alertOperator").mockResolvedValue(undefined);
     const sub = await lab.subscribe(await lab.makeBuyer(), { cancelRequestedAt: new Date(0) });
     await lab.send("setRelayerCancelLimit", [0n]);
@@ -352,6 +353,13 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     await keeper.sweepLongPastDue();
     expect((await lab.reload(sub.id)).cancelRequestedAt).not.toBeNull();
     expect(alerts).toHaveBeenCalledTimes(1);
+    // Meanwhile the merchant cannot charge a customer who asked to leave.
+    await lab.travel(MONTH);
+    const tried = await lab.send("chargeSubscription", [BigInt(sub.onChainId as string)], lab.merchant);
+    expect(tried.status).toBe("reverted");
+    expect(await lab.onChain(sub.onChainId as string)).toMatchObject({ status: "past_due", charged: 1 });
+    await repair({ apply: true });
+    expect(await lab.reload(sub.id)).toMatchObject({ status: "active" });
     await lab.send("setRelayerCancelLimit", [100n]);
     await later();
     await keeper.sweepLongPastDue();

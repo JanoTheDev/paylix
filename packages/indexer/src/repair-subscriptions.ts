@@ -110,7 +110,8 @@ async function compare(sub: Subscription, chain: ChainSubscription): Promise<Pla
   const next = chain.nextChargeDate;
   const paidUp = next.getTime() > now;
   if (chain.status === "past_due") {
-    if (sub.status === "active") {
+    // With a paid period it is only held, because its cancel waits for tomorrow.
+    if (sub.status === "active" && !paidUp && !sub.cancelRequestedAt && !sub.cancelAtPeriodEnd) {
       add("active here, past due on the chain", "past due, customer and merchant are told", () => markPastDue(sub));
     }
     return found;
