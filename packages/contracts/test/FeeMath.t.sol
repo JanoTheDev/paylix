@@ -461,6 +461,18 @@ contract NonCustodyHandler is Test {
         chargedAtCancel[id] = _charged(id) + 1;
     }
 
+    /// Tries what must never work. If it does, the invariant sees the money.
+    function chargeCancelled(uint256 seed, uint256 warpBy) public {
+        uint256 n = subIds.length;
+        for (uint256 i = 0; i < n; i++) {
+            uint256 id = subIds[(seed % n + i) % n];
+            if (chargedAtCancel[id] == 0) continue;
+            _warpPastDue(id, warpBy);
+            try subs.chargeSubscription(id) {} catch {}
+            return;
+        }
+    }
+
     /// Move the payer's balance out of reach so the next charge fails — this is
     /// what drives the PastDue and backup-payer branches.
     function starve() public {
