@@ -1,130 +1,55 @@
 import type { Metadata } from "next";
-import {
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, List, P, PageHeading, Sample, SectionHeading } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Customer Management" };
+export const metadata: Metadata = { title: "Customers and ids" };
 
-export default function CustomersPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Customer Management"
-        description="Customers are created automatically on first checkout or manually via the SDK. Manage them from the dashboard, the API, or the customer portal."
+        title="Customers and ids"
+        description="A customer ties payments, subscriptions and invoices together. The id you choose decides how well that works."
       />
-
-      <SectionHeading>Overview</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        A customer record is created the first time someone completes a
-        checkout. You can also create customers ahead of time via the SDK or
-        dashboard. Each customer has a unique ID, optional contact fields, and
-        a wallet address linked at checkout.
-      </p>
-
-      <SectionHeading>Fields</SectionHeading>
-      <ul className="mt-4 space-y-1.5 pl-5 text-sm leading-relaxed text-foreground-muted [&>li]:list-disc">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            customerId
-          </code>{" "}
-          — unique identifier
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            email
-          </code>{" "}
-          — email address
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            firstName
-          </code>
-          ,{" "}
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            lastName
-          </code>{" "}
-          — name fields
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            phone
-          </code>{" "}
-          — phone number
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            walletAddress
-          </code>{" "}
-          — linked wallet
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            metadata
-          </code>{" "}
-          — arbitrary key-value data
-        </li>
-      </ul>
-
-      <SectionHeading>SDK methods</SectionHeading>
-
-      <SubsectionHeading>Create a customer</SubsectionHeading>
-      <CodeBlock language="ts">{`const customer = await paylix.createCustomer({
-  email: "alice@example.com",
-  firstName: "Alice",
-  lastName: "Smith",
-});`}</CodeBlock>
-
-      <SubsectionHeading>Get a customer</SubsectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Returns the customer record together with their payments,
-        subscriptions, and invoices.
-      </p>
-      <CodeBlock language="ts">{`const { customer, payments, subscriptions, invoices } =
-  await paylix.getCustomer("cust_abc123");`}</CodeBlock>
-
-      <SubsectionHeading>Update a customer</SubsectionHeading>
-      <CodeBlock language="ts">{`const updated = await paylix.updateCustomer("cust_abc123", {
-  phone: "+1-555-0199",
-  metadata: { plan: "enterprise" },
-});`}</CodeBlock>
-
-      <SubsectionHeading>Delete a customer</SubsectionHeading>
-      <CodeBlock language="ts">{`await paylix.deleteCustomer("cust_abc123");`}</CodeBlock>
-      <p className="mt-4 text-sm leading-relaxed text-foreground-muted">
-        Delete is a soft delete — it sets{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          deletedAt
-        </code>{" "}
-        on the customer record. The customer disappears from lists and search
-        results, but all payment and subscription history is preserved for
-        accounting.
-      </p>
-
-      <SectionHeading>Dashboard</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        The Customers page shows all customers with name, email, wallet
-        address, total spent, and payment count. Click a customer to see their
-        detail view, which includes payments, subscriptions, and invoices. The
-        delete button performs a soft delete.
-      </p>
-
-      <SectionHeading>Customer portal</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Generate a portal session URL via{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          createPortalSession
-        </code>{" "}
-        to give customers self-service access. The portal lets customers view
-        their payments and subscriptions, cancel trials, and download invoices.
-      </p>
-      <CodeBlock language="ts">{`const { url } = await paylix.createPortalSession({
-  customerId: "cust_abc123",
-});
-
-// Redirect the customer to url`}</CodeBlock>
+      <SectionHeading>Choosing the customer id</SectionHeading>
+      <P>
+        Pass your own id for the user as `customerId` when you create a checkout. Paylix makes the customer when they
+        first pay and finds them again the next time. It is the id in events and lists.
+      </P>
+      <List
+        items={[
+          "**Use an id that never changes**, such as the primary key of your user.",
+          "**Not an email address or a wallet.** Both change, and one person can have several.",
+          "**Take it from the session on your server.** If the browser sends it, a visitor can pay under the name of somebody else and see what belongs to them.",
+          "**Use the same id everywhere.** `user_1` and `User_1` are two customers.",
+        ]}
+      />
+      <P>
+        Without an id, for example with a payment link, Paylix makes one from the wallet. Test and live customers are
+        separate, also with the same id.
+      </P>
+      <SectionHeading>Two ids</SectionHeading>
+      <P>
+        A customer has your `customerId` and a UUID from Paylix, `id`. Every call takes either of them. Events carry
+        yours.
+      </P>
+      <SectionHeading>Create one beforehand</SectionHeading>
+      <P>
+        Needed only for a gift, or to bring over a list. Give a name, an email address or a wallet. Paylix then makes the
+        `customerId`, so keep the one in the answer.
+      </P>
+      <Sample file="api/customers.ts#createCustomer" />
+      <SectionHeading>Delete and erase</SectionHeading>
+      <Sample file="api/customers.ts#deleteCustomer" />
+      <List
+        items={[
+          "**Delete** takes the customer out of lists and the portal. Payments and invoices stay. When they pay again they are back.",
+          "**Erase**, with `erase` set to true, also removes the personal data and cannot be undone. It is refused while a subscription can still charge. Issued invoices stay as they are, because the law asks for them.",
+          "Neither stops a subscription. The answer lists the ones that go on.",
+        ]}
+      />
+      <Callout title="A copy for the customer">
+        An owner or admin can download everything Paylix holds about a customer from the customer page.
+      </Callout>
     </>
   );
 }

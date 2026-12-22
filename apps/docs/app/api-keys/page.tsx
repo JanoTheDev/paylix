@@ -1,102 +1,49 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, List, P, PageHeading, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "API Keys" };
+export const metadata: Metadata = { title: "Keys and modes" };
 
-export default function ApiKeysPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="API Keys"
-        description="Publishable and secret API keys, with in-place rotation that keeps the old secret live during a configurable grace period."
+        title="Keys and modes"
+        description="Your server proves who it is with a secret key. The key also decides whether you work with test or live data."
       />
-
-      <SectionHeading>Two flavors</SectionHeading>
-      <ul className="ml-5 list-disc space-y-2 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            pk_
-          </code>{" "}
-          <strong>Publishable keys</strong> — safe in client code, higher
-          rate limits, scoped to low-risk reads (e.g. the checkout page).
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            sk_
-          </code>{" "}
-          <strong>Secret keys</strong> — server-only, full account access.
-        </li>
-      </ul>
-      <p className="mt-4 text-sm leading-relaxed text-foreground-muted">
-        The auth middleware decides capability from the prefix. Never
-        paste an <code>sk_</code> key into browser code.
-      </p>
-
-      <SectionHeading>Create and revoke</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Open{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          /dashboard/api-keys
-        </code>
-        . Click <strong>Generate Key</strong>, pick a type, and copy the
-        secret once — it is never shown again. Revoke a key with the row
-        action; revoked keys return 401 immediately.
-      </p>
-
-      <SectionHeading>Rotation with a grace period</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        The <strong>Rotate</strong> row action generates a new secret{" "}
-        <em>on the same key id</em>. The previous hash remains valid until
-        <code> expires_at</code> passes, so you can roll out the new
-        secret across your infrastructure without downtime.
-      </p>
-
-      <SubsectionHeading>Grace options</SubsectionHeading>
-      <ul className="ml-5 list-disc space-y-2 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <strong>Revoke immediately</strong> — old secret rejected on the
-          very next request.
-        </li>
-        <li>
-          <strong>24 hours</strong> — recommended for most rotations.
-        </li>
-        <li>
-          <strong>7 days</strong> — for slow rollouts across many services.
-        </li>
-      </ul>
-
-      <Callout variant="tip" title="Rotate on suspicion">
-        If you suspect a secret leaked, rotate with <em>Revoke immediately</em>
-        . The old hash is rejected the instant the dashboard call returns.
+      <Table
+        head={["Prefix", "Mode", "Limit"]}
+        rows={[
+          ["`sk_test_`", "Test money on a test network", "250 requests a minute"],
+          ["`sk_live_`", "Real money", "100 requests a minute"],
+        ]}
+      />
+      <Callout variant="danger" title="Secret keys stay on your server">
+        Never put one in a browser, a mobile app or a repository. A key can create charges, record refunds and read
+        every customer of its team and mode.
       </Callout>
-
-      <SectionHeading>Auth middleware behavior</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Each incoming request hashes the bearer token and matches either
-        the active <code>key_hash</code> OR a recent{" "}
-        <code>previous_key_hash</code> whose{" "}
-        <code>expires_at</code> is still in the future. Once the window
-        passes, the previous hash is permanently invalid.
-      </p>
-
-      <SectionHeading>Audit log</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Every key create, rotate, and revoke is recorded in the audit log
-        with the acting user, IP, and (for rotation) the chosen grace
-        window.
-      </p>
-
-      <CodeBlock language="bash">{`# Example client rolling a rotated secret:
-curl -H "Authorization: Bearer $OLD_SECRET" \\
-  https://pay.example.com/api/me   # still works until expires_at
-curl -H "Authorization: Bearer $NEW_SECRET" \\
-  https://pay.example.com/api/me   # also works immediately`}</CodeBlock>
+      <SectionHeading>What a key may do</SectionHeading>
+      <P>
+        Everything in the [API reference](/sdk-reference). It cannot manage keys, the team, settings or payout
+        wallets: those need a person who is signed in. A request with a key never uses a login cookie, even when
+        both are sent.
+      </P>
+      <P>
+        Older accounts may still list publishable keys (`pk_`). No endpoint accepts them, and you can revoke them.
+      </P>
+      <SectionHeading>Create, rotate, revoke</SectionHeading>
+      <List
+        items={[
+          "**Create** under API Keys. The mode of the dashboard is the mode of the key. The key is shown once.",
+          "**Rotate** gives a new key on the same entry. Choose whether the old one stops at once, after 24 hours or after 7 days. Take **at once** when it may have leaked.",
+          "**Revoke** and the next request gets 401 `unauthorized`.",
+        ]}
+      />
+      <P>Owners and admins can do this. Each step is in the [audit log](/audit-logs).</P>
+      <SectionHeading>Test and live are separate</SectionHeading>
+      <P>
+        Products, customers, payments, links, coupons, webhooks and keys belong to one mode. An id from test mode is
+        a 404 with a live key. Going live means creating them again: see the [checklist](/going-live).
+      </P>
     </>
   );
 }

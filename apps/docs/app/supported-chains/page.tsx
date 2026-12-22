@@ -1,149 +1,61 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  DocTable,
-  DocTableBody,
-  DocTableCell,
-  DocTableHead,
-  DocTableHeader,
-  DocTableRow,
-  PageHeading,
-  SectionHeading,
-} from "@/components/docs";
+import { Callout, P, PageHeading, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Supported Chains & Tokens" };
+export const metadata: Metadata = { title: "Chains and tokens" };
 
-interface Row {
-  chain: string;
-  testnet: string;
-  tokens: string;
-  notes?: string;
-}
-
-const evmRows: Row[] = [
-  { chain: "Ethereum", testnet: "Sepolia", tokens: "USDC, USDT, DAI*, WETH, WBTC, PYUSD" },
-  { chain: "Base", testnet: "Base Sepolia", tokens: "USDC, DAI, WETH" },
-  { chain: "Arbitrum One", testnet: "Arbitrum Sepolia", tokens: "USDC, USDT, DAI, WETH, WBTC" },
-  { chain: "Optimism", testnet: "OP Sepolia", tokens: "USDC, USDT, DAI, WETH, WBTC" },
-  { chain: "Polygon PoS", testnet: "Polygon Amoy", tokens: "USDC, USDT, DAI, WETH†, WBTC" },
-  { chain: "BNB Chain", testnet: "BNB Testnet", tokens: "USDC†‡, USDT†, DAI†, WETH†" },
-  { chain: "Avalanche C-Chain", testnet: "Avalanche Fuji", tokens: "USDC, USDT, DAI†, WETH†, WBTC" },
-];
-
-const nonEvmRows: Row[] = [
-  { chain: "Solana", testnet: "Devnet", tokens: "USDC, USDT, PYUSD", notes: "Anchor programs + indexer scaffolded; operator deploys" },
-  { chain: "Bitcoin", testnet: "Testnet", tokens: "BTC", notes: "One-time only (no on-chain auth for subs)" },
-  { chain: "Litecoin", testnet: "Testnet", tokens: "LTC", notes: "One-time only" },
-];
-
-export default function SupportedChains() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Supported Chains & Tokens"
-        description="Paylix runs across every major EVM chain plus scaffolded Solana, Bitcoin, and Litecoin. Merchants configure which combinations to accept; the hosted checkout routes automatically."
+        title="Chains and tokens"
+        description="What the code supports. Which of these a server offers depends on where its operator deployed the contracts."
       />
-
-      <Callout variant="tip" title="Adding a chain is a config change">
-        New chains land by extending{" "}
-        <code className="font-mono text-[13px]">packages/config/src/networks/</code>
-        {" "}plus running{" "}
-        <code className="font-mono text-[13px]">
-          forge script script/DeployMainnet.s.sol
-        </code>{" "}
-        against that chain&apos;s RPC and filling in the matching{" "}
-        <code className="font-mono text-[13px]">
-          ${"{"}CHAIN_KEY{"}"}_*
-        </code>{" "}
-        env group. No business-logic edits required.
+      <SectionHeading>Networks</SectionHeading>
+      <Table
+        head={["Network key", "Test network", "Tokens"]}
+        rows={[
+          ["`ethereum`", "`ethereum-sepolia`", "USDC, USDT, DAI, WETH, WBTC, PYUSD"],
+          ["`base`", "`base-sepolia`", "USDC, DAI, WETH"],
+          ["`arbitrum`", "`arbitrum-sepolia`", "USDC, USDT, DAI, WETH, WBTC"],
+          ["`optimism`", "`op-sepolia`", "USDC, USDT, DAI, WETH, WBTC"],
+          ["`polygon`", "`polygon-amoy`", "USDC, USDT, DAI, WETH, WBTC"],
+          ["`bnb`", "`bnb-testnet`", "USDT, DAI, WETH"],
+          ["`avalanche`", "`avalanche-fuji`", "USDC, USDT, DAI, WETH, WBTC"],
+        ]}
+      />
+      <P>
+        Test networks have a test USDC only. The contracts also hold a list of accepted tokens: the deploy scripts
+        add USDC, and the operator adds others. A price in a token that is not accepted is refused with
+        `network_unavailable` or `invalid_price`.
+      </P>
+      <Callout title="One network per server">
+        A server works with the one network its operator set, a test network or a real one. A price, link or checkout on a network this server does not offer is refused with 409 `network_unavailable`.
       </Callout>
-
-      <SectionHeading>EVM Chains</SectionHeading>
-      <DocTable>
-        <DocTableHeader>
-          <DocTableRow>
-            <DocTableHead>Mainnet</DocTableHead>
-            <DocTableHead>Testnet</DocTableHead>
-            <DocTableHead>Tokens</DocTableHead>
-          </DocTableRow>
-        </DocTableHeader>
-        <DocTableBody>
-          {evmRows.map((r) => (
-            <DocTableRow key={r.chain}>
-              <DocTableCell>{r.chain}</DocTableCell>
-              <DocTableCell>{r.testnet}</DocTableCell>
-              <DocTableCell>{r.tokens}</DocTableCell>
-            </DocTableRow>
-          ))}
-        </DocTableBody>
-      </DocTable>
-
-      <p className="text-[12px] text-foreground-muted">
-        * Ethereum DAI uses the legacy DAI-permit interface (one-time only).{" "}
-        † Bridged token (not the issuer&apos;s canonical deployment).{" "}
-        ‡ BNB bridged USDC is 18-decimal with no gasless path — listed but
-        inert until a future Permit2-compatible deployment.
-      </p>
-
-      <SectionHeading>Non-EVM Chains</SectionHeading>
-      <DocTable>
-        <DocTableHeader>
-          <DocTableRow>
-            <DocTableHead>Mainnet</DocTableHead>
-            <DocTableHead>Testnet</DocTableHead>
-            <DocTableHead>Tokens</DocTableHead>
-            <DocTableHead>Notes</DocTableHead>
-          </DocTableRow>
-        </DocTableHeader>
-        <DocTableBody>
-          {nonEvmRows.map((r) => (
-            <DocTableRow key={r.chain}>
-              <DocTableCell>{r.chain}</DocTableCell>
-              <DocTableCell>{r.testnet}</DocTableCell>
-              <DocTableCell>{r.tokens}</DocTableCell>
-              <DocTableCell>{r.notes ?? "—"}</DocTableCell>
-            </DocTableRow>
-          ))}
-        </DocTableBody>
-      </DocTable>
-
-      <SectionHeading>Signing schemes</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Every token carries a signature scheme that tells the hosted checkout
-        which gasless flow to use. Merchants don&apos;t need to think about
-        this — the SDK and dashboard handle it. Relevant when reading source
-        or debugging a failed payment:
-      </p>
-      <DocTable>
-        <DocTableHeader>
-          <DocTableRow>
-            <DocTableHead>Scheme</DocTableHead>
-            <DocTableHead>Used for</DocTableHead>
-            <DocTableHead>One-time</DocTableHead>
-            <DocTableHead>Subscriptions</DocTableHead>
-          </DocTableRow>
-        </DocTableHeader>
-        <DocTableBody>
-          <DocTableRow>
-            <DocTableCell>EIP-2612</DocTableCell>
-            <DocTableCell>USDC, PYUSD</DocTableCell>
-            <DocTableCell>✅</DocTableCell>
-            <DocTableCell>✅</DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>Permit2</DocTableCell>
-            <DocTableCell>USDT, WETH, WBTC, bridged DAI</DocTableCell>
-            <DocTableCell>✅</DocTableCell>
-            <DocTableCell>✅</DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>DAI-permit</DocTableCell>
-            <DocTableCell>Ethereum-mainnet DAI</DocTableCell>
-            <DocTableCell>✅</DocTableCell>
-            <DocTableCell>—</DocTableCell>
-          </DocTableRow>
-        </DocTableBody>
-      </DocTable>
+      <SectionHeading>Not available yet</SectionHeading>
+      <P>
+        Solana, Bitcoin and Litecoin have names in the SDK, but no server can take payments on them. USDC on BNB
+        Chain cannot be paid either: that token supports none of the signatures below.
+      </P>
+      <SectionHeading>How buyers sign</SectionHeading>
+      <P>The checkout picks the right way for the token. You need this only when reading code or a failed payment.</P>
+      <Table
+        head={["Signature", "Tokens", "One-time", "Subscriptions"]}
+        rows={[
+          ["EIP-2612 permit", "USDC, PYUSD", "Yes", "Yes"],
+          ["Permit2", "USDT, WETH, WBTC, DAI outside Ethereum", "Yes", "Yes"],
+          ["DAI permit", "DAI on Ethereum", "Yes", "No"],
+        ]}
+      />
+      <P>
+        Permit2 needs an approval once per wallet and token. That is a transaction of the buyer's own, so for it
+        they need a little gas. The checkout leads them through it.
+      </P>
+      <SectionHeading>Amounts and decimals</SectionHeading>
+      <P>
+        A price is a whole number in the token's smallest unit, and tokens differ: 10 USDC is `10000000` on Base (6
+        decimals), 10 DAI is `10000000000000000000` (18 decimals), 0.001 WBTC is `100000` (8 decimals). On BNB Chain
+        USDT has 18 decimals.
+      </P>
     </>
   );
 }
