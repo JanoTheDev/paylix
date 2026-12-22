@@ -181,7 +181,11 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       await handleEvent(paymentFor(second));
       const [first] = await paymentsOf(team.id);
       const [after] = await db.select().from(paymentRequests).where(eq(paymentRequests.id, bill.id));
-      expect(after).toMatchObject({ status: "paid", paymentId: first.id });
+      expect(after).toMatchObject({
+        status: "paid",
+        paymentId: first.id,
+        customerId: first.customerId,
+      });
       const paidHooks = (await webhooksOf(team)).filter(
         (hook) => hook.event === "payment_request.paid",
       );

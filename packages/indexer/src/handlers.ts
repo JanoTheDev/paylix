@@ -934,6 +934,8 @@ async function completeSession(
       status: "paid",
       paymentId: payment.id,
       checkoutSessionId: session.id,
+      // Whoever erases this customer must find the bill.
+      customerId: sql`coalesce(${paymentRequests.customerId}, ${payment.customerId})`,
       paidAt: new Date(),
     })
     .where(
