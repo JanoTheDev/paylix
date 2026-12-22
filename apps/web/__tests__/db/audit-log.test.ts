@@ -42,6 +42,11 @@ describe.skipIf(!TEST_DB)("audit log", () => {
     expect(rows[0].apiKeyName).toBe("test key");
   });
 
+  it("shows under Team who was invited or joined too", async () => {
+    const { rows } = await read({ about: "team" });
+    expect(rows.map((row: { action: string }) => row.action)).toContain("c");
+  });
+
   it("never shows the link of an invitation, nor finds an entry by it", async () => {
     const { rows } = await read({ action: "c" });
     expect(rows).toHaveLength(1);

@@ -1,10 +1,13 @@
 import { apiKeys, auditLogs, user } from "@paylix/db/schema";
-import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contains, readListPage, type SearchParams } from "@/lib/list-page";
 import { orgScope } from "@/lib/org-scope";
 import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
 import AuditLogView from "./audit-log-view";
+
+/** Who is in the team belongs to "Team" as well. */
+const TEAM = ["team", "member", "invitation"];
 
 export default async function AuditLogPage({ searchParams }: { searchParams: SearchParams }) {
   const ctx = await getActiveOrgOrRedirect();
@@ -44,7 +47,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Sea
           scope,
           list.page.where,
           action ? eq(auditLogs.action, action) : undefined,
-          about ? eq(auditLogs.resourceType, about) : undefined,
+          about ? inArray(auditLogs.resourceType, about === "team" ? TEAM : [about]) : undefined,
           list.q
             ? or(
                 ilike(resourceId, like),
