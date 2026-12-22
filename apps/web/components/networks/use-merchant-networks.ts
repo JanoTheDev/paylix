@@ -65,8 +65,8 @@ interface Registry {
  *
  * `paymentType` deliberately does NOT trigger a refetch. It only decides which
  * tokens are marked `usable`, which is a pure mapping and therefore derived in
- * a `useMemo`. Refetching on every one-time/subscription flip would defeat the
- * point of UI-23 *and* hand callers a brand-new `settings` object on each flip,
+ * a `useMemo`. Refetching on every one-time/subscription flip would ask the
+ * server for the same thing *and* hand callers a brand-new `settings` object on each flip,
  * which silently re-ran their "apply account defaults" effects and clobbered
  * whatever the merchant had toggled.
  *

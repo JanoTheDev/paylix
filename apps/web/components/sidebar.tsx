@@ -23,9 +23,8 @@ import { useSystemStatus } from "@/components/system-status/use-system-status";
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { leaveTo } = useWorkspace();
-  // One shared poll for the whole app. `SidebarContent` renders twice on
-  // mobile-capable viewports (desktop aside + MobileNav sheet); the store
-  // keeps that to a single timer (UI-40).
+  // The menu is rendered twice on phones (hidden aside and sheet); the hook
+  // keeps one timer for both.
   const { indexerOnline, relayer: relayerStatus, keeper: keeperStatus } =
     useSystemStatus();
 
