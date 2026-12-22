@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { OnboardingStepper } from "@/components/onboarding-stepper";
 import { CopyableField } from "@/components/paykit";
+import { ConfirmAddressNotice } from "@/components/settings/security-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
@@ -32,7 +33,16 @@ export default function InvitePage() {
   const router = useRouter();
   const [rows, setRows] = useState(() => [makeRow(), makeRow(), makeRow()]);
   const [submitting, setSubmitting] = useState(false);
+  const [addressToConfirm, setAddressToConfirm] = useState<string | null>(null);
   const links = rows.filter((r) => r.link);
+
+  // Without this the server still says it, for each address.
+  useEffect(() => {
+    fetch("/api/settings/team")
+      .then((res) => res.json())
+      .then((team) => setAddressToConfirm(team.addressToConfirm ?? null))
+      .catch(() => {});
+  }, []);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -69,8 +79,17 @@ export default function InvitePage() {
         </div>
       )}
 
+      {addressToConfirm && (
+        <ConfirmAddressNotice
+          email={addressToConfirm}
+          reason="Invitations are mailed in your name, so confirm your own address first. You can also invite people later, in Settings."
+        />
+      )}
+
       <form onSubmit={save} className="space-y-8">
-        <div className="space-y-3">
+        {/* What is typed while the others are being sent would be lost. */}
+        <fieldset disabled={submitting} className="min-w-0 space-y-3">
+          <legend className="sr-only">Email addresses</legend>
           {rows
             .filter((r) => !r.link)
             .map((row, i) => (
@@ -99,7 +118,7 @@ export default function InvitePage() {
           >
             + Add another
           </button>
-        </div>
+        </fieldset>
         <div className="flex items-center gap-3">
           <Button type="submit" disabled={submitting}>
             {submitting ? "Inviting…" : "Invite"}

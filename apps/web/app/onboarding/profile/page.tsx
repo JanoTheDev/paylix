@@ -20,6 +20,7 @@ const EMPTY = {
 export default function ProfilePage() {
   const router = useRouter();
   const [form, setForm] = useState(EMPTY);
+  const [saved, setSaved] = useState(EMPTY);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,15 +29,16 @@ export default function ProfilePage() {
     fetch("/api/settings")
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => {
-        const saved = body?.businessProfile;
-        if (!saved) return;
-        setForm((typed) => {
-          const merged = { ...typed };
-          for (const key of Object.keys(EMPTY) as (keyof typeof EMPTY)[]) {
-            merged[key] = typed[key] || saved[key] || "";
-          }
-          return merged;
-        });
+        const profile = body?.businessProfile;
+        if (!profile) return;
+        const loaded = Object.fromEntries(
+          Object.keys(EMPTY).map((key) => [key, profile[key] ?? ""]),
+        ) as typeof EMPTY;
+        setSaved(loaded);
+        setForm((typed) => ({
+          ...loaded,
+          ...Object.fromEntries(Object.entries(typed).filter(([, value]) => value)),
+        }));
       })
       .catch(() => {});
   }, []);
@@ -44,8 +46,9 @@ export default function ProfilePage() {
   async function save() {
     setSubmitting(true);
     setError(null);
-    // An empty field here means "later", never "remove what is there".
-    const businessProfile = Object.fromEntries(Object.entries(form).filter(([, value]) => value.trim()));
+    const businessProfile = Object.fromEntries(
+      Object.entries(form).filter(([key, value]) => value.trim() !== saved[key as keyof typeof EMPTY]),
+    );
     try {
       if (Object.keys(businessProfile).length > 0) {
         const res = await fetch("/api/settings", {
