@@ -13,7 +13,7 @@ import type { SubscriptionDay } from "@/lib/analytics";
 import { formatDate } from "@/lib/format";
 import { chartCardClass, chartTheme, chartTitleClass, shortDay } from "./theme";
 
-interface SubscriptionsChartProps {
+export interface SubscriptionsChartProps {
   data: SubscriptionDay[];
 }
 

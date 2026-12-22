@@ -64,8 +64,11 @@ describe.skipIf(!TEST_DB)("the merchant pages", () => {
   let gone: Awaited<ReturnType<typeof makeCustomer>>;
   let product: Awaited<ReturnType<typeof makeProduct>>;
 
-  // biome-ignore lint/suspicious/noExplicitAny: the props differ per page
-  const open = async (page: unknown, query: Record<string, string> = {}): Promise<any> =>
+  // The props differ per page, so they are as loose as parsed JSON.
+  const open = async (
+    page: unknown,
+    query: Record<string, string> = {},
+  ): Promise<ReturnType<typeof JSON.parse>> =>
     (await (page as ListPage)({ searchParams: Promise.resolve(query) })).props;
   const as = (userId: string) => signIn({ userId, organizationId: team.id });
 

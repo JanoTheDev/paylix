@@ -13,7 +13,7 @@ import type { RevenueDay } from "@/lib/analytics";
 import { formatAmount, formatDate } from "@/lib/format";
 import { chartCardClass, chartTheme, chartTitleClass, shortDay } from "./theme";
 
-interface RevenueChartProps {
+export interface RevenueChartProps {
   data: RevenueDay[];
 }
 
