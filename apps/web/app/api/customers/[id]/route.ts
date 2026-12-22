@@ -1,154 +1,114 @@
-import { db } from "@/lib/db";
-import {
-  customers,
-  invoices,
-  payments,
-  products,
-  subscriptions,
-} from "@paylix/db/schema";
+import { customers, invoices, payments, products, subscriptions } from "@paylix/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { resolveActiveOrg } from "@/lib/require-active-org";
+import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
+import { updateCustomerSchema } from "@/lib/api-schemas/customers";
+import { db } from "@/lib/db";
+import { findCustomer } from "@/lib/find-customer";
 import { orgScope } from "@/lib/org-scope";
-import { z } from "zod";
+import { parseWith, readJsonBody } from "../../_shared/http";
 
-export async function GET(
-  _request: Request,
-  ctx: { params: Promise<{ id: string }> },
-) {
-  const orgCtx = await resolveActiveOrg();
-  if (!orgCtx.ok) return orgCtx.response;
-  const { organizationId, livemode } = orgCtx;
+const notFound = () => apiError("not_found", "Customer not found", 404);
 
-  const { id } = await ctx.params;
+export const GET = apiRoute<{ id: string }>(
+  { allowKey: true },
+  async (_request, caller, { id }) => {
+    const customer = await findCustomer(caller, id);
+    if (!customer) return notFound();
 
-  const [customer] = await db
-    .select()
-    .from(customers)
-    .where(and(eq(customers.id, id), orgScope(customers, { organizationId, livemode })))
-    .limit(1);
+    const [customerPayments, customerSubscriptions, customerInvoices] =
+      await Promise.all([
+        db
+          .select({
+            id: payments.id,
+            amount: payments.amount,
+            fee: payments.fee,
+            status: payments.status,
+            txHash: payments.txHash,
+            createdAt: payments.createdAt,
+            productName: products.name,
+            productType: products.type,
+            metadata: payments.metadata,
+            livemode: payments.livemode,
+          })
+          .from(payments)
+          .leftJoin(products, eq(payments.productId, products.id))
+          .where(and(eq(payments.customerId, customer.id), orgScope(payments, caller)))
+          .orderBy(desc(payments.createdAt)),
+        db
+          .select({
+            id: subscriptions.id,
+            status: subscriptions.status,
+            createdAt: subscriptions.createdAt,
+            nextChargeDate: subscriptions.nextChargeDate,
+            trialEndsAt: subscriptions.trialEndsAt,
+            productName: products.name,
+            metadata: subscriptions.metadata,
+            pausedBy: subscriptions.pausedBy,
+            livemode: subscriptions.livemode,
+          })
+          .from(subscriptions)
+          .leftJoin(products, eq(subscriptions.productId, products.id))
+          .where(
+            and(
+              eq(subscriptions.customerId, customer.id),
+              orgScope(subscriptions, caller),
+            ),
+          )
+          .orderBy(desc(subscriptions.createdAt)),
+        db
+          .select({
+            id: invoices.id,
+            number: invoices.number,
+            totalCents: invoices.totalCents,
+            currency: invoices.currency,
+            issuedAt: invoices.issuedAt,
+            emailStatus: invoices.emailStatus,
+            hostedToken: invoices.hostedToken,
+            livemode: invoices.livemode,
+          })
+          .from(invoices)
+          .where(
+            and(eq(invoices.customerId, customer.id), orgScope(invoices, caller)),
+          )
+          .orderBy(desc(invoices.issuedAt)),
+      ]);
 
-  if (!customer) return NextResponse.json({ error: { code: "not_found", message: "Customer not found" } }, { status: 404 });
+    return NextResponse.json({
+      customer,
+      payments: customerPayments,
+      subscriptions: customerSubscriptions,
+      invoices: customerInvoices,
+    });
+  },
+);
 
-  const [customerPayments, customerSubscriptions, customerInvoices] =
-    await Promise.all([
-      db
-        .select({
-          id: payments.id,
-          amount: payments.amount,
-          fee: payments.fee,
-          status: payments.status,
-          txHash: payments.txHash,
-          createdAt: payments.createdAt,
-          productName: products.name,
-          productType: products.type,
-          metadata: payments.metadata,
-          livemode: payments.livemode,
-        })
-        .from(payments)
-        .leftJoin(products, eq(payments.productId, products.id))
-        .where(and(eq(payments.customerId, id), orgScope(payments, { organizationId, livemode })))
-        .orderBy(desc(payments.createdAt)),
-      db
-        .select({
-          id: subscriptions.id,
-          status: subscriptions.status,
-          createdAt: subscriptions.createdAt,
-          nextChargeDate: subscriptions.nextChargeDate,
-          trialEndsAt: subscriptions.trialEndsAt,
-          productName: products.name,
-          metadata: subscriptions.metadata,
-          pausedBy: subscriptions.pausedBy,
-          livemode: subscriptions.livemode,
-        })
-        .from(subscriptions)
-        .leftJoin(products, eq(subscriptions.productId, products.id))
-        .where(
-          and(
-            eq(subscriptions.customerId, id),
-            orgScope(subscriptions, { organizationId, livemode }),
-          ),
-        )
-        .orderBy(desc(subscriptions.createdAt)),
-      db
-        .select({
-          id: invoices.id,
-          number: invoices.number,
-          totalCents: invoices.totalCents,
-          currency: invoices.currency,
-          issuedAt: invoices.issuedAt,
-          emailStatus: invoices.emailStatus,
-          hostedToken: invoices.hostedToken,
-          livemode: invoices.livemode,
-        })
-        .from(invoices)
-        .where(
-          and(eq(invoices.customerId, id), orgScope(invoices, { organizationId, livemode })),
-        )
-        .orderBy(desc(invoices.issuedAt)),
-    ]);
+export const PATCH = apiRoute<{ id: string }>(
+  { allowKey: true },
+  async (request, caller, { id }) => {
+    const body = await readJsonBody(request);
+    if (!body.ok) return body.response;
+    const parsed = parseWith(updateCustomerSchema, body.data);
+    if (!parsed.ok) return parsed.response;
 
-  return NextResponse.json({
-    customer,
-    payments: customerPayments,
-    subscriptions: customerSubscriptions,
-    invoices: customerInvoices,
-  });
-}
+    const { country, ...updates } = parsed.data;
+    const values = {
+      ...updates,
+      ...(country === undefined ? {} : { country: country?.toUpperCase() || null }),
+    };
+    if (Object.values(values).every((value) => value === undefined)) {
+      return apiError("invalid_request", "No fields to update");
+    }
 
-const patchSchema = z.object({
-  firstName: z.string().trim().max(100).nullish(),
-  lastName: z.string().trim().max(100).nullish(),
-  email: z.string().trim().email().nullish(),
-  walletAddress: z.string().trim().max(100).nullish(),
-  phone: z.string().trim().max(50).nullish(),
-  country: z.string().trim().length(2).nullish(),
-  taxId: z.string().trim().max(100).nullish(),
-  metadata: z.record(z.string(), z.string()).optional(),
-});
-
-export async function PATCH(
-  request: Request,
-  ctx: { params: Promise<{ id: string }> },
-) {
-  const orgCtx = await resolveActiveOrg();
-  if (!orgCtx.ok) return orgCtx.response;
-  const { organizationId, livemode } = orgCtx;
-
-  const { id } = await ctx.params;
-  const body = await request.json().catch(() => null);
-  const parsed = patchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: { code: "validation_failed", message: "Invalid input", details: parsed.error.flatten() } },
-      { status: 400 },
-    );
-  }
-  const data = parsed.data;
-
-  const updates: Record<string, unknown> = {};
-  if (data.firstName !== undefined) updates.firstName = data.firstName ?? null;
-  if (data.lastName !== undefined) updates.lastName = data.lastName ?? null;
-  if (data.email !== undefined) updates.email = data.email ?? null;
-  if (data.walletAddress !== undefined)
-    updates.walletAddress = data.walletAddress ?? null;
-  if (data.phone !== undefined) updates.phone = data.phone ?? null;
-  if (data.country !== undefined)
-    updates.country = data.country ? data.country.toUpperCase() : null;
-  if (data.taxId !== undefined) updates.taxId = data.taxId ?? null;
-  if (data.metadata !== undefined) updates.metadata = data.metadata;
-
-  if (Object.keys(updates).length === 0) {
-    return NextResponse.json({ error: { code: "invalid_request", message: "No fields to update" } }, { status: 400 });
-  }
-
-  const [updated] = await db
-    .update(customers)
-    .set(updates)
-    .where(and(eq(customers.id, id), orgScope(customers, { organizationId, livemode })))
-    .returning();
-
-  if (!updated) return NextResponse.json({ error: { code: "not_found", message: "Customer not found" } }, { status: 404 });
-
-  return NextResponse.json({ customer: updated });
-}
+    const customer = await findCustomer(caller, id);
+    if (!customer) return notFound();
+    const [updated] = await db
+      .update(customers)
+      .set(values)
+      .where(and(eq(customers.id, customer.id), orgScope(customers, caller)))
+      .returning();
+    if (!updated) return notFound();
+    return NextResponse.json({ customer: updated });
+  },
+);

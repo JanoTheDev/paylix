@@ -1,4 +1,4 @@
-import { and, desc } from "drizzle-orm";
+import { and, desc, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { customers } from "@paylix/db/schema";
 import { resolveActiveOrg } from "@/lib/require-active-org";
@@ -25,7 +25,7 @@ export async function GET() {
       createdAt: customers.createdAt,
     })
     .from(customers)
-    .where(and(orgScope(customers, { organizationId, livemode })))
+    .where(and(orgScope(customers, { organizationId, livemode }), isNull(customers.deletedAt)))
     .orderBy(desc(customers.createdAt))
     .limit(CSV_MAX_ROWS);
 

@@ -1,79 +1,57 @@
-import { authenticateApiKey } from "@/lib/api-auth";
-import { auth } from "@/lib/auth";
+import { invoices } from "@paylix/db/schema";
+import { and, eq, type SQL } from "drizzle-orm";
+import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
 import { db } from "@/lib/db";
-import { customers, invoices } from "@paylix/db/schema";
-import { and, desc, eq } from "drizzle-orm";
-import { headers } from "next/headers";
-import { NextResponse } from "next/server";
-import { requireActiveOrg } from "@/lib/require-active-org";
-import { getDashboardLivemode } from "@/lib/request-mode";
+import { findCustomer } from "@/lib/find-customer";
 import { orgScope } from "@/lib/org-scope";
+import { listResponse, pageOf, readPage } from "../../../_shared/pagination";
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  let organizationId: string | null = null;
-  let livemode = false;
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (session) {
-    try {
-      organizationId = requireActiveOrg(session);
-      livemode = await getDashboardLivemode();
-    } catch {
-      return NextResponse.json({ error: { code: "no_active_org", message: "No active team selected" } }, { status: 400 });
-    }
-  } else {
-    const apiAuth = await authenticateApiKey(request, "secret");
-    if (apiAuth?.rateLimitResponse) return apiAuth.rateLimitResponse;
-    if (apiAuth) {
-      organizationId = apiAuth.organizationId;
-      livemode = apiAuth.livemode;
-    }
-  }
-  if (!organizationId) return NextResponse.json({ error: { code: "unauthorized", message: "Authentication required" } }, { status: 401 });
+export const GET = apiRoute<{ id: string }>(
+  { allowKey: true },
+  async (request, caller, { id }) => {
+    const customer = await findCustomer(caller, id);
+    if (!customer) return apiError("not_found", "Customer not found", 404);
 
-  const { id } = await params;
-  const [customer] = await db
-    .select()
-    .from(customers)
-    .where(and(eq(customers.id, id), orgScope(customers, { organizationId, livemode })));
-  if (!customer) return NextResponse.json({ error: { code: "not_found", message: "Customer not found" } }, { status: 404 });
+    const scope = and(
+      orgScope(invoices, caller),
+      eq(invoices.customerId, customer.id),
+    ) as SQL;
+    const page = await readPage(request, invoices, scope, {
+      by: invoices.issuedAt,
+      fallback: 200,
+    });
+    if (!page.ok) return page.response;
 
-  const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+    const rows = await db
+      .select({
+        id: invoices.id,
+        number: invoices.number,
+        totalCents: invoices.totalCents,
+        subtotalCents: invoices.subtotalCents,
+        taxCents: invoices.taxCents,
+        taxLabel: invoices.taxLabel,
+        currency: invoices.currency,
+        issuedAt: invoices.issuedAt,
+        emailStatus: invoices.emailStatus,
+        hostedToken: invoices.hostedToken,
+      })
+      .from(invoices)
+      .where(and(scope, page.value.where))
+      .orderBy(...page.value.orderBy)
+      .limit(page.value.limit + 1);
 
-  const rows = await db
-    .select({
-      id: invoices.id,
-      number: invoices.number,
-      totalCents: invoices.totalCents,
-      currency: invoices.currency,
-      subtotalCents: invoices.subtotalCents,
-      taxCents: invoices.taxCents,
-      taxLabel: invoices.taxLabel,
-      issuedAt: invoices.issuedAt,
-      emailStatus: invoices.emailStatus,
-      hostedToken: invoices.hostedToken,
-    })
-    .from(invoices)
-    .where(eq(invoices.customerId, customer.id))
-    .orderBy(desc(invoices.issuedAt))
-    .limit(200);
-
-  return NextResponse.json({
-    invoices: rows.map((r) => ({
-      id: r.id,
-      number: r.number,
-      totalCents: r.totalCents,
-      subtotalCents: r.subtotalCents,
-      taxCents: r.taxCents,
-      taxLabel: r.taxLabel,
-      currency: r.currency,
-      issuedAt: r.issuedAt.toISOString(),
-      emailStatus: r.emailStatus,
-      hostedUrl: `${baseUrl}/i/${r.hostedToken}`,
-      invoicePdfUrl: `${baseUrl}/i/${r.hostedToken}/pdf`,
-      receiptPdfUrl: `${baseUrl}/i/${r.hostedToken}/receipt`,
-    })),
-  });
-}
+    const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+    const list = pageOf(rows, page.value);
+    return listResponse(
+      list.rows.map(({ hostedToken, ...row }) => ({
+        ...row,
+        hostedUrl: `${baseUrl}/i/${hostedToken}`,
+        invoicePdfUrl: `${baseUrl}/i/${hostedToken}/pdf`,
+        receiptPdfUrl: `${baseUrl}/i/${hostedToken}/receipt`,
+      })),
+      list.hasMore,
+      "invoices",
+    );
+  },
+);

@@ -1,61 +1,52 @@
-import { db } from "@/lib/db";
+import { randomBytes } from "node:crypto";
 import { customers } from "@paylix/db/schema";
+import { and, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { randomBytes } from "crypto";
-import { z } from "zod";
-import { resolveActiveOrg } from "@/lib/require-active-org";
+import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
+import { createCustomerSchema } from "@/lib/api-schemas/customers";
+import { db } from "@/lib/db";
 import { withIdempotency } from "@/lib/idempotency";
+import { orgScope } from "@/lib/org-scope";
+import { parseJsonBody, parseWith } from "../_shared/http";
+import { listResponse, pageOf, readPage } from "../_shared/pagination";
 
-const createSchema = z.object({
-  firstName: z.string().trim().max(100).nullish(),
-  lastName: z.string().trim().max(100).nullish(),
-  email: z.string().trim().email().nullish(),
-  walletAddress: z.string().trim().max(100).nullish(),
-  country: z.string().trim().length(2).nullish(),
-  taxId: z.string().trim().max(100).nullish(),
-  metadata: z.record(z.string(), z.string()).optional().default({}),
+export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
+  const scope = orgScope(customers, caller);
+  const page = await readPage(request, customers, scope);
+  if (!page.ok) return page.response;
+
+  const rows = await db
+    .select()
+    .from(customers)
+    .where(and(scope, isNull(customers.deletedAt), page.value.where))
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const list = pageOf(rows, page.value);
+  return listResponse(list.rows, list.hasMore, "customers");
 });
 
-export async function POST(request: Request) {
-  const ctx = await resolveActiveOrg();
-  if (!ctx.ok) return ctx.response;
-  const { organizationId, livemode } = ctx;
-
-  return withIdempotency(request, organizationId, async (rawBody) => {
-    let body: unknown;
-    try {
-      body = JSON.parse(rawBody);
-    } catch {
-      body = null;
-    }
-    const parsed = createSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: { code: "validation_failed", message: "Invalid input", details: parsed.error.flatten() } },
-        { status: 400 },
-      );
-    }
+export const POST = apiRoute({ allowKey: true }, (request, caller) =>
+  withIdempotency(request, caller, async (rawBody) => {
+    const body = parseJsonBody(rawBody);
+    if (!body.ok) return body.response;
+    const parsed = parseWith(createCustomerSchema, body.data);
+    if (!parsed.ok) return parsed.response;
     const data = parsed.data;
 
     if (!data.firstName && !data.lastName && !data.email && !data.walletAddress) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: "At least one of firstName, lastName, email, or walletAddress is required",
-          },
-        },
-        { status: 400 },
+      return apiError(
+        "validation_failed",
+        "At least one of firstName, lastName, email, or walletAddress is required",
       );
     }
 
-    const customerId = `manual_${randomBytes(6).toString("hex")}`;
     const [inserted] = await db
       .insert(customers)
       .values({
-        organizationId,
-        livemode,
-        customerId,
+        organizationId: caller.organizationId,
+        livemode: caller.livemode,
+        customerId: `manual_${randomBytes(6).toString("hex")}`,
         firstName: data.firstName ?? null,
         lastName: data.lastName ?? null,
         email: data.email ?? null,
@@ -68,5 +59,5 @@ export async function POST(request: Request) {
       .returning();
 
     return NextResponse.json({ customer: inserted });
-  });
-}
+  }),
+);
