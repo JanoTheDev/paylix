@@ -13,7 +13,8 @@ import { requireRole } from "../_shared/roles";
 
 const createKeySchema = z.object({
   name: z.string().min(1).max(100),
-  type: z.enum(["publishable", "secret"]),
+  // Nothing accepts a publishable key, so none are made.
+  type: z.literal("secret", { message: "Only secret keys can be created" }).default("secret"),
 });
 
 export async function GET() {
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
     resourceId: row.id,
     details: { name: row.name, type: row.type },
     ipAddress: clientIp(request),
+    livemode,
   });
 
   return NextResponse.json({ ...row, key }, { status: 201 });

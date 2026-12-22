@@ -15,6 +15,7 @@ import {
 import { withIdempotency } from "@/lib/idempotency";
 import { clientIp } from "../../../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../../../_shared/http";
+import { isUuid } from "../../../_shared/pagination";
 import { requireRole } from "../../../_shared/roles";
 
 const rotateSchema = z.object({
@@ -34,8 +35,9 @@ export async function POST(
   if (!role.ok) return role.response;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
-  return withIdempotency(request, organizationId, async (rawBody) => {
+  const rotate = async (rawBody: string) => {
     const body = parseJsonBody(rawBody);
     if (!body.ok) return body.response;
     const parsed = parseWith(rotateSchema, body.data);
@@ -71,8 +73,15 @@ export async function POST(
         rotatedAt: now,
         expiresAt,
       })
-      .where(eq(apiKeys.id, id))
+      // Of two people rotating at once, one would be handed a key that is
+      // already replaced. A key revoked meanwhile stays revoked.
+      .where(
+        and(eq(apiKeys.id, id), eq(apiKeys.keyHash, existing.keyHash), eq(apiKeys.isActive, true)),
+      )
       .returning();
+    if (!updated) {
+      return apiError("invalid_state", "This key was changed just now. Reload the page.", 409);
+    }
 
     void recordAudit({
       organizationId,
@@ -82,6 +91,7 @@ export async function POST(
       resourceId: id,
       details: { grace, expiresAt: expiresAt.toISOString() },
       ipAddress: clientIp(request),
+      livemode,
     });
 
     return NextResponse.json({
@@ -92,5 +102,6 @@ export async function POST(
       rotatedAt: updated.rotatedAt,
       expiresAt: updated.expiresAt,
     });
-  });
+  };
+  return withIdempotency(request, { organizationId, livemode }, rotate, { secretResponse: true });
 }

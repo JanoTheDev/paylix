@@ -7,6 +7,7 @@ import { orgScope } from "@/lib/org-scope";
 import { recordAudit } from "@/lib/audit";
 import { apiError } from "@/lib/api-error";
 import { clientIp } from "../../_shared/client-ip";
+import { isUuid } from "../../_shared/pagination";
 import { requireRole } from "../../_shared/roles";
 
 export async function DELETE(
@@ -22,12 +23,13 @@ export async function DELETE(
   if (!role.ok) return role.response;
 
   const { id } = await params;
+  if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
   const [updated] = await db
     .update(apiKeys)
     .set({ isActive: false })
     .where(and(eq(apiKeys.id, id), orgScope(apiKeys, { organizationId, livemode })))
-    .returning();
+    .returning({ id: apiKeys.id });
 
   if (!updated) {
     return apiError("not_found", "Not found", 404);
@@ -40,6 +42,7 @@ export async function DELETE(
     resourceType: "api_key",
     resourceId: id,
     ipAddress: clientIp(request),
+    livemode,
   });
 
   return NextResponse.json({ success: true });
