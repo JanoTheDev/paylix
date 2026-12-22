@@ -111,7 +111,8 @@ describe("payment requests", { timeout: 150_000 }, () => {
   test("two tabs, two wallets: only one payment is taken", async () => {
     const [first, second] = await Promise.all([createBuyer(lab), createBuyer(lab)]);
     const bill = await make();
-    const page = await (await visit(browser, first)).context.newPage();
+    const profile = await visit(browser, first);
+    const page = await profile.context.newPage();
     const one = await openCheckout(page, bill);
     expect(await openCheckout(page, bill)).toBe(one);
     // Nearly out of time, but still payable: the next tab gets one of its own.
@@ -122,8 +123,13 @@ describe("payment requests", { timeout: 150_000 }, () => {
     const signed = [await first.sign(one), await second.sign(two)];
     const answers = await Promise.all([first.relay(one, signed[0]), second.relay(two, signed[1])]);
     expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
-    const [winner, checkout] = answers[0].status === 200 ? [first, one] : [second, two];
+    const [winner, checkout, other] = answers[0].status === 200 ? [first, one, two] : [second, two, one];
     await winner.completed(checkout);
+    // Whoever still has the other checkout reads it before signing anything.
+    const left = await profile.checkout(other);
+    await left.getByRole("heading", { name: "This bill is already paid" }).waitFor();
+    expect(await payButton(left).count()).toBe(0);
+    await look(left, "checkout-bill-paid");
     // And not afterwards either.
     const late = answers[0].status === 200 ? await second.relay(two, signed[1]) : await first.relay(one, signed[0]);
     expect(late.status).toBeGreaterThanOrEqual(400);
@@ -135,8 +141,11 @@ describe("payment requests", { timeout: 150_000 }, () => {
     const stranger = await createMerchant(lab);
     const buyer = await createBuyer(lab);
     const bill = await make();
-    const page = await (await visit(browser, buyer)).context.newPage();
+    const profile = await visit(browser, buyer);
+    const page = await profile.context.newPage();
     const checkout = await openCheckout(page, bill);
+    const second = await profile.checkout(checkout);
+    await payButton(second).waitFor();
     await buyer.open(checkout);
     const signed = await buyer.sign(checkout);
     for (const [method, address] of [["GET", bill.id], ["POST", `${bill.id}/void`]]) {
@@ -145,6 +154,13 @@ describe("payment requests", { timeout: 150_000 }, () => {
     expect((await shop.api("POST", `/api/payment-requests/${bill.id}/void`)).body.status).toBe("void");
     expect((await buyer.relay(checkout, signed)).status).toBeGreaterThanOrEqual(400);
     expect(await buyer.balance()).toBe(1_000_000_000n);
+    // What the browser tells a page when its tab is looked at again.
+    await second.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await second.getByRole("heading", { name: "This bill was withdrawn" }).waitFor();
+    expect(await payButton(second).count()).toBe(0);
+    await second.reload();
+    await second.getByRole("heading", { name: "This bill was withdrawn" }).waitFor();
+    await look(second, "checkout-bill-void");
     await page.goto(bill.url);
     await page.getByRole("heading", { name: "This bill was withdrawn" }).waitFor();
     await look(page, "bill-void");

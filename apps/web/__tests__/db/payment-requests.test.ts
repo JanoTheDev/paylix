@@ -2,10 +2,14 @@
 // First: it sets the database address before anything opens a connection.
 import { call, db, hex, makeCustomer, makeMember, makePayment, makeTeam, signIn, TEST_DB, type Team } from "./setup";
 import { randomUUID } from "node:crypto";
+import { DEFAULT_NOTIFICATION_PREFERENCES } from "@paylix/db/notification-kinds";
 import {
   checkoutSessions,
   coupons,
+  customers,
   emailOutbox,
+  idempotencyKeys,
+  merchantProfiles,
   merchantPayoutWallets,
   paymentRequests,
   productPrices,
@@ -36,6 +40,7 @@ vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
 const list = await import("@/app/api/payment-requests/route");
 const one = await import("@/app/api/payment-requests/[id]/route");
 const { POST: voidRoute } = await import("@/app/api/payment-requests/[id]/void/route");
+const checkout = await import("@/app/api/checkout/[id]/route");
 const { POST: applyCoupon } = await import("@/app/api/checkout/[id]/apply-coupon/route");
 const { POST: sendRoute } = await import("@/app/api/payment-requests/[id]/send/route");
 const { GET: exportCsv } = await import("@/app/(dashboard)/payment-requests/export/route");
@@ -113,7 +118,8 @@ describe.skipIf(!TEST_DB)("payment requests", () => {
       subtotalAmount: 310_000_000n,
       taxAmount: 58_900_000n,
       buyerEmail: "ada@example.com",
-      buyerFirstName: "Ada Lovelace",
+      buyerFirstName: "Ada",
+      buyerLastName: "Lovelace",
       status: "active",
       ...USDC,
     });
@@ -121,6 +127,64 @@ describe.skipIf(!TEST_DB)("payment requests", () => {
     expect((await openedBy(bill.url)).id).toBe(session.id);
     const [product] = await db.select().from(products).where(eq(products.id, bill.id));
     expect(product).toMatchObject({ isInternal: true, name: "Design work and 1 more" });
+  });
+
+  it("gives who holds the link no way to the customer it names", async () => {
+    const customer = await makeCustomer(team, { customerId: "named", email: "own@home.example" });
+    const bill = await make({ customerId: "named", recipientEmail: "office@home.example" });
+    const session = await openedBy(bill.url);
+    const mine = { params: { id: session.id }, headers: { "x-checkout-key": session.clientSecret } };
+    const patch = (body: object) => call(checkout.PATCH, { ...mine, method: "PATCH", body });
+    expect(await refusal(await patch({ customer: { email: "evil@example.com" } }))).toEqual([409, "not_supported"]);
+    expect((await patch({ customer: { country: "DE" } })).status).toBe(200);
+    const [after] = await db.select().from(customers).where(eq(customers.id, customer.id));
+    expect(after).toEqual(customer);
+
+    const complete = async (customerId: string, of: { id: string; clientSecret: string }, billId: string) => {
+      const payment = await makePayment(team, billId, customerId);
+      await db.update(checkoutSessions).set({ status: "completed", completedAt: new Date(), paymentId: payment.id }).where(eq(checkoutSessions.id, of.id));
+      const answer = await call(checkout.GET, { params: { id: of.id }, headers: { "x-checkout-key": of.clientSecret } });
+      return answer.json();
+    };
+    expect(await complete(customer.id, session, bill.id)).toMatchObject({ status: "completed", portalToken: null, customerUuid: null });
+    // Nor when the payment itself made the customer.
+    const unnamed = await make();
+    const open = await openedBy(unnamed.url);
+    const fresh = await makeCustomer(team);
+    expect(await complete(fresh.id, open, unnamed.id)).toMatchObject({ portalToken: null, customerUuid: null });
+  });
+
+  it("never hands the payer a checkout that somebody restarted", async () => {
+    const bill = await make();
+    const first = await openedBy(bill.url);
+    await db.update(checkoutSessions).set({ status: "expired" }).where(eq(checkoutSessions.id, first.id));
+    const restarted = await createCheckoutSession({
+      organizationId: team.id,
+      livemode: false,
+      productId: bill.id,
+      currency: USDC,
+      ttlMs: 1_800_000,
+      paymentRequestId: bill.id,
+      restartedFrom: first.id,
+    });
+    if (!restarted.ok) throw new Error(restarted.code);
+    expect((await openedBy(bill.url)).id).not.toBe(restarted.session.id);
+    // A corrected address must not reach whoever restarted it.
+    await asMember();
+    await call(one.PATCH, { params: { id: bill.id }, method: "PATCH", body: { recipientEmail: "right@example.com" } });
+    const [after] = await db.select().from(checkoutSessions).where(eq(checkoutSessions.id, restarted.session.id));
+    expect(after.buyerEmail).toBeNull();
+  });
+
+  it("says in an open checkout that its bill was paid or withdrawn", async () => {
+    for (const status of ["paid", "void"] as const) {
+      const bill = await make();
+      const session = await openedBy(bill.url);
+      const read = async () => (await call(checkout.GET, { params: { id: session.id } })).json();
+      expect(await read()).toMatchObject({ status: "active", bill: null });
+      await db.update(paymentRequests).set({ status }).where(eq(paymentRequests.id, bill.id));
+      expect(await read()).toMatchObject({ status: "expired", bill: status });
+    }
   });
 
   it("takes no discount code: the sum is what the merchant billed", async () => {
@@ -276,6 +340,70 @@ describe.skipIf(!TEST_DB)("payment requests", () => {
 
     expect(await refusal(await change({ recipientEmail: null }))).toEqual([400, "validation_failed"]);
     expect(await refusal(await change({ lines: [] }))).toEqual([400, "validation_failed"]);
+  });
+
+  it("leaves the checkout alone when the form is saved with the same lines and tax", async () => {
+    const bill = await make({ taxRateBps: 1900 });
+    const session = await openedBy(bill.url);
+    await asMember();
+    const save = (body: object) => call(one.PATCH, { params: { id: bill.id }, method: "PATCH", body });
+    const form = {
+      recipientName: "Grace Brewster Hopper",
+      recipientEmail: "grace@example.com",
+      lines: WORK.lines,
+      taxRateBps: 1900,
+      taxLabel: null,
+      note: "typo",
+      dueAt: null,
+      remindersEnabled: true,
+    };
+    expect((await save(form)).status).toBe(200);
+    // The receipt goes to the corrected address.
+    expect(await openedBy(bill.url)).toMatchObject({
+      id: session.id,
+      buyerEmail: "grace@example.com",
+      buyerFirstName: "Grace",
+      buyerLastName: "Brewster Hopper",
+    });
+    expect((await save({})).status).toBe(200);
+    // While a payment is being checked, before it counts as sent.
+    await db.update(checkoutSessions).set({ relayInFlightAt: new Date() }).where(eq(checkoutSessions.id, session.id));
+    expect(await refusal(await save({ note: "later" }))).toEqual([409, "invalid_state"]);
+    await db.update(checkoutSessions).set({ relayInFlightAt: null }).where(eq(checkoutSessions.id, session.id));
+    // The same sum in other lines is another bill.
+    expect((await save({ ...form, lines: [{ description: "All", quantity: 1, unitAmount: "310000000" }] })).status).toBe(200);
+    expect((await openedBy(bill.url)).id).not.toBe(session.id);
+  });
+
+  it("is forgotten with the customer: every checkout, the note and the stored answer", async () => {
+    const customer = await makeCustomer(team, { customerId: "forget", email: "forget@home.example" });
+    const named = await post({ ...WORK, customerId: "forget", recipientEmail: undefined }, { "idempotency-key": randomUUID() });
+    expect(named.status).toBe(201);
+    // Named nobody; the payment made it theirs.
+    const bill = await make({ note: "Dear Ada" });
+    const first = await openedBy(bill.url);
+    await db.update(checkoutSessions).set({ status: "expired" }).where(eq(checkoutSessions.id, first.id));
+    const payment = await makePayment(team, bill.id, customer.id);
+    await db.update(paymentRequests).set({ status: "paid", paymentId: payment.id, customerId: customer.id }).where(eq(paymentRequests.id, bill.id));
+    expect(await eraseCustomer(customer)).toEqual({ paying: false, live: [] });
+    const [old] = await db.select().from(checkoutSessions).where(eq(checkoutSessions.id, first.id));
+    expect(old).toMatchObject({ buyerEmail: null, buyerFirstName: null, buyerLastName: null });
+    expect(await rowOf(bill.id)).toMatchObject({ status: "paid", note: null });
+    const answers = await db.select().from(idempotencyKeys).where(eq(idempotencyKeys.organizationId, team.id));
+    expect(answers.length).toBeGreaterThan(0);
+    expect(JSON.stringify(answers)).not.toContain("forget@home.example");
+  });
+
+  it("refuses to promise a mail that the team switched off", async () => {
+    const quiet = await makeTeam();
+    const notificationPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, paymentRequest: false };
+    await db
+      .insert(merchantProfiles)
+      .values({ organizationId: quiet.id, notificationPreferences })
+      .onConflictDoUpdate({ target: merchantProfiles.organizationId, set: { notificationPreferences } });
+    const refused = await call(list.POST, { key: quiet.key, body: { ...WORK, sendEmail: true } });
+    expect(await refusal(refused)).toEqual([409, "invalid_state"]);
+    expect(await db.$count(paymentRequests, eq(paymentRequests.organizationId, quiet.id))).toBe(0);
   });
 
   it("queues the mail with the bill, and again by hand a few times", async () => {
