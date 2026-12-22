@@ -30,7 +30,8 @@ export interface FirstCharge {
   amount: bigint;
   fee: bigint;
   timestamp: bigint;
-  logIndex: number;
+  /** Null when the event was kept without its charge: then unknown. */
+  logIndex: number | null;
 }
 
 export interface CreatedArgs {
@@ -96,10 +97,17 @@ export type ChainEvent<T extends EventType = EventType> = {
  */
 export function decodeLogs(
   logs: Log[],
-  source: { networkKey: string; livemode: boolean; paymentVault: Hex },
+  source: {
+    networkKey: string;
+    livemode: boolean;
+    paymentVault: Hex;
+    retiredPaymentVaults: Hex[];
+  },
 ): ChainEvent[] {
-  const vault = source.paymentVault.toLowerCase();
-  const isVault = (log: Log) => log.address.toLowerCase() === vault;
+  const vaults = [source.paymentVault, ...source.retiredPaymentVaults].map((address) =>
+    address.toLowerCase(),
+  );
+  const isVault = (log: Log) => vaults.includes(log.address.toLowerCase());
   const decoded = [
     ...parseEventLogs({ abi: VAULT_EVENTS, logs: logs.filter(isVault) }).map((log) => ({
       log,
@@ -149,7 +157,7 @@ export function decodeLogs(
     if (!charge) continue;
     firstCharges.add(charge);
     const { amount, fee, timestamp } = charge.args;
-    created.args.charge = { amount, fee, timestamp, logIndex: charge.logIndex ?? 0 };
+    created.args.charge = { amount, fee, timestamp, logIndex: charge.logIndex };
   }
   return events.filter((event) => !firstCharges.has(event));
 }

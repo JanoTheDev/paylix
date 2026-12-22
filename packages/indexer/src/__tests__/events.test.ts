@@ -25,10 +25,11 @@ describe("the events the listener asks for", () => {
 
 const VAULT = `0x${"a1".repeat(20)}` as const;
 const MANAGER = `0x${"b2".repeat(20)}` as const;
+const RETIRED_VAULT = `0x${"a0".repeat(20)}` as const;
 const RETIRED = `0x${"b3".repeat(20)}` as const;
 const A = `0x${"01".repeat(20)}` as const;
 const B = `0x${"02".repeat(20)}` as const;
-const source = { networkKey: "base", livemode: true, paymentVault: VAULT };
+const source = { networkKey: "base", livemode: true, paymentVault: VAULT, retiredPaymentVaults: [RETIRED_VAULT] };
 
 function log(
   abi: Abi,
@@ -139,6 +140,11 @@ describe("decodeLogs", () => {
       { index: 0 },
     );
     expect(decodeLogs([payment], source)[0]).toMatchObject({ type: "PaymentReceived" });
+    const old = { ...payment, address: RETIRED_VAULT };
+    expect(decodeLogs([old], source)[0]).toMatchObject({
+      type: "PaymentReceived",
+      contract: RETIRED_VAULT,
+    });
   });
 
   it("survives being stored as JSON", () => {

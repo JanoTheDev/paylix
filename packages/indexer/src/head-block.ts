@@ -1,3 +1,5 @@
+import { errorText } from "./error-text";
+
 export type BlockTag = "finalized" | "safe" | "latest";
 
 export const VALID_BLOCK_TAGS: BlockTag[] = ["finalized", "safe", "latest"];
@@ -52,7 +54,7 @@ export async function resolveHeadBlock(
       console.error(
         `[Listener] Failed to read the ${blockTag} head; falling back to ` +
           `latest - ${fallbackConfirmations} confirmations:`,
-        err instanceof Error ? err.message : err
+        errorText(err),
       );
     }
     // Degraded, but still confirmation-protected — never the bare head.

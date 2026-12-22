@@ -1,15 +1,19 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { unmatchedEvents } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   db,
   HAS_DB,
+  hex,
   keptEvent,
   makeSession,
   makeTeam,
   paymentFor,
   reloadSession,
 } from "./setup-db";
+import { deployments } from "../config";
 import { applyEvents, main } from "../ops";
 import { applyOrKeep } from "../unmatched";
 
@@ -67,5 +71,32 @@ describe.skipIf(!HAS_DB)("operator commands", () => {
     await expect(
       main(["rescan", "--network", "nowhere", "--from", "1", "--to", "2"]),
     ).rejects.toThrow("--network must be one of base-sepolia");
+  });
+
+  it("reads only blocks that are deep enough", async () => {
+    // Block 100 is the newest, base-sepolia asks for a few on top.
+    const receipt = { blockNumber: "0x63", logs: [], transactionHash: hex(32), type: "0x2" };
+    const rpc = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { id, method } = JSON.parse(Buffer.concat(chunks).toString());
+      const result =
+        method === "eth_blockNumber" ? "0x64" : method === "eth_getLogs" ? [] : receipt;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });
+    await new Promise<void>((done) => rpc.listen(0, "127.0.0.1", done));
+    const url = deployments[0].rpcUrl;
+    deployments[0].rpcUrl = `http://127.0.0.1:${(rpc.address() as AddressInfo).port}`;
+    try {
+      const rescan = (...args: string[]) => main(["rescan", "--network", "base-sepolia", ...args]);
+      await expect(rescan("--tx", hex(32))).rejects.toThrow("not confirmed");
+      await expect(rescan("--from", "90", "--to", "100")).rejects.toThrow("not confirmed");
+      await rescan("--from", "80", "--to", "90");
+      expect(lines).toContain("0 event(s) in blocks 80 to 90.");
+    } finally {
+      deployments[0].rpcUrl = url;
+      rpc.close();
+    }
   });
 });

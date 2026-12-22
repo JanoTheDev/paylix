@@ -7,6 +7,8 @@ export interface Deployment {
   rpcUrl: string;
   paymentVault: `0x${string}`;
   subscriptionManager: `0x${string}`;
+  /** Older payment contracts, whose last payments may not have been read yet. */
+  retiredPaymentVaults: `0x${string}`[];
   /** Older contracts on this network that still have subscribers. */
   retiredSubscriptionManagers: `0x${string}`[];
   chain: Chain;
@@ -24,6 +26,7 @@ function envKeys(networkKey: NetworkKey) {
     rpcUrl: `${p}_RPC_URL`,
     paymentVault: `${p}_PAYMENT_VAULT`,
     subscriptionManager: `${p}_SUBSCRIPTION_MANAGER`,
+    retiredPaymentVaults: `${p}_RETIRED_PAYMENT_VAULTS`,
     retiredSubscriptionManagers: `${p}_RETIRED_SUBSCRIPTION_MANAGERS`,
   };
 }
@@ -47,6 +50,19 @@ function requireAddress(env: Env, key: string): `0x${string}` {
   return v;
 }
 
+/** The comma-separated addresses in `key`, without `current`. */
+function retiredAddresses(env: Env, key: string, current: string): `0x${string}`[] {
+  return (env[key] ?? "")
+    .split(",")
+    .map((address) => address.trim())
+    .filter((address) => !isUnset(address))
+    .map((address) => {
+      if (isAddress(address)) return address;
+      throw new Error(`${key} holds an invalid Ethereum address: ${address}`);
+    })
+    .filter((address) => address.toLowerCase() !== current.toLowerCase());
+}
+
 /**
  * Parse per-chain deployment groups from env. A group is active once it names a
  * contract; then the RPC URL and both contracts are required. A group whose
@@ -56,7 +72,7 @@ function requireAddress(env: Env, key: string): `0x${string}` {
  * Env naming scheme: `${NETWORK_KEY_UPPER}_RPC_URL` / `_PAYMENT_VAULT` /
  * `_SUBSCRIPTION_MANAGER`, with hyphens replaced by underscores. Examples:
  *   BASE_SEPOLIA_RPC_URL, ARBITRUM_PAYMENT_VAULT, POLYGON_AMOY_SUBSCRIPTION_MANAGER.
- * Optional: `_RETIRED_SUBSCRIPTION_MANAGERS`, a comma-separated list.
+ * Optional, comma-separated: `_RETIRED_PAYMENT_VAULTS`, `_RETIRED_SUBSCRIPTION_MANAGERS`.
  */
 export function parseDeployments(env: Env): Deployment[] {
   const out: Deployment[] = [];
@@ -70,25 +86,19 @@ export function parseDeployments(env: Env): Deployment[] {
       throw new Error(`${k.rpcUrl} is required when its deployment group is active`);
     }
     const subscriptionManager = requireAddress(env, k.subscriptionManager);
-    const retired = (env[k.retiredSubscriptionManagers] ?? "")
-      .split(",")
-      .map((address) => address.trim())
-      .filter((address) => !isUnset(address))
-      .map((address) => {
-        if (isAddress(address)) return address;
-        throw new Error(
-          `${k.retiredSubscriptionManagers} holds an invalid Ethereum address: ${address}`,
-        );
-      });
+    const paymentVault = requireAddress(env, k.paymentVault);
 
     out.push({
       networkKey: key as NetworkKey,
       livemode: network.environment === "mainnet",
       rpcUrl,
-      paymentVault: requireAddress(env, k.paymentVault),
+      paymentVault,
       subscriptionManager,
-      retiredSubscriptionManagers: retired.filter(
-        (address) => address.toLowerCase() !== subscriptionManager.toLowerCase(),
+      retiredPaymentVaults: retiredAddresses(env, k.retiredPaymentVaults, paymentVault),
+      retiredSubscriptionManagers: retiredAddresses(
+        env,
+        k.retiredSubscriptionManagers,
+        subscriptionManager,
       ),
       chain: network.viemChain,
     });
@@ -102,6 +112,11 @@ export function parseDeployments(env: Env): Deployment[] {
   }
 
   return out;
+}
+
+/** Every payment contract on this network, current one first. */
+export function paymentVaultsOf(deployment: Deployment): `0x${string}`[] {
+  return [deployment.paymentVault, ...deployment.retiredPaymentVaults];
 }
 
 /** Every contract on this network that may hold live subscriptions, current one first. */

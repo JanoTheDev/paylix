@@ -117,7 +117,18 @@ describe("processWindow cursor advancement", () => {
     expect(result.aborted).toBe(false);
   });
 
-  it("does not retry a rate-limited chunk (backoff already happened upstream)", async () => {
+  it("reads a range that is refused for its size in smaller pieces", async () => {
+    const getEvents = vi.fn(async (from: bigint, to: bigint) => {
+      if (to - from >= 5n) throw new Error("query exceeded limit of 10000 results");
+      return [{ id: `log-${from}`, block: from }];
+    });
+    const { deps, cursorWrites } = makeDeps({ getEvents });
+    const result = await processWindow(deps, 1n, 20n);
+    expect(result).toMatchObject({ aborted: false, lastProcessed: 20n });
+    expect(cursorWrites).toEqual([5n, 10n, 15n, 20n]);
+  });
+
+  it("tries a rate-limited range once per size (backoff already happened upstream)", async () => {
     const getEvents = vi.fn(async () => {
       throw new Error("429 Too Many Requests");
     });
@@ -125,7 +136,7 @@ describe("processWindow cursor advancement", () => {
 
     const result = await processWindow(deps, 1n, 10n);
 
-    expect(getEvents).toHaveBeenCalledTimes(1);
+    expect(getEvents).toHaveBeenCalledTimes(4); // 10, 5, 2 and 1 blocks
     expect(cursorWrites).toEqual([]);
     expect(result.aborted).toBe(true);
   });

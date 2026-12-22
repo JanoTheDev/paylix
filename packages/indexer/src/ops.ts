@@ -10,7 +10,7 @@
  */
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { type Deployment, subscriptionManagersOf } from "@paylix/config/deployments";
+import type { Deployment } from "@paylix/config/deployments";
 import { createDb } from "@paylix/db/client";
 import { payments, systemStatus, unmatchedEvents } from "@paylix/db/schema";
 import { and, asc, eq, like } from "drizzle-orm";
@@ -19,7 +19,8 @@ import { config, deployments } from "./config";
 import { closeGaps, listGaps } from "./cursor";
 import { errorText } from "./error-text";
 import { type ChainEvent, decodeLogs } from "./events";
-import { createChainClient, fetchEvents } from "./listener";
+import { confirmedHead, contractsOf, createChainClient, fetchEvents } from "./listener";
+import { processWindow } from "./process-window";
 import { applyOrKeep } from "./unmatched";
 
 const db = createDb(config.databaseUrl);
@@ -104,12 +105,10 @@ async function rescanTx(
 ): Promise<void> {
   const [receipt, head] = await Promise.all([
     client.getTransactionReceipt({ hash }),
-    client.getBlockNumber({ cacheTime: 0 }),
+    confirmedHead(client, deployment),
   ]);
-  if (head - receipt.blockNumber < 1n) throw new Error("This transaction is not confirmed yet");
-  const ours = [deployment.paymentVault, ...subscriptionManagersOf(deployment)].map((address) =>
-    address.toLowerCase(),
-  );
+  if (receipt.blockNumber > head) throw new Error("This transaction is not confirmed yet");
+  const ours = contractsOf(deployment).map((address) => address.toLowerCase());
   const logs = receipt.logs.filter((log) => ours.includes(log.address.toLowerCase()));
   const events = decodeLogs(logs, deployment);
   if (events.length === 0) console.log("No Paylix event in this transaction.");
@@ -124,15 +123,25 @@ async function rescanRange(
   apply: boolean,
 ): Promise<void> {
   if (from > to) throw new Error("--from is after --to");
-  let found = 0;
-  for (let start = from; start <= to; start += CHUNK) {
-    const end = start + CHUNK - 1n > to ? to : start + CHUNK - 1n;
-    const events = await fetchEvents(client, deployment, start, end);
-    found += events.length;
-    await applyEvents(events, apply);
-  }
+  const head = await confirmedHead(client, deployment);
+  if (to > head) throw new Error(`Block ${to} is not confirmed yet, the last one is ${head}`);
+  const { events, aborted, lastProcessed } = await processWindow<ChainEvent>(
+    {
+      key: deployment.networkKey,
+      chunkSize: CHUNK,
+      delayMs: 0,
+      isStopped: () => false,
+      getEvents: (start, end) => fetchEvents(client, deployment, start, end),
+      apply: (event) => applyEvents([event], apply),
+      describe,
+      setLastBlock: async () => {},
+    },
+    from,
+    to,
+  );
+  if (aborted) throw new Error(`Stopped after block ${lastProcessed}, run it again from there`);
   if (apply) await closeGaps(deployment.networkKey, from, to);
-  console.log(`${found} event(s) in blocks ${from} to ${to}.`);
+  console.log(`${events} event(s) in blocks ${from} to ${to}.`);
 }
 
 const USAGE = `Usage:

@@ -1,6 +1,19 @@
-import { type Deployment, subscriptionManagersOf } from "@paylix/config/deployments";
+import {
+  type Deployment,
+  paymentVaultsOf,
+  subscriptionManagersOf,
+} from "@paylix/config/deployments";
 import { NETWORKS } from "@paylix/config/networks";
-import { createPublicClient, http, type Log, parseAbi, type PublicClient } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  http,
+  type Log,
+  parseAbi,
+  type PublicClient,
+} from "viem";
 import { deployments, parseNonNegativeIntEnv, parsePositiveIntEnv } from "./config";
 import { getLastBlock, setLastBlock } from "./cursor";
 import { errorText } from "./error-text";
@@ -138,6 +151,27 @@ export function createChainClient(deployment: Deployment): PublicClient {
   }) as PublicClient;
 }
 
+/** Every contract of this network, old and new. */
+export function contractsOf(deployment: Deployment): `0x${string}`[] {
+  return [...paymentVaultsOf(deployment), ...subscriptionManagersOf(deployment)];
+}
+
+/** The newest block that counts here: deep enough not to vanish any more. */
+export function confirmedHead(client: PublicClient, deployment: Deployment): Promise<bigint> {
+  const confirmations = confirmationsOf(deployment);
+  return resolveHeadBlock(client as unknown as HeadBlockClient, {
+    blockTag: BLOCK_TAG,
+    confirmations,
+    // Someone who asked for a tag did not ask for the unconfirmed tip.
+    fallbackConfirmations: confirmations > 0n ? confirmations : 5n,
+  });
+}
+
+const confirmationsOf = (deployment: Deployment) =>
+  BigInt(
+    parseNonNegativeIntEnv("INDEXER_CONFIRMATIONS", NETWORKS[deployment.networkKey].confirmations),
+  );
+
 /** All events of this deployment's contracts, old and new, in chain order. */
 export async function fetchEvents(
   client: PublicClient,
@@ -148,7 +182,7 @@ export async function fetchEvents(
   const logs = await withRateLimitRetry(
     () =>
       client.getLogs({
-        address: [deployment.paymentVault, ...subscriptionManagersOf(deployment)],
+        address: contractsOf(deployment),
         events: [...VAULT_EVENTS, ...MANAGER_EVENTS],
         fromBlock,
         toBlock,
@@ -162,19 +196,16 @@ async function runChain(chain: ChainState): Promise<void> {
   const { deployment, tag } = chain;
   const network = NETWORKS[deployment.networkKey];
   const pollMs = parsePositiveIntEnv("RPC_POLL_INTERVAL_MS", network.pollIntervalMs);
-  const confirmations = BigInt(
-    parseNonNegativeIntEnv("INDEXER_CONFIRMATIONS", network.confirmations),
-  );
   const client = createChainClient(deployment);
   console.log(
-    `[Listener ${tag}] Vault ${deployment.paymentVault}, subscriptions ` +
+    `[Listener ${tag}] Payments ${paymentVaultsOf(deployment).join(", ")}, subscriptions ` +
       `${subscriptionManagersOf(deployment).join(", ")}, ` +
-      `${BLOCK_TAG ? `block tag ${BLOCK_TAG}` : `${confirmations} confirmations`}, every ${pollMs} ms`,
+      `${BLOCK_TAG ? `block tag ${BLOCK_TAG}` : `${confirmationsOf(deployment)} confirmations`}, every ${pollMs} ms`,
   );
 
   while (!stopped) {
     try {
-      const complete = await pollOnce(chain, client, confirmations);
+      const complete = await pollOnce(chain, client);
       if (chain.contractVersion === null) await checkVersion(chain, client);
       if (complete) {
         if (chain.failures >= FAILURES_UNTIL_DEGRADED) console.log(`[Listener ${tag}] Recovered`);
@@ -202,24 +233,17 @@ async function runChain(chain: ChainState): Promise<void> {
 }
 
 /** Reads everything up to the confirmed head. False when it stopped halfway. */
-async function pollOnce(
-  chain: ChainState,
-  client: PublicClient,
-  confirmations: bigint,
-): Promise<boolean> {
+async function pollOnce(chain: ChainState, client: PublicClient): Promise<boolean> {
   const { deployment } = chain;
   const { networkKey } = deployment;
-  const head = await resolveHeadBlock(client as unknown as HeadBlockClient, {
-    blockTag: BLOCK_TAG,
-    confirmations,
-    // Someone who asked for a tag did not ask for the unconfirmed tip.
-    fallbackConfirmations: confirmations > 0n ? confirmations : 5n,
-  });
+  const head = await confirmedHead(client, deployment);
   chain.head = head;
   chain.cursor = await getLastBlock(networkKey);
 
-  // A first start begins at the head. Later ones go on where the last one
-  // stopped, however long ago that was: no block is ever left out.
+  // A first start begins at the head, and remembers it before it reads. Later
+  // ones go on where the last one stopped, however long ago that was: no block
+  // is ever left out.
+  if (chain.cursor === null && head > 0n) await setLastBlock(networkKey, head - 1n);
   const from =
     chain.cursor === null
       ? head
@@ -261,13 +285,27 @@ async function checkVersion(chain: ChainState, client: PublicClient): Promise<vo
     );
     return;
   }
-  chain.contractVersion = await client
-    .readContract({
+  try {
+    chain.contractVersion = await client.readContract({
       address: deployment.subscriptionManager,
       abi: VERSION_ABI,
       functionName: "version",
-    })
-    .catch(() => "1");
+    });
+  } catch (err) {
+    // Version 1 has no such function. A timeout says nothing; ask again later.
+    const answered =
+      err instanceof BaseError &&
+      err.walk(
+        (cause) =>
+          cause instanceof ContractFunctionZeroDataError ||
+          cause instanceof ContractFunctionRevertedError,
+      );
+    if (!answered) {
+      console.warn(`[Listener ${tag}] The contract version could not be read: ${errorText(err)}`);
+      return;
+    }
+    chain.contractVersion = "1";
+  }
   if (chain.contractVersion !== "2") {
     console.error(
       `[Listener ${tag}] The contracts are version ${chain.contractVersion}, this server needs version 2. ` +

@@ -102,4 +102,18 @@ describe("resolveHeadBlock", () => {
       resolveHeadBlock(client, { confirmations: 0n, fallbackConfirmations: 5n }),
     ).resolves.toBe(1000n);
   });
+
+  it("does not log the RPC address when the tag cannot be read", async () => {
+    const client = makeClient({
+      getBlock: vi.fn(async () => {
+        throw new Error("fetch failed: https://rpc.example.com/v2/secret-key");
+      }),
+    });
+    await resolveHeadBlock(client, {
+      blockTag: "safe",
+      confirmations: 5n,
+      fallbackConfirmations: 5n,
+    });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret-key");
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseDeployments, subscriptionManagersOf } from "../deployments";
+import { parseDeployments, paymentVaultsOf, subscriptionManagersOf } from "../deployments";
 
 describe("parseDeployments", () => {
   it("returns a single test deployment when only base-sepolia env vars are set", () => {
@@ -100,6 +100,18 @@ describe("parseDeployments", () => {
     BASE_SEPOLIA_PAYMENT_VAULT: "0x1111111111111111111111111111111111111111",
     BASE_SEPOLIA_SUBSCRIPTION_MANAGER: "0x2222222222222222222222222222222222222222",
   };
+
+  it("lists old payment contracts beside the current one", () => {
+    const old = "0x3333333333333333333333333333333333333333";
+    const parse = (value: string) =>
+      parseDeployments({ ...SEPOLIA, BASE_SEPOLIA_RETIRED_PAYMENT_VAULTS: value })[0];
+    expect(paymentVaultsOf(parse(`${old}, ${SEPOLIA.BASE_SEPOLIA_PAYMENT_VAULT}`))).toEqual([
+      SEPOLIA.BASE_SEPOLIA_PAYMENT_VAULT,
+      old,
+    ]);
+    expect(() => parse("0x12")).toThrow("BASE_SEPOLIA_RETIRED_PAYMENT_VAULTS");
+  });
+
   const ZERO = "0x0000000000000000000000000000000000000000";
 
   it.each([

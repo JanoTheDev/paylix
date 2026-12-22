@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChainEvent } from "../events";
+import * as cursor from "../cursor";
 import * as listener from "../listener";
 
 const chain = vi.hoisted(() => ({
@@ -8,6 +9,8 @@ const chain = vi.hoisted(() => ({
   cursors: new Map<string, bigint>(),
   kept: [] as ChainEvent[],
   logs: [] as unknown[],
+  version: () => "2",
+  failLogs: 0,
 }));
 
 vi.mock("../config", async () => {
@@ -18,6 +21,7 @@ vi.mock("../config", async () => {
     rpcUrl: networkKey,
     paymentVault: `0x${"a1".repeat(20)}`,
     subscriptionManager: `0x${"b2".repeat(20)}`,
+    retiredPaymentVaults: networkKey === "base" ? [`0x${"a0".repeat(20)}`] : [],
     retiredSubscriptionManagers: networkKey === "base" ? [`0x${"b3".repeat(20)}`] : [],
   });
   return {
@@ -46,7 +50,7 @@ vi.mock("viem", async (original) => ({
   createPublicClient: ({ transport }: { transport: string }) => ({
     getBlockNumber: async () => chain.heads[transport](),
     getCode: async () => "0x60",
-    readContract: async () => "2",
+    readContract: async () => chain.version(),
     getLogs: async (args: { fromBlock: bigint; toBlock: bigint; address: string[] }) => {
       chain.reads.push({
         url: transport,
@@ -54,6 +58,7 @@ vi.mock("viem", async (original) => ({
         to: args.toBlock,
         address: args.address,
       });
+      if (chain.failLogs-- > 0) throw new Error("bad gateway");
       return [];
     },
   }),
@@ -117,6 +122,31 @@ describe("the listener", () => {
     start();
     await vi.waitFor(() => expect(listener.isChainCaughtUp("base")).toBe(true));
     const read = chain.reads.find(({ url }) => url === "base");
-    expect(read?.address).toHaveLength(3);
+    expect(read?.address).toHaveLength(4);
+  });
+
+  it("starts where it first stood, also when that read failed", async () => {
+    let head = 100n;
+    chain.heads = { base: () => head++, "base-sepolia": () => 50n };
+    chain.cursors.set("base-sepolia", 45n);
+    vi.spyOn(cursor, "setLastBlock");
+    start();
+    await vi.waitFor(() => expect(chain.cursors.get("base")).toBeDefined());
+    // Block 95 was the confirmed head of the first poll; 94 is what lies before it.
+    expect(vi.mocked(cursor.setLastBlock).mock.calls.find(([key]) => key === "base")?.[1]).toBe(94n);
+  });
+
+  it("does not take a timeout for an old contract", async () => {
+    chain.heads = { base: () => 50n, "base-sepolia": () => 50n };
+    let answers = false;
+    chain.version = () => {
+      if (!answers) throw new Error("timeout");
+      return "2";
+    };
+    start();
+    await vi.waitFor(() => expect(listener.isChainCaughtUp("base")).toBe(true));
+    expect(listener.getChainHealth()[0].contractVersion).toBeNull();
+    answers = true;
+    await vi.waitFor(() => expect(listener.getChainHealth()[0].contractVersion).toBe("2"));
   });
 });
