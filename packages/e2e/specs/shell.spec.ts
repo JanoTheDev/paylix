@@ -205,7 +205,8 @@ describe("the dashboard frame", () => {
     // The page fetches itself anew behind the dialog, which must stay.
     await (await refreshed).finished();
     await page.waitForTimeout(500);
-    expect(await copy.isVisible()).toBe(true);
+    // Within reach too, however long the link is.
+    await copy.click({ trial: true });
     await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
     await copy.waitFor({ state: "hidden" });
     await menu(page).getByRole("link", { name: "Checkout Links" }).click();
