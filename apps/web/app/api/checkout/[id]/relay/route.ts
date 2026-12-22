@@ -19,6 +19,12 @@ import {
   settleRelay,
   type SignedTransaction,
 } from "@/lib/relayer";
+import {
+  finishChange,
+  holdOldCharge,
+  loadChange,
+  releaseOldCharge,
+} from "@/lib/subscription-change";
 import { clientIpKey } from "../../../_shared/client-ip";
 import { readJsonBody } from "../../../_shared/http";
 import { releaseRelay } from "@paylix/db/relay-state";
@@ -94,9 +100,15 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
   if (!open.ok) throw refused(open.error, 409);
 
   const deployment = deploymentFor(session);
+  // Another plan or wallet starts when the paid period ends, and has no trial.
+  const change = await loadChange(session);
+  if (change && !change.ok) throw new RelayError(change.code, change.message, change.status);
   const trialLength = session.type === "subscription" ? trialSeconds(product) : 0;
-  const trialEndsAt =
-    trialLength > 0 && !input.acceptPaid ? new Date(Date.now() + trialLength * 1000) : null;
+  const trialEndsAt = change
+    ? change.startsAt
+    : trialLength > 0 && !input.acceptPaid
+      ? new Date(Date.now() + trialLength * 1000)
+      : null;
 
   const terms = termsOf(session, product, input, deployment, trialEndsAt !== null);
   const deadline = trialEndsAt
@@ -107,7 +119,7 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
 
   if (trialEndsAt) {
     const [email] = await Promise.all([
-      requireTrialBuyer(session, input.buyer, deployment),
+      change ? null : requireTrialBuyer(session, input.buyer, deployment),
       requireNotBlocked(session, input.buyer),
       checkTrialOnChain(terms, input, deployment),
     ]);
@@ -119,8 +131,10 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
       intentSignature,
       trialEndsAt,
       email,
+      change,
     });
     await approveNow(session, terms, input, deployment);
+    if (change) await finishChange(change);
     return started;
   }
 
@@ -131,7 +145,20 @@ async function relay(id: string, lock: Date, input: ValidatedRelayInput) {
     terms.isSubscription ? requireNoSubscription(session, input.buyer) : null,
   ]);
   await requireGasAllowance(session);
-  return { txHash: await send(session, lock, input.buyer, terms, { data, gas }, deployment) };
+  const held = change && (await holdOldCharge(change));
+  if (change && !held) {
+    throw new RelayError(
+      "invalid_state",
+      "The overdue payment is being taken right now. Try again in a few minutes.",
+      409,
+    );
+  }
+  try {
+    return { txHash: await send(session, lock, input.buyer, terms, { data, gas }, deployment) };
+  } catch (err) {
+    if (change && held) await releaseOldCharge(change, held);
+    throw err;
+  }
 }
 
 /**

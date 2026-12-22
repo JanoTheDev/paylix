@@ -13,6 +13,7 @@ import { db } from "@/lib/db";
 import type { WebDeployment } from "@/lib/deployment";
 import { isDisposableEmail, normalizeEmail } from "@/lib/email-normalize";
 import { signPortalToken } from "@/lib/portal-tokens";
+import { type PlannedChange, takeOver } from "@/lib/subscription-change";
 import { checkWalletActivity } from "@/lib/wallet-activity";
 import { baseUnitsPerCentFor, nativeUnitsToCentsSaturating } from "../../../_shared/token-scale";
 import type { Tx } from "../edit-session";
@@ -81,7 +82,10 @@ export interface TrialStart {
   /** Checked against the buyer's wallet, with the nonce appended. */
   intentSignature: Hex;
   trialEndsAt: Date;
-  email: string;
+  /** Null for a change, which needs none. */
+  email: string | null;
+  /** Another subscription that this one takes over from. */
+  change?: PlannedChange | null;
 }
 
 /**
@@ -89,26 +93,28 @@ export interface TrialStart {
  * what is charged when the trial ends, and they prove who the buyer is.
  */
 export async function startTrial(start: TrialStart) {
-  const { session, terms, input, trialEndsAt } = start;
+  const { session, terms, input, trialEndsAt, change } = start;
   const { buyer } = input;
 
   const started = await db.transaction(async (tx) => {
-    // One trial per buyer, also when two checkouts start one at the same time.
-    await holdLock(
-      tx,
-      `trial:${session.organizationId}:${session.livemode}:${session.productId}`,
-    );
-    const earlier = await checkExistingSubscription({
-      organizationId: session.organizationId,
-      livemode: session.livemode,
-      productId: session.productId,
-      buyerWallet: buyer,
-      customerIdentifier: session.customerId,
-      buyerEmail: start.email,
-      intent: "trial",
-      reader: tx,
-    });
-    if (earlier.exists) throw trialUnavailable();
+    if (!change) {
+      // One trial per buyer, also when two checkouts start one at the same time.
+      await holdLock(
+        tx,
+        `trial:${session.organizationId}:${session.livemode}:${session.productId}`,
+      );
+      const earlier = await checkExistingSubscription({
+        organizationId: session.organizationId,
+        livemode: session.livemode,
+        productId: session.productId,
+        buyerWallet: buyer,
+        customerIdentifier: session.customerId,
+        buyerEmail: start.email,
+        intent: "trial",
+        reader: tx,
+      });
+      if (earlier.exists) throw trialUnavailable();
+    }
 
     const { customer, isBuyer } = await findOrCreateCustomer(tx, session, buyer, start.email);
     const [subscription] = await tx
@@ -131,9 +137,24 @@ export async function startTrial(start: TrialStart) {
         appliedCouponId: session.appliedCouponId,
         quantity: session.quantity,
         metadata: session.metadata ?? {},
+        ...(change && {
+          replacesSubscriptionId: change.old.id,
+          // It is no trial, so there is nothing to welcome the customer to.
+          trialStartedEmailSentAt: new Date(),
+        }),
       })
       .returning();
     await completeTrialSession(tx, session, start.lock, buyer, subscription.id);
+
+    const result = {
+      subscriptionId: subscription.id,
+      customerUuid: isBuyer ? customer.id : null,
+    };
+    if (change) {
+      const refused = await takeOver(tx, change, subscription, customer);
+      if (refused) throw new RelayError(refused.code, refused.message, refused.status);
+      return result;
+    }
 
     await enqueueWebhook(tx, {
       organizationId: session.organizationId,
@@ -149,7 +170,7 @@ export async function startTrial(start: TrialStart) {
         metadata: subscription.metadata ?? {},
       },
     });
-    return { subscriptionId: subscription.id, customerUuid: isBuyer ? customer.id : null };
+    return result;
   });
 
   return {
@@ -233,7 +254,7 @@ async function findOrCreateCustomer(
   tx: Tx,
   session: CheckoutSession,
   buyer: Hex,
-  email: string,
+  email: string | null,
 ): Promise<{ customer: Customer; isBuyer: boolean }> {
   const key = {
     organizationId: session.organizationId,
@@ -249,9 +270,15 @@ async function findOrCreateCustomer(
     country: session.buyerCountry,
     taxId: session.buyerTaxId,
   };
+  const isPublic = !!(session.paymentLinkId || session.restartedFrom);
   const [created] = await tx
     .insert(customers)
-    .values({ ...key, ...details })
+    .values({
+      ...key,
+      ...details,
+      // Mails to this address will carry the customer's portal link.
+      email: session.customerId && isPublic ? null : email,
+    })
     .onConflictDoNothing()
     .returning();
   if (created) return { customer: created, isBuyer: true };
@@ -273,12 +300,15 @@ async function findOrCreateCustomer(
 
   // Anybody can open a public link or a restart, so those never touch the
   // record of a customer whose wallet they have not shown.
-  if (!isBuyer && (session.paymentLinkId || session.restartedFrom)) {
+  if (!isBuyer && isPublic) {
     return { customer: existing, isBuyer };
   }
+  // The wallet proves who pays, not who typed the address in an open checkout.
+  const emailIsTheirs = !!session.customerId && !isPublic;
   const missing = Object.fromEntries(
     Object.entries(details).filter(
-      ([field, value]) => value && !existing[field as keyof typeof details],
+      ([field, value]) =>
+        value && !existing[field as keyof typeof details] && (field !== "email" || emailIsTheirs),
     ),
   );
   if (Object.keys(missing).length === 0) return { customer: existing, isBuyer };
