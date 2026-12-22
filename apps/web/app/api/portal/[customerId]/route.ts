@@ -1,40 +1,24 @@
 import { db } from "@/lib/db";
 import {
-  customers,
   subscriptions,
   payments,
   products,
 } from "@paylix/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { requirePortalCustomerId } from "@/lib/portal-auth";
+import { requirePortalCustomer } from "@/lib/portal-auth";
 
-// Token-protected endpoint. The caller must pass `?token=` signed by
-// `signPortalToken(customerId)`. Dashboard users mint these via the
-// `/api/customers/[id]/portal-url` helper.
+/** What the portal page shows, as JSON. */
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ customerId: string }> }
+  { params }: { params: Promise<{ customerId: string }> },
 ) {
   const { customerId } = await params;
-
-  const portal = await requirePortalCustomerId(request, customerId);
+  const token = new URL(request.url).searchParams.get("token");
+  const portal = await requirePortalCustomer(request, { customerId, token });
   if (!portal.ok) return portal.response;
-
-  const [customer] = await db
-    .select({
-      id: customers.id,
-      customerId: customers.customerId,
-      email: customers.email,
-      firstName: customers.firstName,
-      lastName: customers.lastName,
-    })
-    .from(customers)
-    .where(eq(customers.id, customerId));
-
-  if (!customer) {
-    return NextResponse.json({ error: { code: "not_found", message: "Customer not found" } }, { status: 404 });
-  }
+  const { id, customerId: ownId, email, firstName, lastName } = portal.customer;
+  const customer = { id, customerId: ownId, email, firstName, lastName };
 
   const subs = await db
     .select({

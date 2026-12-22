@@ -69,8 +69,17 @@ function safeVerify(fn: () => boolean): boolean {
   }
 }
 
-export function signPortalToken(customerId: string): string {
-  const exp = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
+/**
+ * A link lives a day: long enough to be sent on by the merchant. An expired
+ * one offers to mail a new one, so there is no reason to make it live longer.
+ * The indexer signs the links in its mails in the same format.
+ */
+export const PORTAL_LINK_MS = 24 * 60 * 60 * 1000;
+/** How long the browser stays signed in after opening a link. */
+export const PORTAL_SESSION_MS = 4 * 60 * 60 * 1000;
+
+export function signPortalToken(customerId: string, validForMs = PORTAL_LINK_MS): string {
+  const exp = Date.now() + validForMs;
   const payload = `${customerId}.${exp}`;
   const sig = createHmac("sha256", getPortalSecret())
     .update(payload)

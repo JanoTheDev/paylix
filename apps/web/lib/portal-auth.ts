@@ -1,155 +1,90 @@
-import { and, eq } from "drizzle-orm";
+import { type Customer, customers } from "@paylix/db/schema";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { subscriptions } from "@paylix/db/schema";
-import { db } from "./db";
+import { isUuid } from "@/app/api/_shared/pagination";
 import { apiError } from "./api-error";
-import { verifyPortalToken } from "./portal-tokens";
-import { checkRateLimitAsync } from "./rate-limit";
 import { getClientIp } from "./client-ip";
+import { db } from "./db";
+import { PORTAL_SESSION_MS, signPortalToken, verifyPortalToken } from "./portal-tokens";
+import { checkRateLimitAsync } from "./rate-limit";
 
 /**
- * Single implementation of "authenticate a customer-portal request".
- *
- * The 11 portal routes each hand-rolled `verifyPortalToken` + an ownership
- * comparison, and had already drifted: some read the token from the body,
- * some from the query string; some answered `invalid_token`, some
- * `unauthorized`; one compared ownership with a redundant double-`eq`.
- * Route everything through here so the error shape and the checks stay
- * identical.
+ * Signing in to the customer portal. A link carries a signed token once; the
+ * browser swaps it for a cookie that no script can read, so the token does not
+ * stay in the address bar, the history or a screenshot.
  */
+
+/** One per customer: people buy from more than one shop on the same server. */
+export const portalCookieName = (customerId: string) => `paylix_portal_${customerId}`;
+
+export function setPortalCookie(response: NextResponse, customerId: string): void {
+  response.cookies.set(
+    portalCookieName(customerId),
+    signPortalToken(customerId, PORTAL_SESSION_MS),
+    {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: (process.env.BETTER_AUTH_URL ?? "").startsWith("https://"),
+      path: "/",
+      maxAge: PORTAL_SESSION_MS / 1000,
+    },
+  );
+}
+
+function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return null;
+}
 
 export type PortalAuth =
-  | { ok: true; customerId: string }
+  | { ok: true; customer: Customer }
   | { ok: false; response: NextResponse };
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUESTS_PER_MINUTE = 60;
 
-function unauthorized(): { ok: false; response: NextResponse } {
-  // One generic message for every failure mode (missing, malformed, expired,
-  // wrong customer) so the endpoint can't be used to probe customer ids.
-  return {
-    ok: false,
-    response: apiError("invalid_token", "Invalid or expired portal token", 401),
-  };
-}
-
-const PORTAL_LIMIT_PER_MINUTE = 60;
-
-/**
- * Per-IP throttle. Portal tokens are HMACs, but the endpoints behind them
- * expose full billing history, so brute-force attempts shouldn't be free.
- * Every entry point goes through this — an unthrottled sibling is the same
- * hole with a different name.
- */
-async function portalRateLimit(
-  request: Request,
-): Promise<NextResponse | null> {
-  const ip = getClientIp(request);
-  const rl = await checkRateLimitAsync(
-    `portal:${ip}`,
-    PORTAL_LIMIT_PER_MINUTE,
-    60_000,
-  );
-  if (rl.ok) return null;
-  const retryAfter = String(Math.ceil((rl.retryAfterMs ?? 0) / 1000));
-  return NextResponse.json(
-    {
-      error: {
-        code: "rate_limited",
-        message: `Too many portal requests. Retry in ${retryAfter}s`,
-      },
-    },
-    { status: 429, headers: { "Retry-After": retryAfter } },
-  );
+async function tooMany(key: string): Promise<NextResponse | null> {
+  const { ok, retryAfterMs } = await checkRateLimitAsync(key, REQUESTS_PER_MINUTE, 60_000);
+  if (ok) return null;
+  const seconds = Math.ceil((retryAfterMs ?? 0) / 1000);
+  const response = apiError("rate_limited", `Too many requests. Try again in ${seconds}s.`, 429);
+  response.headers.set("Retry-After", String(seconds));
+  return response;
 }
 
 /**
- * Verify a portal token against a customer id, taking both from the request
- * (query string first, then an already-parsed body object).
+ * Who is asking, from the cookie, or from `token` in the body for callers
+ * without a browser. A deleted customer is refused unless `allowDeleted` is
+ * set: they must still be able to stop paying, and nothing else.
  */
 export async function requirePortalCustomer(
   request: Request,
-  body?: Record<string, unknown> | null,
+  input: { customerId?: unknown; token?: unknown },
+  options: { allowDeleted?: boolean } = {},
 ): Promise<PortalAuth> {
-  const url = new URL(request.url);
-  const token =
-    url.searchParams.get("token") ??
-    (typeof body?.token === "string" ? body.token : null);
-  const customerId =
-    url.searchParams.get("customerId") ??
-    (typeof body?.customerId === "string" ? body.customerId : null);
+  // The same words for every reason, so nobody can find out which ids exist.
+  const refused = (): PortalAuth => ({
+    ok: false,
+    response: apiError("invalid_token", "Your portal session has ended. Open the portal link again.", 401),
+  });
+  const { customerId } = input;
+  const cookie =
+    typeof customerId === "string" && isUuid(customerId)
+      ? readCookie(request, portalCookieName(customerId))
+      : null;
+  const token = cookie ?? (typeof input.token === "string" ? input.token : "");
+  const valid = typeof customerId === "string" && verifyPortalToken(token, customerId);
 
-  const limited = await portalRateLimit(request);
+  const limited = await tooMany(valid ? `portal:${customerId}` : `portal-ip:${getClientIp(request)}`);
   if (limited) return { ok: false, response: limited };
+  if (!valid) return refused();
+  // Browsers send the cookie along from other sites of the same domain too.
+  const from = request.headers.get("sec-fetch-site");
+  if (cookie && request.method !== "GET" && from && from !== "same-origin") return refused();
 
-  if (!token || !customerId || !UUID_RE.test(customerId)) return unauthorized();
-  if (!verifyPortalToken(token, customerId)) return unauthorized();
-
-  return { ok: true, customerId };
-}
-
-/**
- * Same as above but for routes whose customer id comes from the path segment
- * (`/api/portal/[customerId]` — the billing-history endpoint). Rate-limited
- * identically.
- */
-export async function requirePortalCustomerId(
-  request: Request,
-  customerId: string,
-  body?: Record<string, unknown> | null,
-): Promise<PortalAuth> {
-  const url = new URL(request.url);
-  const token =
-    url.searchParams.get("token") ??
-    (typeof body?.token === "string" ? body.token : null);
-
-  const limited = await portalRateLimit(request);
-  if (limited) return { ok: false, response: limited };
-
-  if (!token || !customerId || !UUID_RE.test(customerId)) return unauthorized();
-  if (!verifyPortalToken(token, customerId)) return unauthorized();
-  return { ok: true, customerId };
-}
-
-export type OwnedSubscription =
-  | { ok: true; subscription: typeof subscriptions.$inferSelect }
-  | { ok: false; response: NextResponse };
-
-/**
- * Load a subscription and prove it belongs to the authenticated customer.
- * The ownership predicate is part of the WHERE clause, so a mismatch can
- * never be missed by a forgotten JS comparison.
- */
-export async function requireOwnedSubscription(
-  customerId: string,
-  subscriptionId: string,
-): Promise<OwnedSubscription> {
-  if (!subscriptionId || !UUID_RE.test(subscriptionId)) {
-    return {
-      ok: false,
-      response: apiError("not_found", "Subscription not found", 404),
-    };
-  }
-
-  const [sub] = await db
-    .select()
-    .from(subscriptions)
-    .where(
-      and(
-        eq(subscriptions.id, subscriptionId),
-        eq(subscriptions.customerId, customerId),
-      ),
-    )
-    .limit(1);
-
-  if (!sub) {
-    // 404 rather than 403: "exists but isn't yours" is itself information.
-    return {
-      ok: false,
-      response: apiError("not_found", "Subscription not found", 404),
-    };
-  }
-
-  return { ok: true, subscription: sub };
+  const [customer] = await db.select().from(customers).where(eq(customers.id, customerId));
+  if (!customer || (customer.deletedAt && !options.allowDeleted)) return refused();
+  return { ok: true, customer };
 }
