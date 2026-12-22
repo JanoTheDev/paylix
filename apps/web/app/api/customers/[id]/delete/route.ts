@@ -1,38 +1,72 @@
-import { db } from "@/lib/db";
 import { customers } from "@paylix/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { resolveActiveOrg } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
+import { z } from "zod/v4";
+import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
 import { recordAudit } from "@/lib/audit";
+import { eraseCustomer, liveSubscriptions } from "@/lib/customer-data";
+import { db } from "@/lib/db";
+import { findCustomer } from "@/lib/find-customer";
+import { withIdempotency } from "@/lib/idempotency";
+import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { clientIp } from "../../../_shared/client-ip";
+import { parseJsonBody, parseWith } from "../../../_shared/http";
 
-export async function POST(
-  request: Request,
-  ctx: { params: Promise<{ id: string }> },
-) {
-  const orgCtx = await resolveActiveOrg();
-  if (!orgCtx.ok) return orgCtx.response;
-  const { organizationId, userId, livemode } = orgCtx;
+const schema = z.object({
+  /** Also remove the personal data, which cannot be undone. */
+  erase: z.boolean().optional(),
+});
 
-  const { id } = await ctx.params;
+/**
+ * Hides a customer. With `{"erase": true}` their personal data is removed too,
+ * also from a customer who was deleted before.
+ */
+export const POST = apiRoute<{ id: string }>(
+  { allowKey: true, roles: PRIVILEGED_ROLES },
+  (request, caller, { id }) =>
+    withIdempotency(request, caller, async (rawBody) => {
+      const body = parseJsonBody(rawBody);
+      if (!body.ok) return body.response;
+      const parsed = parseWith(schema, body.data ?? {});
+      if (!parsed.ok) return parsed.response;
+      const erase = parsed.data.erase ?? false;
 
-  const [updated] = await db
-    .update(customers)
-    .set({ deletedAt: new Date() })
-    .where(and(eq(customers.id, id), orgScope(customers, { organizationId, livemode })))
-    .returning({ id: customers.id });
+      const customer = await findCustomer(caller, id, { includeDeleted: erase });
+      if (!customer) return apiError("not_found", "Customer not found", 404);
 
-  if (!updated) return NextResponse.json({ error: { code: "not_found", message: "Customer not found" } }, { status: 404 });
+      const live = erase
+        ? await eraseCustomer(customer)
+        : await liveSubscriptions(db, customer.id);
+      if (erase && live.length > 0) {
+        return apiError(
+          "invalid_state",
+          `Cancel the customer's subscriptions first: ${live.map((s) => s.id).join(", ")}`,
+          409,
+        );
+      }
+      if (!erase) {
+        await db
+          .update(customers)
+          .set({ deletedAt: new Date() })
+          .where(and(eq(customers.id, customer.id), isNull(customers.deletedAt)));
+      }
 
-  void recordAudit({
-    organizationId,
-    userId,
-    action: "customer.deleted",
-    resourceType: "customer",
-    resourceId: id,
-    ipAddress: clientIp(request),
-  });
-
-  return NextResponse.json({ ok: true });
-}
+      void recordAudit({
+        organizationId: caller.organizationId,
+        livemode: caller.livemode,
+        userId: caller.userId,
+        apiKeyId: caller.apiKeyId,
+        action: erase ? "customer.erased" : "customer.deleted",
+        resourceType: "customer",
+        resourceId: customer.id,
+        ipAddress: clientIp(request),
+      });
+      // Deleting does not stop a subscription; say which ones go on.
+      return NextResponse.json({
+        ok: true,
+        erased: erase,
+        liveSubscriptions: live.map((s) => s.id),
+      });
+    }),
+);
