@@ -122,7 +122,9 @@ describe("paying", () => {
     const buyer = await createBuyer(lab);
     const checkout = await shop.checkout(await shop.product(), { token: "USDC" });
     await lab.indexer!.kill();
-    await buyer.pay(checkout);
+    const { txHash } = await buyer.pay(checkout);
+    // On the chain before the jump, or the signature would really be too old.
+    expect((await lab.live.client.waitForTransactionReceipt({ hash: txHash! })).status).toBe("success");
     await lab.advance(2 * 86_400);
     expect((await shop.session(checkout)).expires_at.getTime()).toBeLessThan(lab.now().getTime());
     await lab.startIndexer();
