@@ -120,6 +120,21 @@ describe.skipIf(!testServerUrl)("webhook outbox and sender", () => {
     });
   });
 
+  it("an endpoint deleted at the same moment does not undo the payment", async () => {
+    const org = await team();
+    await endpoint(org, "/gone");
+    await endpoint(org, "/stays");
+    let writing: Promise<void> | undefined;
+    await database.sql.begin(async (tx) => {
+      await tx`DELETE FROM webhooks WHERE url LIKE '%/gone'`;
+      writing = pay(org);
+      writing.catch(() => {});
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    await writing;
+    expect(await rows()).toHaveLength(1);
+  });
+
   it("sends within two seconds, signed over the bytes on the wire", async () => {
     const org = await team();
     await endpoint(org, "/hook");

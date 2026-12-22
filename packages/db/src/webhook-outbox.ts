@@ -55,7 +55,9 @@ export async function enqueueWebhook(
         eq(webhooks.isActive, true),
         sql`${input.event} = any(${webhooks.events})`,
       ),
-    );
+    )
+    // One deleted in between would break the insert, and with it the caller's change.
+    .for("key share");
   if (endpoints.length === 0) return;
 
   const payload = buildEnvelope(input);

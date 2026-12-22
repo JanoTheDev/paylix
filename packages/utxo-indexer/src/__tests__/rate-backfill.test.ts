@@ -50,7 +50,7 @@ function makeSelectChain() {
       return chain;
     },
   };
-  for (const m of ["where", "orderBy", "limit", "offset", "innerJoin"]) {
+  for (const m of ["where", "orderBy", "limit", "offset", "innerJoin", "for"]) {
     chain[m] = () => chain;
   }
   // biome-ignore lint/suspicious/noThenProperty: deliberate thenable mock for chainable query builder
