@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NETWORKS } from "@paylix/config/networks";
 import {
   checkoutSessions,
@@ -504,7 +504,7 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
         .insert(paymentRequests)
         .values({
           organizationId: team.id,
-          tokenHash: "x",
+          tokenHash: randomUUID(),
           lines: [],
           subtotalAmount: 100_000_000n,
           amount: 100_000_000n,
