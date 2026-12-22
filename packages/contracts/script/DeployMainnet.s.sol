@@ -35,7 +35,10 @@ contract DeployMainnet is Script {
         address relayer = vm.envAddress("RELAYER_ADDRESS");
         address keeper = vm.envAddress("KEEPER_ADDRESS");
         address usdc = vm.envAddress("USDC_ADDRESS");
-        address[] memory tokens = vm.envOr("ACCEPTED_TOKENS", ",", new address[](0));
+        // Not envOr with a list: that takes a list it cannot read for a missing one.
+        address[] memory tokens = bytes(vm.envOr("ACCEPTED_TOKENS", string(""))).length == 0
+            ? new address[](0)
+            : vm.envAddress("ACCEPTED_TOKENS", ",");
         // No hardcoded addresses — the owner is always supplied by the operator.
         address multisig = vm.envAddress("MULTISIG_OWNER");
         uint256 platformFee = 50;

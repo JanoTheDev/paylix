@@ -44,6 +44,20 @@ contract DeployTest is Test {
         DeployMainnet mainnet = new DeployMainnet();
         vm.expectRevert("ACCEPTED_TOKENS: not a contract");
         mainnet.run();
+        vm.setEnv("ACCEPTED_TOKENS", string.concat(vm.toString(address(extraA)), ","));
+        vm.expectRevert();
+        mainnet.run();
+        vm.setEnv("ACCEPTED_TOKENS", "");
+        (vault,) = mainnet.run();
+        assertFalse(vault.acceptedTokens(address(extraA)), "blank means none");
+
+        DeployTestnet testnet = new DeployTestnet();
+        vm.setEnv("MULTISIG_OWNER", "0x1234");
+        vm.expectRevert();
+        testnet.run();
+        vm.setEnv("MULTISIG_OWNER", "");
+        (vault,) = testnet.run();
+        assertEq(vault.owner(), vm.addr(deployerKey), "blank keeps the deployer");
     }
 
     function _check(

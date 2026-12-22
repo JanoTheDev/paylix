@@ -19,8 +19,13 @@ contract DeployTestnet is Script {
         address platformWallet = vm.envAddress("PLATFORM_WALLET");
         address relayer = vm.envAddress("RELAYER_ADDRESS");
         address keeper = vm.envAddress("KEEPER_ADDRESS");
-        address[] memory tokens = vm.envOr("ACCEPTED_TOKENS", ",", new address[](0));
-        address multisig = vm.envOr("MULTISIG_OWNER", address(0));
+        // Not envOr with the real type: that takes a value it cannot read for a missing one.
+        address[] memory tokens = bytes(vm.envOr("ACCEPTED_TOKENS", string(""))).length == 0
+            ? new address[](0)
+            : vm.envAddress("ACCEPTED_TOKENS", ",");
+        address multisig = bytes(vm.envOr("MULTISIG_OWNER", string(""))).length == 0
+            ? address(0)
+            : vm.envAddress("MULTISIG_OWNER");
         uint256 platformFee = 50;
 
         require(platformWallet != address(0), "PLATFORM_WALLET unset");
