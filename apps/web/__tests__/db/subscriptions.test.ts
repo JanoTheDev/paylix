@@ -432,6 +432,16 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
     expect((await act(held.id, "extend-trial", { days: 1 })).status).toBe(409);
   });
 
+  it("lists those of one customer, by the merchant's id or ours", async () => {
+    const { GET } = await import("@/app/api/subscriptions/route");
+    const sub = await makeSub();
+    const [customer] = await db.select().from(customers).where(eq(customers.id, sub.customerId));
+    for (const id of [customer.id, customer.customerId]) {
+      const answer = await call(GET, { key: team.key, path: `/x?customerId=${id}` });
+      expect(await answer.json()).toMatchObject([{ id: sub.id }]);
+    }
+  });
+
   it("never shows a stored signature, and does not find another team's rows", async () => {
     const sub = await makeSub({ amount: 5n, pendingPermitSignature: signature(inDays(1)) });
     const { GET, PATCH } = await import("@/app/api/subscriptions/[id]/route");

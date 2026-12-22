@@ -1,6 +1,7 @@
-import { customers, subscriptionStatusEnum, subscriptions } from "@paylix/db/schema";
+import { subscriptionStatusEnum, subscriptions } from "@paylix/db/schema";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import { apiRoute } from "@/lib/api-route";
+import { customerIdFilter } from "@/lib/find-customer";
 import { orgScope } from "@/lib/org-scope";
 import { listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
 import { selectSubscriptions } from "./_select";
@@ -11,7 +12,7 @@ export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
   const params = new URL(request.url).searchParams;
 
   const customerId = params.get("customerId");
-  if (customerId) filters.push(eq(customers.customerId, customerId));
+  if (customerId) filters.push(customerIdFilter(customerId));
 
   const status = readChoice(params, "status", subscriptionStatusEnum.enumValues);
   if (!status.ok) return status.response;
