@@ -46,7 +46,9 @@ export function SearchField({
 
   useEffect(() => {
     const wanted = text.trim();
-    if (wanted === asked) return;
+    // One search at a time: a late answer to an older one would replace the
+    // rows of the newer one, whatever the address says.
+    if (wanted === asked || pending) return;
     const timer = setTimeout(() => {
       const next = new URLSearchParams(params);
       for (const name of resets) next.delete(name);
@@ -58,7 +60,7 @@ export function SearchField({
       );
     }, 300);
     return () => clearTimeout(timer);
-  }, [text, asked, params, param, resets, pathname, router]);
+  }, [text, asked, pending, params, param, resets, pathname, router]);
 
   return (
     <Input

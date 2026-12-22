@@ -1,6 +1,6 @@
 /** The frame around every dashboard page: menu, team, mode, sign out. */
 import type { BrowserContextOptions, Page } from "playwright-core";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { type LabBrowser, openBrowser } from "../src/browser";
 import { type Buyer, createBuyer } from "../src/buyer";
 import { type Lab, startLab } from "../src/lab";
@@ -25,6 +25,11 @@ afterAll(async () => {
   await browser?.close();
   await Promise.all([shop?.receiver.close(), other?.receiver.close()]);
   await lab?.stop();
+});
+
+// Some tests put the first merchant in the second team too.
+afterEach(async () => {
+  await lab.sql`DELETE FROM member WHERE organization_id = ${other.org} AND user_id = ${shop.user}`;
 });
 
 async function signedIn(as: Merchant, options: BrowserContextOptions = {}, cookies = "") {
@@ -91,7 +96,6 @@ describe("the dashboard frame", () => {
       expect(await p.getByText("Beans of the first").count()).toBe(0);
       await p.getByRole("button", { name: new RegExp(`Team: ${name}`) }).waitFor();
     }
-    await lab.sql`DELETE FROM member WHERE id = 'second-team'`;
   });
 
   test("a switch that fails says so and keeps the page", async () => {
@@ -104,7 +108,6 @@ describe("the dashboard frame", () => {
     await page.getByRole("menuitem", { name }).click();
     await page.getByText("Could not switch the team").waitFor();
     await page.getByText("Beans of the first").first().waitFor();
-    await lab.sql`DELETE FROM member WHERE id = 'third-team'`;
   });
 
   test("a switch whose answer is lost shows the team the server is in", async () => {
@@ -112,15 +115,20 @@ describe("the dashboard frame", () => {
     const [{ name }] = await lab.sql`SELECT name FROM organization WHERE id = ${other.org}`;
     const page = await (await signedIn(shop)).context.newPage();
     await page.goto(`${APP_URL}/products`);
+    let status = 0;
     await page.route("**/organization/set-active", async (route) => {
-      await route.fetch();
+      const { cookie } = await route.request().allHeaders();
+      const answer = await fetch(`${lab.url}/api/auth/organization/set-active`, {
+        method: "POST", headers: { "content-type": "application/json", origin: APP_URL, cookie }, body: route.request().postData(),
+      });
+      status = answer.status;
       await route.abort();
     });
     await page.getByRole("button", { name: /Switch team/ }).click();
     await page.getByRole("menuitem", { name }).click();
     await page.getByText("Tea of the second").first().waitFor();
+    expect(status).toBe(200);
     expect(await page.getByText("Beans of the first").count()).toBe(0);
-    await lab.sql`DELETE FROM member WHERE id = 'fourth-team'`;
   });
 
   test("joining a team in one tab moves the others along", async () => {
@@ -138,7 +146,6 @@ describe("the dashboard frame", () => {
     await first.getByRole("button", { name: new RegExp(`Team: ${name}`) }).waitFor();
     await first.getByText("Tea of the second").first().waitFor();
     expect(await first.getByText("Beans of the first").count()).toBe(0);
-    await lab.sql`DELETE FROM member WHERE organization_id = ${other.org} AND user_id = ${shop.user}`;
   });
 
   test("a search cleared before its answer stays cleared", async () => {
@@ -153,10 +160,10 @@ describe("the dashboard frame", () => {
     await field.fill("nothing");
     await asked;
     await field.fill("");
-    await page.waitForTimeout(2_500);
+    await page.getByText("No products found").waitFor();
+    await page.getByText("Beans of the first").first().waitFor();
     expect(await field.inputValue()).toBe("");
     expect(page.url()).not.toContain("q=");
-    await page.getByText("Beans of the first").first().waitFor();
 
     // An address with a search fills the field.
     await page.goto(`${APP_URL}/products?q=beans`);
@@ -166,7 +173,7 @@ describe("the dashboard frame", () => {
   test("a link made on one page is on the list that was open just before", async () => {
     const page = await (await signedIn(shop)).context.newPage();
     await page.goto(`${APP_URL}/checkout-links`);
-    await page.getByRole("heading", { level: 1, name: "Checkout Links" }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Checkouts" }).waitFor();
     const rows = page.getByRole("row", { name: /Beans of the first/ });
     const before = await rows.count();
     await menu(page).getByRole("link", { name: "Products" }).click();
