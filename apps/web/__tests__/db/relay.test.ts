@@ -415,7 +415,9 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       for (const [code, values] of cases) {
         expect((await pay(await makeSession(values))).code).toBe(code);
       }
-      expect((await relay({ id: "nope" }, await sign(await makeSession(), newBuyer()))).status).toBe(404);
+      const known = await makeSession();
+      const body = await sign(known, newBuyer());
+      expect((await relay({ ...known, id: "nope" }, body)).status).toBe(404);
       expect(node.attempts).toBe(0);
     });
 
@@ -773,7 +775,7 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       const owner = newBuyer();
       const customer = await makeCustomer(team, { walletAddress: owner.address });
       const { id: productId } = await makeProduct(team, PLAN);
-      const values = { onChainId: "77", nextChargeDate: trialEnd(20) };
+      const values = { onChainId: String(randomInt(1e12)), nextChargeDate: trialEnd(20) };
       const old = await makeOld(productId, customer.id, owner, values);
       const change = await makePlan({
         productId,

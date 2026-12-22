@@ -21,10 +21,10 @@ afterEach(() => {
 afterAll(() => lab?.stop());
 
 const DAY = 86_400;
-const ready = async (product?: string) => {
+const ready = async (product?: string, seller = shop) => {
   const [buyer, checkout] = await Promise.all([
     createBuyer(lab),
-    shop.checkout(product ?? (await shop.product()), { token: "USDC" }),
+    seller.checkout(product ?? (await seller.product()), { token: "USDC" }),
   ]);
   await buyer.open(checkout);
   return { buyer, checkout };
@@ -111,7 +111,7 @@ describe("never twice, never stranded", () => {
 describe("never for a stranger", () => {
   test("B4 another merchant's wallet or checkout", async () => {
     const { buyer, checkout } = await ready();
-    const other = await ready();
+    const other = await ready(undefined, await createMerchant(lab));
     const elsewhere = await buyer.sign(checkout, { merchantWallet: buyer.address });
     expect((await buyer.relay(checkout, elsewhere)).body.error.code).toBe("invalid_signature");
     const signed = await buyer.sign(checkout);
@@ -125,8 +125,13 @@ describe("never for a stranger", () => {
     const old = await buyer.relay(checkout, await buyer.sign(checkout, { deadline: past }));
     expect(old.body.error.code).toBe("deadline_passed");
     const signed = await buyer.sign(checkout);
-    const elsewhere = { ...signed, networkKey: lab.test.networkKey };
-    expect((await buyer.relay(checkout, elsewhere)).status).toBe(400);
+    // Everything the same but the chain the wallet signs for.
+    const { chainId } = lab.live;
+    lab.live.chainId = lab.test.chainId;
+    const elsewhere = await buyer.sign(checkout).finally(() => {
+      lab.live.chainId = chainId;
+    });
+    expect((await buyer.relay(checkout, elsewhere)).body.error.code).toBe("invalid_signature");
     expect((await buyer.relay(checkout, signed)).status).toBe(200);
     await buyer.completed(checkout);
     expect((await buyer.relay(checkout, signed)).status).toBe(409);
@@ -137,6 +142,8 @@ describe("never for a stranger", () => {
     const plan = await shop.product({ every: "monthly", trialDays: 7 });
     const checkout = await shop.checkout(plan, { token: "USDC", customerId: "victim" });
     const [victim, thief] = await Promise.all([createBuyer(lab), createBuyer(lab)]);
+    await lab.sql`INSERT INTO customers (organization_id, customer_id, livemode, wallet_address)
+      SELECT organization_id, 'victim', livemode, ${victim.address} FROM checkout_sessions WHERE id = ${checkout}`;
     await thief.open(checkout);
     await thief.details(checkout, { email: "thief@shop.test" });
     const signed = await thief.sign(checkout);
@@ -147,9 +154,9 @@ describe("never for a stranger", () => {
     expect(badPermit.body.error.code).toBe("invalid_signature");
     expect(await shop.subscriptions()).toHaveLength(0);
 
-    // The real buyer still gets the trial, and it is charged at its end.
+    // Whoever signs for themselves gets the trial, but not the victim's portal.
     const answer = await thief.relay(checkout, signed);
-    expect(answer).toMatchObject({ status: 200, body: { trial: true } });
+    expect(answer).toMatchObject({ status: 200, body: { trial: true, portalToken: null, customerUuid: null } });
     // The approval is on chain, so another purchase cannot void it.
     const [subscription] = await shop.subscriptions();
     expect(subscription.status).toBe("trialing");
