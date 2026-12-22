@@ -652,6 +652,33 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     expect(Number(tries[10].headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
+  it("stops a team that used up its gas for the day, before anything is sent", async () => {
+    process.env.RELAYER_DAILY_LIMIT_PER_TEAM = "2";
+    try {
+      const own = await makeTeam();
+      const { id: productId } = await makeProduct(own);
+      const sessions = [];
+      for (let i = 0; i < 3; i++) {
+        sessions.push(await makeSession({ organizationId: own.id, productId }));
+      }
+      const answers = [];
+      __clearAllBuckets();
+      for (const [i, session] of sessions.entries()) {
+        const response = await call(POST, {
+          params: { id: session.id },
+          body: await sign(session, newBuyer()),
+          headers: { "x-forwarded-for": `10.8.8.${i}` },
+        });
+        answers.push(response.status);
+      }
+      expect(answers).toEqual([200, 200, 429]);
+      expect(node.attempts).toBe(2);
+      expect(await reload(sessions[2])).toMatchObject({ relayTxHash: null, relayInFlightAt: null });
+    } finally {
+      delete process.env.RELAYER_DAILY_LIMIT_PER_TEAM;
+    }
+  });
+
   it("lets a past_due customer buy again, but not an active one", async () => {
     const { id: productId } = await makeProduct(team, PLAN);
     const buyer = newBuyer();
