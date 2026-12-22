@@ -223,12 +223,12 @@ describe("handleSubscriptionCreated trial activation", () => {
     selectResults.push([]);
     // 2nd select: trial-match query -> returns the trialing row
     selectResults.push([TRIAL_ROW]);
-    // 3rd select: product lookup for invoice
-    selectResults.push([{ id: "prod_1", name: "Test Product", taxRateBps: null, taxLabel: null, reverseChargeEligible: false }]);
-    // 4th select: merchant profile lookup
-    selectResults.push([{ organizationId: "org_1", legalName: "", addressLine1: "", addressLine2: null, city: "", postalCode: "", country: "", taxId: null, supportEmail: "", logoUrl: null, invoicePrefix: "INV-", invoiceFooter: null, invoiceSequence: 1 }]);
-    // 5th select: customer lookup
+    // 3rd select: customer lookup
     selectResults.push([{ id: "cust_1", customerId: "cust_ext_1", firstName: null, lastName: null, email: null, country: null, taxId: null }]);
+    // 4th select: product lookup for invoice
+    selectResults.push([{ id: "prod_1", name: "Test Product", taxRateBps: null, taxLabel: null, reverseChargeEligible: false }]);
+    // 5th select: merchant profile lookup
+    selectResults.push([{ organizationId: "org_1", legalName: "", addressLine1: "", addressLine2: null, city: "", postalCode: "", country: "", taxId: null, supportEmail: "", logoUrl: null, invoicePrefix: "INV-", invoiceFooter: null, invoiceSequence: 1 }]);
 
     // Insert results: 1st = payment row, 2nd = merchantProfile upsert (no returning),
     // 3rd = invoice row, 4th = invoice line items

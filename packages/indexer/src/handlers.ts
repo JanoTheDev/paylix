@@ -5,10 +5,6 @@ import {
   checkoutSessions,
   customers,
   unmatchedEvents,
-  products,
-  merchantProfiles,
-  invoices,
-  invoiceLineItems,
 } from "@paylix/db/schema";
 import { eq, and, or, asc, desc, lt, sql, isNull } from "drizzle-orm";
 import type { Log } from "viem";
@@ -16,13 +12,12 @@ import { NETWORKS, getToken } from "@paylix/config/networks";
 import type { NetworkKey } from "@paylix/config/networks";
 import { config } from "./config";
 import { dispatchWebhooks } from "./webhook-dispatch";
-import { buildInvoice } from "./invoices/create";
+import { recordPaymentWithInvoice, upsertSessionCustomer } from "./record-payment";
 import { sendInvoiceEmail } from "./invoices/send-email";
 import { sendSubscriptionEmail } from "./emails/send-subscription-email";
 import { recordAudit } from "./audit";
 import { summarizeRetryPass, shouldWarn } from "./unmatched-metrics";
 import { toCents } from "./amounts";
-import { normalizeEmailOrNull } from "./email-normalize";
 import { findSessionByCustomerId } from "./session-match";
 
 export interface HandlerContext {
@@ -256,98 +251,29 @@ export async function handlePaymentReceived(log: Log, args: {
   // partial state (half-upserted customer, orphaned payment, unlinked
   // checkout session). Webhook dispatch stays OUTSIDE the transaction.
   const result = await db.transaction(async (tx) => {
-    // Create or find customer record
-    const customerIdentifier = session.customerId || `anon_${args.payer}`;
-    let [customer] = await tx
-      .select()
-      .from(customers)
-      .where(
-        and(
-          eq(customers.organizationId, session.organizationId),
-          eq(customers.customerId, customerIdentifier),
-          eq(customers.livemode, ctx.livemode),
-        )
-      );
+    const customer = await upsertSessionCustomer(tx, session, args.payer, ctx.livemode);
 
-    if (!customer) {
-      const [created] = await tx
-        .insert(customers)
-        .values({
-          organizationId: session.organizationId,
-          customerId: customerIdentifier,
-          walletAddress: args.payer,
-          country: session.buyerCountry,
-          taxId: session.buyerTaxId,
-          firstName: session.buyerFirstName,
-          lastName: session.buyerLastName,
-          email: normalizeEmailOrNull(session.buyerEmail),
-          phone: session.buyerPhone,
-          livemode: ctx.livemode,
-        })
-        .returning();
-      customer = created;
-      console.log(`[Handler] Created customer ${customer.id}`);
-    } else {
-      const patch: Record<string, string | null> = {};
-      if (!customer.walletAddress) patch.walletAddress = args.payer;
-      if (session.buyerCountry && !customer.country) patch.country = session.buyerCountry;
-      if (session.buyerTaxId && !customer.taxId) patch.taxId = session.buyerTaxId;
-      if (session.buyerFirstName && !customer.firstName) patch.firstName = session.buyerFirstName;
-      if (session.buyerLastName && !customer.lastName) patch.lastName = session.buyerLastName;
-      if (session.buyerEmail && !customer.email) {
-        const normalized = normalizeEmailOrNull(session.buyerEmail);
-        if (normalized) patch.email = normalized;
-      }
-      if (session.buyerPhone && !customer.phone) patch.phone = session.buyerPhone;
-      if (Object.keys(patch).length > 0) {
-        const [updated] = await tx
-          .update(customers)
-          .set(patch)
-          .where(eq(customers.id, customer.id))
-          .returning();
-        customer = updated;
-      }
-    }
-
-    // Create payment record.
-    // `chain` MUST be the value the idempotency pre-check above queried with,
-    // otherwise a duplicate event slips past the pre-check and then violates
-    // payments_chain_tx_no_log_idx — which throws, retains the event, and burns the
-    // retry ceiling. The deployment that emitted the log is authoritative for
-    // which chain the payment happened on.
-    const sessionNetworkKey = ctx.networkKey;
-    const sessionTokenSymbol = session.tokenSymbol ?? symbolForTokenAddress(ctx.networkKey as NetworkKey, args.token);
-    const sessionSubtotalCents = session.subtotalAmount
-      ? toCents(session.subtotalAmount, paymentToken.decimals)
-      : null;
-    const sessionTaxCents = session.taxAmount
-      ? toCents(session.taxAmount, paymentToken.decimals)
-      : 0;
-    const [payment] = await tx
-      .insert(payments)
-      .values({
-        productId: session.productId,
-        organizationId: session.organizationId,
-        customerId: customer.id,
-        amount: amountCents,
-        fee: toCents(args.fee, paymentToken.decimals),
-        status: "confirmed",
-        txHash: log.transactionHash,
-        chain: sessionNetworkKey,
-        token: sessionTokenSymbol,
-        fromAddress: args.payer,
-        toAddress: args.merchant,
-        blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
-        quantity: session.quantity ?? 1,
-        taxCents: sessionTaxCents,
-        taxRateBps: session.taxRateBps ?? null,
-        taxLabel: session.taxLabel ?? null,
-        subtotalCents: sessionSubtotalCents,
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    console.log(`[Handler] Created payment ${payment.id}`);
+    // `chain` MUST be the value the idempotency pre-check above queried with.
+    const { payment, invoice, emailable } = await recordPaymentWithInvoice(tx, customer, {
+      productId: session.productId,
+      organizationId: session.organizationId,
+      amount: amountCents,
+      fee: toCents(args.fee, paymentToken.decimals),
+      txHash: log.transactionHash,
+      chain: ctx.networkKey,
+      token: session.tokenSymbol ?? symbolForTokenAddress(ctx.networkKey as NetworkKey, args.token),
+      fromAddress: args.payer,
+      toAddress: args.merchant,
+      blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
+      quantity: session.quantity ?? 1,
+      taxCents: session.taxAmount ? toCents(session.taxAmount, paymentToken.decimals) : 0,
+      taxRateBps: session.taxRateBps ?? null,
+      taxLabel: session.taxLabel ?? null,
+      subtotalCents: session.subtotalAmount
+        ? toCents(session.subtotalAmount, paymentToken.decimals)
+        : null,
+      livemode: ctx.livemode,
+    });
 
     // Update checkout session to completed
     await tx
@@ -361,94 +287,7 @@ export async function handlePaymentReceived(log: Log, args: {
 
     console.log(`[Handler] Checkout session ${session.id} marked completed`);
 
-    // Load product (for tax fields) + merchant profile (for snapshot).
-    const [product] = await tx
-      .select()
-      .from(products)
-      .where(eq(products.id, session.productId))
-      .limit(1);
-    if (!product) throw new Error(`Product ${session.productId} not found`);
-
-    // Upsert a blank profile if none exists so we always have a row to
-    // atomically increment invoiceSequence against.
-    await tx
-      .insert(merchantProfiles)
-      .values({ organizationId: session.organizationId })
-      .onConflictDoNothing({ target: merchantProfiles.organizationId });
-
-    const [profile] = await tx
-      .select()
-      .from(merchantProfiles)
-      .where(eq(merchantProfiles.organizationId, session.organizationId))
-      .limit(1);
-    if (!profile) throw new Error("merchant_profiles row missing after upsert");
-
-    const built = buildInvoice({
-      profile: {
-        organizationId: profile.organizationId,
-        legalName: profile.legalName,
-        addressLine1: profile.addressLine1,
-        addressLine2: profile.addressLine2,
-        city: profile.city,
-        postalCode: profile.postalCode,
-        country: profile.country,
-        taxId: profile.taxId,
-        supportEmail: profile.supportEmail,
-        logoUrl: profile.logoUrl,
-        invoicePrefix: profile.invoicePrefix,
-        invoiceFooter: profile.invoiceFooter,
-        invoiceSequence: profile.invoiceSequence,
-      },
-      product: {
-        id: product.id,
-        name: product.name,
-        taxRateBps: product.taxRateBps,
-        taxLabel: product.taxLabel,
-        reverseChargeEligible: product.reverseChargeEligible,
-      },
-      customer: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        country: customer.country,
-        taxId: customer.taxId,
-      },
-      payment: { id: payment.id, amount: payment.amount },
-    });
-
-    await tx
-      .update(merchantProfiles)
-      .set({ invoiceSequence: built.nextSequence })
-      .where(eq(merchantProfiles.organizationId, session.organizationId));
-
-    // If merchant has not filled their profile, mark the email as skipped —
-    // we still create the invoice so numbering stays sequential.
-    const hasProfile =
-      profile.legalName.trim().length > 0 &&
-      profile.supportEmail.trim().length > 0;
-
-    const [invoice] = await tx
-      .insert(invoices)
-      .values({
-        ...built.invoice,
-        emailStatus: hasProfile ? "pending" : "skipped",
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    await tx.insert(invoiceLineItems).values(
-      built.lineItems.map((li) => ({
-        invoiceId: invoice.id,
-        description: li.description,
-        quantity: li.quantity,
-        unitAmountCents: li.unitAmountCents,
-        amountCents: li.amountCents,
-        livemode: ctx.livemode,
-      })),
-    );
-
-    return { customer, payment, invoice, emailable: hasProfile };
+    return { customer, payment, invoice, emailable };
   });
 
   // Dispatch webhook AFTER the tx commits — webhook HTTP calls can be slow
@@ -594,49 +433,6 @@ export async function handleSubscriptionCreated(log: Log, args: {
         })
         .where(eq(subscriptions.id, trialRow.id));
 
-      const [trialPayment] = await tx
-        .insert(payments)
-        .values({
-          productId: trialRow.productId,
-          organizationId: trialRow.organizationId,
-          customerId: trialRow.customerId,
-          amount: trialAmountCents,
-          fee: 0,
-          status: "confirmed",
-          txHash: log.transactionHash,
-          chain: trialRow.networkKey,
-          token: trialRow.tokenSymbol,
-          fromAddress: args.subscriber,
-          toAddress: args.merchant,
-          blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
-          livemode: ctx.livemode,
-        })
-        .returning();
-
-      await tx
-        .update(subscriptions)
-        .set({ lastPaymentId: trialPayment.id })
-        .where(eq(subscriptions.id, trialRow.id));
-
-      const [trialProduct] = await tx
-        .select()
-        .from(products)
-        .where(eq(products.id, trialRow.productId))
-        .limit(1);
-      if (!trialProduct) throw new Error(`Product ${trialRow.productId} not found`);
-
-      await tx
-        .insert(merchantProfiles)
-        .values({ organizationId: trialRow.organizationId })
-        .onConflictDoNothing({ target: merchantProfiles.organizationId });
-
-      const [trialProfile] = await tx
-        .select()
-        .from(merchantProfiles)
-        .where(eq(merchantProfiles.organizationId, trialRow.organizationId))
-        .limit(1);
-      if (!trialProfile) throw new Error("merchant_profiles row missing after upsert");
-
       const [trialCustomer] = await tx
         .select()
         .from(customers)
@@ -644,75 +440,26 @@ export async function handleSubscriptionCreated(log: Log, args: {
         .limit(1);
       if (!trialCustomer) throw new Error(`Customer ${trialRow.customerId} not found`);
 
-      const trialBuilt = buildInvoice({
-        profile: {
-          organizationId: trialProfile.organizationId,
-          legalName: trialProfile.legalName,
-          addressLine1: trialProfile.addressLine1,
-          addressLine2: trialProfile.addressLine2,
-          city: trialProfile.city,
-          postalCode: trialProfile.postalCode,
-          country: trialProfile.country,
-          taxId: trialProfile.taxId,
-          supportEmail: trialProfile.supportEmail,
-          logoUrl: trialProfile.logoUrl,
-          invoicePrefix: trialProfile.invoicePrefix,
-          invoiceFooter: trialProfile.invoiceFooter,
-          invoiceSequence: trialProfile.invoiceSequence,
-        },
-        product: {
-          id: trialProduct.id,
-          name: trialProduct.name,
-          taxRateBps: trialProduct.taxRateBps,
-          taxLabel: trialProduct.taxLabel,
-          reverseChargeEligible: trialProduct.reverseChargeEligible,
-        },
-        customer: {
-          id: trialCustomer.id,
-          firstName: trialCustomer.firstName,
-          lastName: trialCustomer.lastName,
-          email: trialCustomer.email,
-          country: trialCustomer.country,
-          taxId: trialCustomer.taxId,
-        },
-        payment: { id: trialPayment.id, amount: trialPayment.amount },
+      const recorded = await recordPaymentWithInvoice(tx, trialCustomer, {
+        productId: trialRow.productId,
+        organizationId: trialRow.organizationId,
+        amount: trialAmountCents,
+        fee: 0,
+        txHash: log.transactionHash,
+        chain: trialRow.networkKey,
+        token: trialRow.tokenSymbol,
+        fromAddress: args.subscriber,
+        toAddress: args.merchant,
+        blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
+        livemode: ctx.livemode,
       });
 
       await tx
-        .update(merchantProfiles)
-        .set({ invoiceSequence: trialBuilt.nextSequence })
-        .where(eq(merchantProfiles.organizationId, trialRow.organizationId));
+        .update(subscriptions)
+        .set({ lastPaymentId: recorded.payment.id })
+        .where(eq(subscriptions.id, trialRow.id));
 
-      const trialHasProfile =
-        trialProfile.legalName.trim().length > 0 &&
-        trialProfile.supportEmail.trim().length > 0;
-
-      const [trialInvoice] = await tx
-        .insert(invoices)
-        .values({
-          ...trialBuilt.invoice,
-          emailStatus: trialHasProfile ? "pending" : "skipped",
-          livemode: ctx.livemode,
-        })
-        .returning();
-
-      await tx.insert(invoiceLineItems).values(
-        trialBuilt.lineItems.map((li) => ({
-          invoiceId: trialInvoice.id,
-          description: li.description,
-          quantity: li.quantity,
-          unitAmountCents: li.unitAmountCents,
-          amountCents: li.amountCents,
-          livemode: ctx.livemode,
-        })),
-      );
-
-      return {
-        payment: trialPayment,
-        invoice: trialInvoice,
-        customer: trialCustomer,
-        emailable: trialHasProfile,
-      };
+      return { ...recorded, customer: trialCustomer };
     });
 
     console.log(`[Handler] Activated trial subscription ${trialRow.id} (onChainId: ${onChainId})`);
@@ -820,179 +567,30 @@ export async function handleSubscriptionCreated(log: Log, args: {
   // Atomic: customer upsert + initial payment + subscription row +
   // checkout session completion. Webhook dispatch stays OUTSIDE.
   const result = await db.transaction(async (tx) => {
-    // Create or find customer
-    const customerIdentifier = session.customerId || `anon_${args.subscriber}`;
-    let [customer] = await tx
-      .select()
-      .from(customers)
-      .where(
-        and(
-          eq(customers.organizationId, session.organizationId),
-          eq(customers.customerId, customerIdentifier),
-          eq(customers.livemode, ctx.livemode),
-        )
-      );
+    const customer = await upsertSessionCustomer(tx, session, args.subscriber, ctx.livemode);
 
-    if (!customer) {
-      const [created] = await tx
-        .insert(customers)
-        .values({
-          organizationId: session.organizationId,
-          customerId: customerIdentifier,
-          walletAddress: args.subscriber,
-          country: session.buyerCountry,
-          taxId: session.buyerTaxId,
-          firstName: session.buyerFirstName,
-          lastName: session.buyerLastName,
-          email: normalizeEmailOrNull(session.buyerEmail),
-          phone: session.buyerPhone,
-          livemode: ctx.livemode,
-        })
-        .returning();
-      customer = created;
-      console.log(`[Handler] Created customer ${customer.id}`);
-    } else {
-      const patch: Record<string, string | null> = {};
-      if (!customer.walletAddress) patch.walletAddress = args.subscriber;
-      if (session.buyerCountry && !customer.country) patch.country = session.buyerCountry;
-      if (session.buyerTaxId && !customer.taxId) patch.taxId = session.buyerTaxId;
-      if (session.buyerFirstName && !customer.firstName) patch.firstName = session.buyerFirstName;
-      if (session.buyerLastName && !customer.lastName) patch.lastName = session.buyerLastName;
-      if (session.buyerEmail && !customer.email) {
-        const normalized = normalizeEmailOrNull(session.buyerEmail);
-        if (normalized) patch.email = normalized;
-      }
-      if (session.buyerPhone && !customer.phone) patch.phone = session.buyerPhone;
-      if (Object.keys(patch).length > 0) {
-        const [updated] = await tx
-          .update(customers)
-          .set(patch)
-          .where(eq(customers.id, customer.id))
-          .returning();
-        customer = updated;
-      }
-    }
-
-    // Create first payment (the initial charge happens atomically with createSubscription)
-    // Same rule as the one-time path: the chain written on the payment (and on
-    // the subscription row the recurring handler later reads back) is the
-    // deployment that emitted the event, so it always matches the (chain,
-    // tx_hash) idempotency predicate.
+    // The first charge happens in the same transaction as createSubscription.
     const subNetworkKey = ctx.networkKey;
     const subTokenSymbol = session.tokenSymbol ?? symbolForTokenAddress(ctx.networkKey as NetworkKey, args.token);
-    const subSubtotalCents = session.subtotalAmount
-      ? toCents(session.subtotalAmount, subToken.decimals)
-      : null;
-    const subTaxCents = session.taxAmount
-      ? toCents(session.taxAmount, subToken.decimals)
-      : 0;
-    const [payment] = await tx
-      .insert(payments)
-      .values({
-        productId: session.productId,
-        organizationId: session.organizationId,
-        customerId: customer.id,
-        amount: amountCents,
-        fee: 0, // fee is tracked per-charge in PaymentReceived; creation doesn't include it here
-        status: "confirmed",
-        txHash: log.transactionHash,
-        chain: subNetworkKey,
-        token: subTokenSymbol,
-        fromAddress: args.subscriber,
-        toAddress: args.merchant,
-        blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
-        taxCents: subTaxCents,
-        taxRateBps: session.taxRateBps ?? null,
-        taxLabel: session.taxLabel ?? null,
-        subtotalCents: subSubtotalCents,
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    console.log(`[Handler] Created initial subscription payment ${payment.id}`);
-
-    // Load product + merchant profile for invoice snapshot.
-    const [subProduct] = await tx
-      .select()
-      .from(products)
-      .where(eq(products.id, session.productId))
-      .limit(1);
-    if (!subProduct) throw new Error(`Product ${session.productId} not found`);
-
-    await tx
-      .insert(merchantProfiles)
-      .values({ organizationId: session.organizationId })
-      .onConflictDoNothing({ target: merchantProfiles.organizationId });
-
-    const [subProfile] = await tx
-      .select()
-      .from(merchantProfiles)
-      .where(eq(merchantProfiles.organizationId, session.organizationId))
-      .limit(1);
-    if (!subProfile) throw new Error("merchant_profiles row missing after upsert");
-
-    const subBuilt = buildInvoice({
-      profile: {
-        organizationId: subProfile.organizationId,
-        legalName: subProfile.legalName,
-        addressLine1: subProfile.addressLine1,
-        addressLine2: subProfile.addressLine2,
-        city: subProfile.city,
-        postalCode: subProfile.postalCode,
-        country: subProfile.country,
-        taxId: subProfile.taxId,
-        supportEmail: subProfile.supportEmail,
-        logoUrl: subProfile.logoUrl,
-        invoicePrefix: subProfile.invoicePrefix,
-        invoiceFooter: subProfile.invoiceFooter,
-        invoiceSequence: subProfile.invoiceSequence,
-      },
-      product: {
-        id: subProduct.id,
-        name: subProduct.name,
-        taxRateBps: subProduct.taxRateBps,
-        taxLabel: subProduct.taxLabel,
-        reverseChargeEligible: subProduct.reverseChargeEligible,
-      },
-      customer: {
-        id: customer.id,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        country: customer.country,
-        taxId: customer.taxId,
-      },
-      payment: { id: payment.id, amount: payment.amount },
+    const { payment, invoice, emailable } = await recordPaymentWithInvoice(tx, customer, {
+      productId: session.productId,
+      organizationId: session.organizationId,
+      amount: amountCents,
+      fee: 0, // fee is tracked per-charge in PaymentReceived; creation doesn't include it here
+      txHash: log.transactionHash,
+      chain: subNetworkKey,
+      token: subTokenSymbol,
+      fromAddress: args.subscriber,
+      toAddress: args.merchant,
+      blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
+      taxCents: session.taxAmount ? toCents(session.taxAmount, subToken.decimals) : 0,
+      taxRateBps: session.taxRateBps ?? null,
+      taxLabel: session.taxLabel ?? null,
+      subtotalCents: session.subtotalAmount
+        ? toCents(session.subtotalAmount, subToken.decimals)
+        : null,
+      livemode: ctx.livemode,
     });
-
-    await tx
-      .update(merchantProfiles)
-      .set({ invoiceSequence: subBuilt.nextSequence })
-      .where(eq(merchantProfiles.organizationId, session.organizationId));
-
-    const subHasProfile =
-      subProfile.legalName.trim().length > 0 &&
-      subProfile.supportEmail.trim().length > 0;
-
-    const [subInvoice] = await tx
-      .insert(invoices)
-      .values({
-        ...subBuilt.invoice,
-        emailStatus: subHasProfile ? "pending" : "skipped",
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    await tx.insert(invoiceLineItems).values(
-      subBuilt.lineItems.map((li) => ({
-        invoiceId: subInvoice.id,
-        description: li.description,
-        quantity: li.quantity,
-        unitAmountCents: li.unitAmountCents,
-        amountCents: li.amountCents,
-        livemode: ctx.livemode,
-      })),
-    );
 
     const now = new Date();
     const nextCharge = new Date(now.getTime() + intervalSeconds * 1000);
@@ -1036,7 +634,7 @@ export async function handleSubscriptionCreated(log: Log, args: {
 
     console.log(`[Handler] Checkout session ${session.id} marked completed`);
 
-    return { customer, payment, subscription, invoice: subInvoice, emailable: subHasProfile };
+    return { customer, payment, subscription, invoice, emailable };
   });
 
   // Dispatch webhook AFTER the tx commits.
@@ -1160,122 +758,26 @@ export async function handleSubscriptionPaymentReceived(log: Log, args: {
   // Atomic: insert recurring payment + advance subscription period.
   // Webhook dispatch stays OUTSIDE the transaction.
   const result = await db.transaction(async (tx) => {
-    // Read chain/token from the subscription row (populated at subscription
-    // creation time). This avoids the N+1 query of the prior-payment lookup.
-    const chain = subscription.networkKey;
-    const token = subscription.tokenSymbol;
-
-    // Create payment record for recurring charge
-    const [payment] = await tx
-      .insert(payments)
-      .values({
-        productId: subscription.productId,
-        organizationId: subscription.organizationId,
-        customerId: subscription.customerId,
-        amount: amountCents,
-        fee: feeCents,
-        status: "confirmed",
-        txHash: log.transactionHash,
-        chain,
-        token,
-        fromAddress: args.subscriber,
-        toAddress: args.merchant,
-        blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    console.log(`[Handler] Created recurring subscription payment ${payment.id}`);
-
-    // Load product and customer for invoice snapshot.
-    const [recurringProduct] = await tx
-      .select()
-      .from(products)
-      .where(eq(products.id, subscription.productId))
-      .limit(1);
-    if (!recurringProduct) throw new Error(`Product ${subscription.productId} not found`);
-
-    const [customerRow] = await tx
+    const [customer] = await tx
       .select()
       .from(customers)
       .where(eq(customers.id, subscription.customerId))
       .limit(1);
-    if (!customerRow) throw new Error(`Customer ${subscription.customerId} not found`);
+    if (!customer) throw new Error(`Customer ${subscription.customerId} not found`);
 
-    await tx
-      .insert(merchantProfiles)
-      .values({ organizationId: subscription.organizationId })
-      .onConflictDoNothing({ target: merchantProfiles.organizationId });
-
-    const [recurringProfile] = await tx
-      .select()
-      .from(merchantProfiles)
-      .where(eq(merchantProfiles.organizationId, subscription.organizationId))
-      .limit(1);
-    if (!recurringProfile) throw new Error("merchant_profiles row missing after upsert");
-
-    const recurringBuilt = buildInvoice({
-      profile: {
-        organizationId: recurringProfile.organizationId,
-        legalName: recurringProfile.legalName,
-        addressLine1: recurringProfile.addressLine1,
-        addressLine2: recurringProfile.addressLine2,
-        city: recurringProfile.city,
-        postalCode: recurringProfile.postalCode,
-        country: recurringProfile.country,
-        taxId: recurringProfile.taxId,
-        supportEmail: recurringProfile.supportEmail,
-        logoUrl: recurringProfile.logoUrl,
-        invoicePrefix: recurringProfile.invoicePrefix,
-        invoiceFooter: recurringProfile.invoiceFooter,
-        invoiceSequence: recurringProfile.invoiceSequence,
-      },
-      product: {
-        id: recurringProduct.id,
-        name: recurringProduct.name,
-        taxRateBps: recurringProduct.taxRateBps,
-        taxLabel: recurringProduct.taxLabel,
-        reverseChargeEligible: recurringProduct.reverseChargeEligible,
-      },
-      customer: {
-        id: customerRow.id,
-        firstName: customerRow.firstName,
-        lastName: customerRow.lastName,
-        email: customerRow.email,
-        country: customerRow.country,
-        taxId: customerRow.taxId,
-      },
-      payment: { id: payment.id, amount: payment.amount },
+    const { payment, invoice, emailable } = await recordPaymentWithInvoice(tx, customer, {
+      productId: subscription.productId,
+      organizationId: subscription.organizationId,
+      amount: amountCents,
+      fee: feeCents,
+      txHash: log.transactionHash,
+      chain: subscription.networkKey,
+      token: subscription.tokenSymbol,
+      fromAddress: args.subscriber,
+      toAddress: args.merchant,
+      blockNumber: log.blockNumber ? Number(log.blockNumber) : null,
+      livemode: ctx.livemode,
     });
-
-    await tx
-      .update(merchantProfiles)
-      .set({ invoiceSequence: recurringBuilt.nextSequence })
-      .where(eq(merchantProfiles.organizationId, subscription.organizationId));
-
-    const recurringHasProfile =
-      recurringProfile.legalName.trim().length > 0 &&
-      recurringProfile.supportEmail.trim().length > 0;
-
-    const [recurringInvoice] = await tx
-      .insert(invoices)
-      .values({
-        ...recurringBuilt.invoice,
-        emailStatus: recurringHasProfile ? "pending" : "skipped",
-        livemode: ctx.livemode,
-      })
-      .returning();
-
-    await tx.insert(invoiceLineItems).values(
-      recurringBuilt.lineItems.map((li) => ({
-        invoiceId: recurringInvoice.id,
-        description: li.description,
-        quantity: li.quantity,
-        unitAmountCents: li.unitAmountCents,
-        amountCents: li.amountCents,
-        livemode: ctx.livemode,
-      })),
-    );
 
     // Update subscription: advance nextChargeDate by interval
     // We compute the new nextChargeDate from the existing one if possible (so
@@ -1321,7 +823,7 @@ export async function handleSubscriptionPaymentReceived(log: Log, args: {
       `[Handler] Subscription ${subscription.id} advanced to next charge ${nextCharge.toISOString()}`
     );
 
-    return { payment, nextCharge, invoice: recurringInvoice, emailable: recurringHasProfile };
+    return { payment, nextCharge, invoice, emailable };
   });
 
   await dispatchWebhooks(subscription.organizationId, "subscription.charged", {
