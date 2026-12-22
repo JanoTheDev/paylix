@@ -35,6 +35,7 @@ import {
   useMerchantNetworks,
   type PaymentType,
 } from "@/components/networks/use-merchant-networks";
+import { errorMessage } from "@/lib/error-message";
 
 const billingIntervals = [
   { value: "minutely", label: "Every Minute (testing)" },
@@ -44,6 +45,12 @@ const billingIntervals = [
   { value: "quarterly", label: "Quarterly" },
   { value: "yearly", label: "Yearly" },
 ] as const;
+
+const quantity = z
+  .number({ message: "Enter a whole number" })
+  .int("Enter a whole number")
+  .min(1, "Must be 1 or more")
+  .max(1_000_000, "Must be 1,000,000 or less");
 
 const schema = z
   .object({
@@ -97,6 +104,13 @@ const schema = z
       .nullable()
       .optional(),
     reverseChargeEligible: z.boolean().optional(),
+    allowQuantity: z.boolean(),
+    minQuantity: quantity,
+    maxQuantity: quantity.nullable(),
+  })
+  .refine((d) => !d.allowQuantity || d.maxQuantity === null || d.maxQuantity >= d.minQuantity, {
+    message: "The most must not be below the least",
+    path: ["maxQuantity"],
   })
   .refine(
     (d) => d.type !== "subscription" || !!d.billingInterval,
@@ -119,8 +133,8 @@ export type ProductFormData = {
     | "quarterly"
     | "yearly"
     | "";
-  trialDays?: number | null;
-  trialMinutes?: number | null;
+  trialDays: number | null;
+  trialMinutes: number | null;
   metadata: Record<string, string>;
   checkoutFields: {
     firstName: boolean;
@@ -133,9 +147,13 @@ export type ProductFormData = {
     tokenSymbol: string;
     amount: string; // human-readable decimal, converted to native units on save
   }>;
-  taxRateBps?: number | null;
-  taxLabel?: string | null;
-  reverseChargeEligible?: boolean;
+  // Not optional: a page that forgets one of these would erase it on save.
+  taxRateBps: number | null;
+  taxLabel: string | null;
+  reverseChargeEligible: boolean;
+  allowQuantity: boolean;
+  minQuantity: number;
+  maxQuantity: number | null;
 };
 
 interface ProductFormProps {
@@ -160,10 +178,14 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
       taxRateBps: initialData?.taxRateBps ?? null,
       taxLabel: initialData?.taxLabel ?? null,
       reverseChargeEligible: initialData?.reverseChargeEligible ?? false,
+      allowQuantity: initialData?.allowQuantity ?? false,
+      minQuantity: initialData?.minQuantity ?? 1,
+      maxQuantity: initialData?.maxQuantity ?? null,
     },
   });
 
   const type = form.watch("type");
+  const allowQuantity = form.watch("allowQuantity");
   const watchedTrialDays = form.watch("trialDays");
   const watchedTrialMinutes = form.watch("trialMinutes");
   const hasTrial =
@@ -337,15 +359,23 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
 
     const payload: Record<string, unknown> = {
       name: values.name,
-      description: values.description || undefined,
+      description: values.description ?? "",
       type: values.type,
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      metadata,
       checkoutFields,
-      prices: convertedPrices,
       taxRateBps: values.taxRateBps ?? null,
       taxLabel: values.taxLabel ?? null,
       reverseChargeEligible: Boolean(values.reverseChargeEligible),
+      allowQuantity: values.allowQuantity,
+      minQuantity: values.minQuantity,
+      maxQuantity: values.maxQuantity,
     };
+    // An old price that is no longer accepted must not block another change.
+    const plain = (list: ProductFormData["prices"]) =>
+      JSON.stringify(list.map((p) => [p.networkKey, p.tokenSymbol, p.amount.trim()]));
+    if (!initialData || plain(prices) !== plain(initialData.prices)) {
+      payload.prices = convertedPrices;
+    }
     if (values.type === "subscription" && values.billingInterval) {
       payload.billingInterval = values.billingInterval;
     }
@@ -369,8 +399,7 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        const message = body.error ?? "Something went wrong";
-        setError(message);
+        setError(errorMessage(body, "The product could not be saved. Please try again."));
         toast.error(
           mode === "edit" ? "Failed to save product" : "Failed to create product",
         );
@@ -379,8 +408,8 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
       toast.success(mode === "edit" ? "Product saved" : "Product created");
       router.push("/products");
       router.refresh();
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      setError(errorMessage(err, "The product could not be saved. Please try again."));
       toast.error(
         mode === "edit" ? "Failed to save product" : "Failed to create product",
       );
@@ -589,7 +618,7 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
                 {prices.map((p, i) => (
                   <div
                     key={p.id}
-                    className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 items-end"
+                    className="grid grid-cols-[1fr_auto] items-end gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] [&>div]:col-span-2 sm:[&>div]:col-span-1"
                   >
                     <div>
                       <Label htmlFor={`price-network-${p.id}`} className="text-xs">
@@ -689,6 +718,60 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
                   <Plus size={16} strokeWidth={1.5} />
                   Add price
                 </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="space-y-4">
+            <FormField
+              control={form.control}
+              name="allowQuantity"
+              render={({ field }) => (
+                <FormItem>
+                  <div className="flex items-center justify-between">
+                    <FormLabel className="mb-0">Buyers can pick a quantity</FormLabel>
+                    <FormControl>
+                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    </FormControl>
+                  </div>
+                </FormItem>
+              )}
+            />
+            {allowQuantity && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {(
+                  [
+                    ["minQuantity", "Least", "1"],
+                    ["maxQuantity", "Most (empty: no limit)", "No limit"],
+                  ] as const
+                ).map(([name, label, placeholder]) => (
+                  <FormField
+                    key={name}
+                    control={form.control}
+                    name={name}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{label}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder={placeholder}
+                            className="font-mono"
+                            value={field.value ?? ""}
+                            onChange={(e) =>
+                              field.onChange(e.target.value === "" ? null : Number(e.target.value))
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ))}
               </div>
             )}
           </CardContent>
@@ -817,10 +900,12 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
                     <FormLabel className="mb-0">
                       Reverse charge eligible
                     </FormLabel>
-                    <Switch
-                      checked={Boolean(field.value)}
-                      onCheckedChange={field.onChange}
-                    />
+                    <FormControl>
+                      <Switch
+                        checked={Boolean(field.value)}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
                   </div>
                   <FormMessage />
                 </FormItem>
@@ -904,6 +989,7 @@ function ToggleRow({
       <div className="flex items-center justify-between">
         <span className="text-sm">{label}</span>
         <Switch
+          aria-label={label}
           checked={checked}
           onCheckedChange={onToggle}
           disabled={disabled}

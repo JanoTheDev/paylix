@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { LIST_RESETS } from "@/app/(dashboard)/list-filters";
 import { Button } from "@/components/ui/button";
 import {
   PageShell,
@@ -8,8 +11,11 @@ import {
   DataTable,
   EmptyState,
   CopyIconButton,
+  ConfirmDialog,
+  SearchField,
   col,
 } from "@/components/paykit";
+import { errorMessage } from "@/lib/error-message";
 import { GenerateLinkButton } from "./generate-link-button";
 
 export type ProductRow = {
@@ -55,21 +61,40 @@ const columns = [
     ),
   },
   col.status<ProductRow>("state", "Status", "productState"),
-  col.actions<ProductRow>((row) => (
-    <div className="flex items-center gap-1">
-      <GenerateLinkButton productId={row.id} />
-      <Button variant="ghost" size="sm" asChild>
-        <Link href={`/products/${row.id}/edit`}>Edit</Link>
-      </Button>
-    </div>
-  )),
 ];
 
 interface ProductsViewProps {
   rows: ProductRow[];
+  paging: { olderHref: string | null; newestHref: string | null };
+  searched: boolean;
 }
 
-export default function ProductsView({ rows }: ProductsViewProps) {
+export default function ProductsView({ rows, paging, searched }: ProductsViewProps) {
+  const router = useRouter();
+  const [archiving, setArchiving] = useState<ProductRow | null>(null);
+
+  async function archive(product: ProductRow) {
+    const res = await fetch(`/api/products/${product.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      throw new Error(errorMessage(await res.json().catch(() => null), "Please try again."));
+    }
+    router.refresh();
+  }
+
+  const actions = col.actions<ProductRow>((row) => (
+    <div className="flex items-center gap-1">
+      {row.state === "active" && <GenerateLinkButton productId={row.id} />}
+      <Button variant="ghost" size="sm" asChild>
+        <Link href={`/products/${row.id}/edit`}>Edit</Link>
+      </Button>
+      {row.state === "active" && (
+        <Button variant="ghost" size="sm" onClick={() => setArchiving(row)}>
+          Archive
+        </Button>
+      )}
+    </div>
+  ));
+
   return (
     <PageShell>
       <PageHeader
@@ -81,10 +106,15 @@ export default function ProductsView({ rows }: ProductsViewProps) {
           </Button>
         }
       />
+      <SearchField label="Search products" resets={LIST_RESETS} />
       <DataTable
-        columns={columns}
+        columns={[...columns, actions]}
         data={rows}
+        paging={paging}
         emptyState={
+          searched ? (
+            <EmptyState title="No products found" description="No product has this name or ID." />
+          ) : (
           <EmptyState
             title="No products yet"
             description="Create your first product to start accepting payments."
@@ -94,7 +124,19 @@ export default function ProductsView({ rows }: ProductsViewProps) {
               </Button>
             }
           />
+          )
         }
+      />
+      <ConfirmDialog
+        open={archiving !== null}
+        onOpenChange={(open) => !open && setArchiving(null)}
+        title={`Archive ${archiving?.name ?? "this product"}?`}
+        description="Nobody can buy it any more, and it cannot be made active again here. Running subscriptions keep being charged."
+        confirmLabel="Archive"
+        variant="destructive"
+        onConfirm={async () => {
+          if (archiving) await archive(archiving);
+        }}
       />
     </PageShell>
   );

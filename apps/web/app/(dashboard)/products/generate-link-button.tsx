@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Link2, Copy, Check } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,26 +12,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-
-function CopyInline({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      onClick={handleCopy}
-      aria-label="Copy link"
-    >
-      {copied ? <Check size={16} /> : <Copy size={16} />}
-    </Button>
-  );
-}
+import { CopyIconButton } from "@/components/paykit";
+import { errorMessage } from "@/lib/error-message";
 
 export function GenerateLinkButton({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false);
@@ -58,15 +40,14 @@ export function GenerateLinkButton({ productId }: { productId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId }),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        setError(err.error || "Failed to generate link");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setError(errorMessage(data, "The link could not be made. Please try again."));
         return;
       }
-      const data = await res.json();
       setUrl(data.url);
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      setError(errorMessage(err, "The link could not be made. Please try again."));
     } finally {
       setGenerating(false);
     }
@@ -87,7 +68,7 @@ export function GenerateLinkButton({ productId }: { productId: string }) {
         <DialogHeader>
           <DialogTitle>Checkout Link</DialogTitle>
           <DialogDescription>
-            Share this link with customers to accept payment.
+            One link takes one payment. For a link that many people can use, make a payment link.
           </DialogDescription>
         </DialogHeader>
 
@@ -110,7 +91,7 @@ export function GenerateLinkButton({ productId }: { productId: string }) {
               <span className="flex-1 truncate font-mono text-[13px] text-foreground">
                 {url}
               </span>
-              <CopyInline text={url} />
+              <CopyIconButton value={url} label="Copy link" />
             </div>
           </div>
         )}
