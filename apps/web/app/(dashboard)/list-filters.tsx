@@ -85,7 +85,7 @@ function FilterDay({ name, label }: { name: string; label: string }) {
         aria-busy={filter.pending}
         onBlur={(e) => e.target.value !== filter.value && filter.set(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        className="w-40"
+        className="w-40 dark:[color-scheme:dark]"
       />
     </div>
   );

@@ -74,16 +74,18 @@ export default function CustomersView({
         title="Customers"
         description="Everyone who paid you or was added by hand. Paid is after refunds."
         action={
-          <div className="flex flex-wrap gap-2">
-            <ExportButton href="/api/customers/export" label="Export all" />
-            <ExportButton href="/api/subscriptions/export" label="Export subscriptions" />
-            <Button onClick={() => setCreateOpen(true)}>New customer</Button>
-          </div>
+          <Button onClick={() => setCreateOpen(true)}>New customer</Button>
         }
       />
       <div className="flex flex-col gap-4">
         <SearchField label="Search name, email, wallet or ID" resets={LIST_RESETS} />
-        <FilterChips name="group" label="Customers to show" options={GROUPS} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <FilterChips name="group" label="Customers to show" options={GROUPS} />
+          <div className="flex flex-wrap gap-2">
+            <ExportButton href="/api/customers/export" label="Export all" />
+            <ExportButton href="/api/subscriptions/export" label="Export subscriptions" />
+          </div>
+        </div>
         <DataTable
           columns={columns}
           data={rows}
