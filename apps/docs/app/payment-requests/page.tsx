@@ -12,13 +12,13 @@ export default function Page() {
       />
       <Sample file="api/payment-requests.ts#createPaymentRequest" />
       <P>
-        Give a `customerId` or a `recipientEmail`. The link is in the answer to this call and nowhere else, so keep it
-        if you send it yourself.
+        Give the `customerId` of a customer you have, or a `recipientEmail`. The API gives the link in the answer to this
+        call only, so keep it if you send it yourself. The dashboard shows it again.
       </P>
       <SectionHeading>Amounts</SectionHeading>
       <P>
         `unitAmount` is a whole number in the token's smallest unit, like a [price](/products#prices). Tax is added when
-        you give `taxRateBps`. A request is in one token on one network.
+        you give `taxRateBps`. A request is in one token on one network, for at least one cent, and takes no coupon.
       </P>
       <SectionHeading>What happens to it</SectionHeading>
       <Table
@@ -26,13 +26,14 @@ export default function Page() {
         rows={[
           ["`open`", "Can be paid, also after the due date."],
           ["`paid`", "Paid and confirmed. `payment_request.paid` was sent and `paymentId` is set."],
-          ["`void`", "You withdrew it. It can no longer be paid."],
+          ["`void`", "You withdrew it. It can no longer be paid. While a payment is on its way it cannot be withdrawn: 409 `invalid_state`."],
         ]}
       />
       <List
         items={[
           "With `sendEmail` Paylix mails the bill, if the server can send mail.",
-          "With `remindersEnabled` the recipient is reminded of an open bill.",
+          "The recipient gets a reminder up to three days before the due date and one the day after it. Set `remindersEnabled` to false for none.",
+          "Change an open bill in the dashboard. Buyers who have the old amount open start again.",
           "Match the payment to your own records with the `paymentRequestId` in the event.",
         ]}
       />

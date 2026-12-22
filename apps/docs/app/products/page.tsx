@@ -35,7 +35,7 @@ export default function Page() {
           ["`monthly`", "30 days, not a calendar month"],
           ["`quarterly`", "90 days"],
           ["`yearly`", "365 days"],
-          ["`minutely`", "1 minute, for tests"],
+          ["`minutely`", "1 minute, only in test mode"],
         ]}
       />
       <SectionHeading>Options</SectionHeading>

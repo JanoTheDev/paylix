@@ -16,13 +16,15 @@ export default function Page() {
       <Table
         head={["Duration", "One-time products", "Subscriptions"]}
         rows={[
-          ["`once`", "Yes", "Refused with `not_supported`"],
-          ["`repeating`", "Yes", "Refused with `not_supported`"],
+          ["`once`", "Yes", "The first charge is lower"],
+          ["`repeating`", "Yes", "The first `durationInCycles` charges are lower"],
           ["`forever`", "Yes", "Yes, every charge is lower"],
         ]}
       />
       <List
         items={[
+          "On a subscription, `once` and `repeating` need a token with an [EIP-2612 permit](/supported-chains#how-buyers-sign), such as USDC. They are refused when a customer changes [plan or wallet](/plan-changes).",
+          "A [payment request](/payment-requests) takes no coupon.",
           "A fixed amount (`amountOffCents`) fits tokens that follow a currency, such as USDC. On WETH or WBTC it is refused.",
           "`redeemBy` is the last moment a code works. `firstTimeCustomerOnly` refuses customers who bought before.",
           "`maxRedemptions` holds when many buyers use a code at the same moment.",

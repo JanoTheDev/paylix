@@ -20,7 +20,7 @@ export default function Page() {
         items={[
           "You get a `checkoutUrl` that works for 24 hours. Until the customer signs there, nothing changes and renewals go on.",
           "They sign the new subscription. It starts at the next period, so no period is paid twice and nothing is paid now.",
-          "The old subscription is cancelled on chain in the same step.",
+          "The old subscription is cancelled on chain in the same step. The customer has paid for the old plan until `nextChargeDate` in the event: give them the new one from that day. Otherwise somebody can use an expensive plan for the price of a cheap one.",
           "You get `subscription.changed` with the new `subscriptionId` and the `previousSubscriptionId`. Move your own record to the new id.",
           "The old subscription also sends `subscription.cancelled`, with reason `replaced`. Do not end the customer's access on that one.",
         ]}

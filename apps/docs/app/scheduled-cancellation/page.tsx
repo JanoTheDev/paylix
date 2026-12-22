@@ -30,7 +30,7 @@ export default function Page() {
       <List
         items={[
           "While paused nothing is charged.",
-          "After [resumeSubscription](/sdk-reference/subscriptions#resumeSubscription) the next charge comes later by the time it was paused.",
+          "After [resumeSubscription](/sdk-reference/subscriptions#resumeSubscription) the next charge comes later by the time it was paused. The one after that follows a full period later.",
           "Only the side that paused can resume. Otherwise the answer is `paused_by_other_party`.",
         ]}
       />
