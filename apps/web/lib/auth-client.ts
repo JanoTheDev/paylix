@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/react";
-import { organizationClient } from "better-auth/client/plugins";
+import { organizationClient, twoFactorClient } from "better-auth/client/plugins";
 
 // better-auth's inferred client type references internal .mjs paths
 // that aren't re-exported, so the top-level declared type can't be
@@ -9,7 +9,7 @@ import { organizationClient } from "better-auth/client/plugins";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const authClient: any = createAuthClient({
   baseURL: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-  plugins: [organizationClient()],
+  plugins: [organizationClient(), twoFactorClient()],
 });
 
 export const {
@@ -18,6 +18,7 @@ export const {
   signOut,
   useSession,
   organization,
+  twoFactor,
   useListOrganizations,
   useActiveOrganization,
 } = authClient;

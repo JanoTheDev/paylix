@@ -1,154 +1,18 @@
-"use client";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { assertMaySignUp } from "@/lib/account-rules";
+import { type AuthSearch, readAuthSearch } from "../landing";
+import { LoginForm } from "./login-form";
 
-import { Suspense, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { signIn } from "@/lib/auth-client";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-
-const schema = z.object({
-  email: z.string().email("Invalid email"),
-  password: z.string().min(1, "Password is required"),
-});
-
-type FormValues = z.infer<typeof schema>;
-
-export default function LoginPage() {
-  return (
-    <Suspense fallback={null}>
-      <LoginForm />
-    </Suspense>
+export default async function LoginPage({ searchParams }: { searchParams: AuthSearch }) {
+  const { target, invited, email, query } = await readAuthSearch(searchParams);
+  if (await auth.api.getSession({ headers: await headers() })) redirect(target);
+  const open = assertMaySignUp("", null).then(
+    () => true,
+    () => false,
   );
-}
-
-function LoginForm() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const [error, setError] = useState("");
-
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { email: "", password: "" },
-  });
-
-  async function onSubmit(values: FormValues) {
-    setError("");
-    try {
-      const result = await signIn.email(values);
-      if (result.error) {
-        setError(result.error.message || "Invalid email or password");
-      } else {
-        const invite = searchParams.get("invite");
-        router.push(invite ? `/invite/${invite}` : "/overview");
-      }
-    } catch {
-      setError("Something went wrong. Please try again.");
-    }
-  }
-
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-center">
-        <span className="font-mono text-sm font-semibold tracking-tight">
-          paylix
-        </span>
-      </div>
-      <Card className="border-border bg-surface-1">
-        <CardHeader>
-          <CardTitle className="text-xl font-semibold tracking-tight">
-            Sign in
-          </CardTitle>
-          <CardDescription className="text-foreground-muted">
-            Welcome back to Paylix
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Form {...form}>
-            <form
-              onSubmit={form.handleSubmit(onSubmit)}
-              className="flex flex-col gap-4"
-            >
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <FormField
-                control={form.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Email</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="email"
-                        placeholder="you@example.com"
-                        autoComplete="email"
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Password</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="password"
-                        placeholder="••••••••"
-                        autoComplete="current-password"
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={form.formState.isSubmitting}
-              >
-                {form.formState.isSubmitting ? "Signing in…" : "Sign in"}
-              </Button>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-      <p className="text-center text-sm text-foreground-muted">
-        Don&apos;t have an account?{" "}
-        <Link
-          href="/register"
-          className="text-foreground transition-colors hover:text-primary"
-        >
-          Sign up
-        </Link>
-      </p>
-    </div>
+    <LoginForm target={target} email={email} query={query} canSignUp={invited || (await open)} />
   );
 }
