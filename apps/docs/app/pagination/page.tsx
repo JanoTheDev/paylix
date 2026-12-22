@@ -38,6 +38,7 @@ for (;;) {
         items={[
           "A row that is added while you read does not shift the pages.",
           "An unknown filter value is refused with `validation_failed`, not ignored.",
+          "Payments can be filtered by your own metadata, by ten keys at most: `?metadata[orderId]=42`.",
           "The other filters of a list are with its method in the API reference.",
         ]}
       />

@@ -14,12 +14,12 @@ export default function Page() {
       <P>Make a link when a signed-in customer presses your button:</P>
       <Sample file="api/customers.ts#createPortalSession" />
       <Callout variant="warning" title="The link is a login">
-        Whoever has it is that customer for 30 days. Take the customer id from your session, do not log the address, and
-        do not put it in a page others can see.
+        Whoever opens it is that customer. It works for 24 hours, and opening it signs that browser in for 4 hours. Make
+        a new link each time, take the customer id from your session, and do not log the address or show it to others.
       </Callout>
       <P>
         Customers can also ask for a link themselves with their email address. Links are in the mails about renewals
-        and failed payments too.
+        and failed payments too; those work for 7 days. An expired link offers to mail a new one.
       </P>
       <SectionHeading>What customers can do</SectionHeading>
       <List

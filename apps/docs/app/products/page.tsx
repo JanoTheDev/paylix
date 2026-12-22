@@ -47,6 +47,10 @@ export default function Page() {
           "**Tax.** `taxRateBps` and `taxLabel`: see [tax](/tax).",
         ]}
       />
+      <P>
+        While a buyer's payment for a product is being confirmed, its `type` and `billingInterval` cannot be changed: 409
+        `relay_in_flight`. Try again after a few minutes.
+      </P>
       <P>Archive a product in the dashboard to stop selling it. Its subscriptions go on.</P>
     </>
   );

@@ -18,7 +18,7 @@ export default function Page() {
       <Sample file="api/webhooks.ts#createWebhook" />
       <P>
         The address must be public and use https. An endpoint belongs to the mode in which you made it, so make one for
-        test and one for live. To try it on your own machine, see [test on your machine](/webhook-testing).
+        test and one for live, 20 per mode at most. To try it on your own machine, see [test on your machine](/webhook-testing).
       </P>
       <SectionHeading>Handle events</SectionHeading>
       <Sample file="quickstart/webhook.ts" as="app/api/webhooks/paylix/route.ts" />

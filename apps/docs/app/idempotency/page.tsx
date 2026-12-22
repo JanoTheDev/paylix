@@ -29,7 +29,7 @@ export default function Page() {
           ["Same key, same request", "The first answer again. Nothing is done twice."],
           ["Same key, another request", "409 `idempotency_key_reused`."],
           ["The first request is still running", "Paylix waits for it. When that takes too long: 503 `idempotency_processing_timeout`. Try again in a moment."],
-          ["The first answer was 429 or 5xx", "It was not kept: the request runs again."],
+          ["The first answer was an error", "It was not kept: the request runs again."],
           ["The first answer held a secret", "409 `idempotency_response_not_stored`. The work was done, but the secret is not kept. Rotate it if you missed it."],
         ]}
       />

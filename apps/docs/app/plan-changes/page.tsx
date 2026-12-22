@@ -18,13 +18,24 @@ export default function Page() {
       <List
         ordered
         items={[
-          "You get a `checkoutUrl`. Until the customer signs there, nothing changes and renewals go on.",
+          "You get a `checkoutUrl` that works for 24 hours. Until the customer signs there, nothing changes and renewals go on.",
           "They sign the new subscription. It starts at the next period, so no period is paid twice and nothing is paid now.",
           "The old subscription is cancelled on chain in the same step.",
           "You get `subscription.changed` with the new `subscriptionId` and the `previousSubscriptionId`. Move your own record to the new id.",
         ]}
       />
-      <P>Customers can start both from the [portal](/customer-portal) as well.</P>
+      <P>
+        Customers can start both from the [portal](/customer-portal) as well. After a failed renewal nothing is paid
+        ahead, so the new subscription is charged at once.
+      </P>
+      <SectionHeading>When it is refused</SectionHeading>
+      <List
+        items={[
+          "The subscription has ended, is a gift, or is paused. Resume a paused one first: `invalid_status`.",
+          "It renews within ten minutes, or a charge is under way: `invalid_state`. Try again a little later.",
+          "It runs in a token that is not signed with an [EIP-2612 permit](/supported-chains#how-buyers-sign), such as USDT or DAI: `not_supported`. Let it end with the period and have the customer subscribe again.",
+        ]}
+      />
       <Callout title="No amounts for part of a period">
         Paylix does not compute a difference between plans. For an upgrade that should start today, cancel the old
         subscription, refund what you want to give back, and let the customer check out again.
