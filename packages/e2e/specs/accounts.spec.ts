@@ -451,6 +451,32 @@ describe("screens", () => {
     expect(owner.errors).toEqual([]);
   });
 
+  test("the first-product guide says when the link failed, and makes one product only", async () => {
+    const fresh = await createMerchant(lab);
+    const { page, context } = await person("starter");
+    for (const pair of (await fresh.cookie()).split("; ")) {
+      const at = pair.indexOf("=");
+      await context.addCookies([{ name: pair.slice(0, at), value: pair.slice(at + 1), url: APP_URL }]);
+    }
+    await page.route("**/api/checkout-links", (route) => route.abort());
+    await page.goto(`${APP_URL}/overview`);
+    await page.getByRole("button", { name: "Get started" }).click();
+    await page.getByLabel("Product name").fill("First beans");
+    await page.getByLabel("Price 1 network").click();
+    await page.getByRole("option").first().click();
+    await page.getByLabel("Price 1 token").click();
+    await page.getByRole("option", { name: "USDC" }).click();
+    await page.getByLabel("Price 1 amount").fill("10");
+    await page.getByRole("button", { name: "Create product" }).click();
+    await alert(page).waitFor();
+    await picture(page, "guide-no-link");
+    await page.unroute("**/api/checkout-links");
+    await page.getByRole("button", { name: "Create a checkout link" }).click();
+    await page.getByText(/\/checkout\//).waitFor();
+    expect(await lab.sql`SELECT 1 FROM products WHERE organization_id = ${fresh.org}`).toHaveLength(1);
+    await fresh.receiver.close();
+  });
+
   test("settings that cannot be loaded say so and can be tried again", async () => {
     const { page } = await teammate("owner");
     await page.route("**/api/settings", (route) => route.abort());
