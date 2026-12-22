@@ -96,7 +96,9 @@ export default function EndpointView({
   const router = useRouter();
   const api = `/api/webhooks/${endpoint.id}`;
   const [dialog, setDialog] = useState<"edit" | "test" | "rotate" | "delete" | null>(null);
-  const [testEvent, setTestEvent] = useState(endpoint.events[0]);
+  const [picked, setPicked] = useState("");
+  // The events may have been edited since one was picked.
+  const testEvent = endpoint.events.includes(picked) ? picked : endpoint.events[0];
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ value: string; oldUntil: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -280,7 +282,7 @@ export default function EndpointView({
             <select
               id="test-event"
               value={testEvent}
-              onChange={(e) => setTestEvent(e.target.value)}
+              onChange={(e) => setPicked(e.target.value)}
               className="rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {endpoint.events.map((name) => (
