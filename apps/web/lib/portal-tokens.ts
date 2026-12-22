@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import { readSecret } from "@/lib/server-env";
 
 /**
  * HMAC keys for customer-facing, cookie-less links (billing portal +
@@ -9,23 +10,6 @@ import { createHmac, timingSafeEqual } from "crypto";
  * an arbitrary customer UUID and read that customer's billing history.
  * A deployment without the secret must refuse to sign or verify.
  */
-const MIN_SECRET_LENGTH = 32;
-
-function readSecret(...envKeys: string[]): string {
-  for (const key of envKeys) {
-    const raw = process.env[key];
-    if (!raw) continue;
-    if (raw.length < MIN_SECRET_LENGTH) {
-      throw new Error(
-        `${key} must be at least ${MIN_SECRET_LENGTH} characters to sign customer portal tokens`,
-      );
-    }
-    return raw;
-  }
-  throw new Error(
-    `${envKeys[0]} is required to sign or verify customer portal tokens`,
-  );
-}
 
 /** Portal links stay pinned to BETTER_AUTH_SECRET so existing links keep working. */
 function getPortalSecret(): string {
