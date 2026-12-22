@@ -4,7 +4,7 @@
 # executes — bash then fails with `bad interpreter: /bin/bash^M`.
 * text=auto eol=lf
 
-# Executed by CI (forge-test.yml) and by operators under WSL. Must stay LF.
+# Executed by CI and by operators under WSL. Must stay LF.
 *.sh text eol=lf
 
 *.sol text eol=lf

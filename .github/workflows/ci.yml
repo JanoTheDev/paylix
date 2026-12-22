@@ -1,0 +1,265 @@
+name: CI
+
+# `ci-ok` at the end is the one check a pull request needs. Parts that a change
+# cannot break are skipped per job: a workflow that is skipped as a whole would
+# leave a required check waiting forever.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      contracts: ${{ steps.diff.outputs.contracts }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: diff
+        # A pull request is checked out as its merge with master: the first
+        # parent is master. A push to master always runs everything.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "contracts=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          if grep -qv '\.md$' <<< "$files"; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if grep -qE '^packages/contracts/|^\.github/' <<< "$files"; then contracts=true; else contracts=false; fi
+          echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Lint, types, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # What `next build` wants to see. None of it is real.
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+      BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_PUBLIC_NETWORK: base-sepolia
+      NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID: ci
+      NEXT_PUBLIC_MOCK_USDC_ADDRESS: "0x0000000000000000000000000000000000000003"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo lint typecheck build --continue
+
+  test:
+    name: Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: foundry-rs/foundry-toolchain@c7450ba673e133f5ee30098b3b54f444d3a2ca2d # v1.8.0
+        with:
+          version: v1.5.1
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate the test database
+        run: pnpm --filter @paylix/db exec drizzle-kit migrate
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+      # The contracts have a job of their own.
+      - run: pnpm exec turbo test --filter='!@paylix/contracts' --continue
+      - name: The indexer on a real chain
+        working-directory: packages/indexer
+        # One file after the other: they share the chain and move its clock.
+        run: |
+          (cd ../contracts && forge build --skip test script)
+          anvil --chain-id 84532 --silent &
+          pnpm exec vitest run src/__tests__/chain --no-file-parallelism
+        env:
+          TEST_RPC_URL: http://127.0.0.1:8545
+
+  migrations:
+    name: Migrations
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+    defaults:
+      run:
+        working-directory: packages/db
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Every change of the schema has its migration
+        run: |
+          pnpm exec drizzle-kit generate
+          # git status, because git diff does not see new files.
+          drift=$(git status --porcelain -- migrations)
+          if [ -n "$drift" ]; then
+            echo "::error::The schema and the migrations differ. Run: pnpm --filter @paylix/db db:generate"
+            echo "$drift"
+            exit 1
+          fi
+          if [ "$(find migrations -name '*.sql' | wc -l)" != "$(jq '.entries | length' migrations/meta/_journal.json)" ]; then
+            echo "::error::A migration file is not in migrations/meta/_journal.json, so it would never run."
+            exit 1
+          fi
+      - name: They run on an empty and on a full database
+        run: pnpm test:migrations
+
+  docker:
+    name: Docker
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: bash .github/smoke.sh
+
+  lab:
+    name: Payments (${{ matrix.part }}/4)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @paylix/e2e exec playwright-core install --with-deps chromium-headless-shell
+      - run: pnpm --filter @paylix/e2e exec vitest run --shard=${{ matrix.part }}/4
+      - name: Logs of the last run
+        if: failure()
+        run: tail -n 100 packages/e2e/.lab/logs/*.log
+
+  contracts:
+    name: Contracts
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@c7450ba673e133f5ee30098b3b54f444d3a2ca2d # v1.8.0
+        with:
+          version: v1.5.1
+      - run: forge build --sizes
+        working-directory: packages/contracts
+      - run: forge test --no-match-path 'test/mainnet-fork/*' --fuzz-runs 1000
+        working-directory: packages/contracts
+      - name: The committed ABIs are those of the source
+        run: bash packages/contracts/script/check-abi-drift.sh
+      # Medium and higher findings fail. Silence a false one on its line, with
+      # the reason. The version is fixed: a new detector must not turn an
+      # unrelated change red.
+      - uses: crytic/slither-action@b52cc1cbfee9ca3e8722dd5224299d16c9a6b80f # v0.4.2
+        with:
+          target: packages/contracts/
+          slither-config: packages/contracts/slither.config.json
+          slither-version: "0.11.6"
+          fail-on: medium
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Look for keys in the new commits
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A forced push names a commit that is gone: then look at everything.
+          range="$BEFORE..HEAD"
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || range=HEAD
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --config /repo/.gitleaks.toml --redact --verbose --no-banner --log-opts="$range"
+
+  ci-ok:
+    if: always()
+    needs: [changes, check, test, migrations, docker, lab, contracts, secrets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything that ran is green
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          # Skipped is fine. Without "changes" the others are skipped too, so a
+          # failure there shows here as well.
+          jq -e 'all(. == "success" or . == "skipped")' <<< "$RESULTS"

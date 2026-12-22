@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up API keys in tests"
+regexes = ['''sk_test_wrongwrongwrongwrong''', '''sk_live_0123456789abcdef0123''']

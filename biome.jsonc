@@ -17,8 +17,7 @@
       "!packages/contracts/lib/**",
       "!packages/contracts/out/**",
       "!packages/contracts/cache/**",
-      "!**/*.css",
-      "!packages/mailer/src/templates/**"
+      "!**/*.css"
     ]
   },
   "formatter": { "enabled": false },

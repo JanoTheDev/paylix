@@ -7,9 +7,9 @@ a fresh clone to an open pull request.
 
 | Tool | Version | Needed for |
 |------|---------|------------|
-| Node.js | 20 (see [`.nvmrc`](.nvmrc)) | everything |
+| Node.js | 24 (see [`.nvmrc`](.nvmrc)) | everything |
 | pnpm | 9.15.4 — `corepack enable pnpm` installs the pinned version | everything |
-| Docker + Docker Compose | any recent | the Postgres container |
+| Docker + Docker Compose | a current version | the Postgres container, `packages/e2e` |
 | Foundry (`forge`, `cast`) | latest via [`foundryup`](https://getfoundry.sh) | touching `packages/contracts` |
 | anchor-cli + solana-cli | anchor 0.30.1 | touching `packages/solana-program` |
 
@@ -39,11 +39,10 @@ pnpm install
 
 ```bash
 cp .env.example .env
-# Fill in at minimum: DATABASE_URL, BETTER_AUTH_SECRET, NEXT_PUBLIC_NETWORK,
-# and one ${CHAIN_KEY}_RPC_URL / _PAYMENT_VAULT / _SUBSCRIPTION_MANAGER group.
-# See SELFHOST.md for the annotated list.
-docker compose up -d postgres
-pnpm --filter @paylix/db db:push
+# Fill it in as SELFHOST.md, steps 2 and 3, says, and set DATABASE_URL too:
+#   postgresql://paylix:YOUR_DB_PASSWORD@127.0.0.1:5432/paylix
+docker compose -f docker-compose.dev.yml up -d
+pnpm --filter @paylix/db db:migrate
 pnpm dev
 ```
 
@@ -74,10 +73,9 @@ packages/
   indexer/      EVM event listener + subscription keeper
   mailer/       Email delivery
   config/       Network registry + shared tsconfigs
-  utxo-watcher/ Bitcoin + Litecoin watch-address service
-  utxo-indexer/ UTXO payment writer
-  solana-program/  Anchor workspace
-  solana-indexer/  Solana log listener + keeper
+  e2e/          A whole Paylix on your machine, for tests that pay
+  utxo-watcher/, utxo-indexer/, solana-program/, solana-indexer/
+                Unfinished work for Bitcoin, Litecoin and Solana. Does not run yet
 ```
 
 Two things bite newcomers:
@@ -93,7 +91,7 @@ Two things bite newcomers:
 The docs site is not MDX-driven. Adding a page takes three edits:
 
 1. Create `apps/docs/app/<slug>/page.tsx`
-2. Register it in the nav — `apps/docs/components/sidebar.tsx`
+2. Register it in the nav — `apps/docs/lib/nav.ts`
 3. It is picked up by `apps/docs/app/sitemap.ts` and the search index
    automatically, both of which walk `app/**/page.tsx`
 
@@ -108,9 +106,19 @@ pnpm --filter @paylix/web test            # web app
 pnpm --filter @paylix/indexer test        # indexer
 pnpm --filter @paylix/config test         # network registry
 pnpm --filter @paylix/mailer test         # mailer
-pnpm --filter @paylix/utxo-watcher test   # Bitcoin / Litecoin watcher
-pnpm --filter @paylix/solana-indexer test # Solana listener
 ```
+
+Tests against a real database run when `TEST_DATABASE_URL` names a throwaway Postgres
+with the migrations applied; without it they are skipped here, but not in CI:
+
+```bash
+docker run -d --name paylix-test-db -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=test postgres:16-alpine
+export TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5433/postgres
+DATABASE_URL=$TEST_DATABASE_URL pnpm --filter @paylix/db exec drizzle-kit migrate
+```
+
+[`packages/e2e`](packages/e2e/README.md) starts everything with local chains and pays
+in it. Run it when you touch checkout, billing, the indexer or the contracts.
 
 A single file:
 
@@ -128,7 +136,7 @@ packages individually and drive `forge` through WSL:
 cd packages/contracts && forge test
 
 # Windows (Foundry lives in WSL)
-wsl bash -lc "cd /mnt/c/<path>/paykit/packages/contracts && ~/.foundry/bin/forge test"
+wsl bash -lc "cd /mnt/c/<path>/paylix/packages/contracts && ~/.foundry/bin/forge test"
 ```
 
 `@paylix/solana-program` has no `test` script — its Anchor suite is behind
@@ -142,7 +150,7 @@ pnpm --filter @paylix/solana-program test:anchor
 
 ```bash
 pnpm typecheck    # tsc --noEmit across every TypeScript workspace
-pnpm lint         # turbo lint — eslint in apps/web
+pnpm lint         # biome everywhere, eslint too in apps/web
 pnpm lint:fix     # biome lint --write across the repo (config: biome.jsonc)
 ```
 
@@ -152,11 +160,18 @@ If you modify the Drizzle schema in `packages/db`:
 
 ```bash
 pnpm --filter @paylix/db db:generate
-pnpm --filter @paylix/db db:push
+pnpm --filter @paylix/db db:migrate
 ```
 
-Commit the generated files under `packages/db/migrations/`. CI will fail if
-generated migrations are out of sync with the schema.
+Commit the generated files under `packages/db/migrations/`. CI fails if they do not
+match the schema, and runs them on an empty database and on an old one with data.
+Never change a migration that is on `master`, not even a comment: servers have run it.
+
+### Docker
+
+`bash .github/smoke.sh` builds the images, starts them as `SELFHOST.md` says with a
+local chain, and checks ports, users, keys and health. It needs only Docker and must
+not find an `.env`. CI runs it too.
 
 ## Pull Requests
 
@@ -164,7 +179,7 @@ generated migrations are out of sync with the schema.
 2. Add tests for new functionality
 3. Make sure `pnpm test`, `pnpm typecheck` and `pnpm lint` pass locally before pushing
 4. Write a clear PR description explaining what changed and why
-5. Contract changes should pass `forge test --fuzz-runs 1000` and Slither with no new medium+ findings
+5. The check `ci-ok` must be green. It sums up all others in `.github/workflows/ci.yml`; for contracts that includes `forge test --fuzz-runs 1000` and Slither without findings of medium or higher
 6. If you changed anything an operator has to do, update `SELFHOST.md` in the same PR
 
 ## Commit Messages

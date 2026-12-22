@@ -1,0 +1,6 @@
+# A local chain for smoke.sh, beside the containers of docker-compose.yml.
+services:
+  chain:
+    image: ghcr.io/foundry-rs/foundry:v1.5.1
+    user: root
+    entrypoint: ["anvil", "--host", "0.0.0.0", "--chain-id", "84532", "--silent"]
