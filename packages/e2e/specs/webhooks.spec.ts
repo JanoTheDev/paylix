@@ -18,13 +18,13 @@ async function open(name: string, options: LabOptions = {}) {
   lab = await startLab({ name, ...options });
   return addShop();
 }
-async function addShop() {
-  const shop = await createMerchant(lab);
+async function addShop(livemode = true) {
+  const shop = await createMerchant(lab, { livemode });
   shops.push(shop);
   return shop;
 }
 async function sell(shop: Merchant) {
-  const buyer = await createBuyer(lab);
+  const buyer = await createBuyer(lab, { USDC: "1000" }, shop.chain.networkKey);
   const checkout = await shop.checkout(await shop.product({ checkoutFields: { email: true } }), { token: "USDC", customerId: buyer.id });
   await buyer.open(checkout);
   await buyer.details(checkout, { email: `${buyer.id}@buyer.test` });
@@ -51,16 +51,28 @@ describe("telling the shop", { timeout: 150_000 }, () => {
     expect(shop.receiver.all.every((r) => r.signed && r.livemode)).toBe(true);
   });
 
+  // Longer, because the first time it builds the app for another network.
+  test("D1 a shop in test mode is told so in every event", { timeout: 300_000 }, async () => {
+    await open("d1-test", { network: "base-sepolia" });
+    const shop = await addShop(false);
+    const { buyer } = await sell(shop);
+    await subscribed(shop, { buyer });
+    for (const event of ["payment.confirmed", "subscription.created"]) await shop.receiver.waitFor(event);
+    expect(shop.receiver.all.filter((r) => !r.signed || r.livemode !== false)).toEqual([]);
+    expect(shops[0].receiver.all).toEqual([]);
+  });
+
   test("D2 a shop whose endpoint hangs delays nobody else", async () => {
     const slow = await open("d2");
     const quick = await addShop();
     slow.receiver.answer = "hang";
     await Promise.all([sell(slow), sell(slow), sell(slow)]);
     await waitFor("the slow shop to be asked", async () => slow.receiver.all.length > 0);
-    const from = Date.now();
     await sell(quick);
+    // The sender gives a hanging shop ten seconds; nobody else may wait for that.
+    const recorded = Date.now();
     const [event] = await quick.receiver.waitFor("payment.confirmed", 1, 15_000);
-    expect(event.at - from).toBeLessThan(15_000);
+    expect(event.at - recorded).toBeLessThan(6_000);
     slow.receiver.answer = 200;
     await lab.advance(3600);
     await slow.receiver.waitFor("payment.confirmed", 3, 60_000);
@@ -89,9 +101,12 @@ describe("telling the shop", { timeout: 150_000 }, () => {
       });
       expect(res.status, host).toBe(400);
     }
-    // The address in the database is inside too, as after a DNS change.
+    // One that got into the database all the same is not called either.
+    await lab.sql`UPDATE webhooks SET url = ${`https://127.0.0.1:${port}/hook`} WHERE id = ${shop.webhookId}`;
     await sell(shop);
-    await new Promise((r) => setTimeout(r, 3000));
+    const refused = await waitFor("the refusal", async () =>
+      (await lab.sql`SELECT last_error FROM webhook_deliveries WHERE webhook_id = ${shop.webhookId} AND last_error IS NOT NULL`)[0]);
+    expect(refused.last_error).toMatch(/internal/i);
     expect(shop.receiver.all).toEqual([]);
   });
 
@@ -139,8 +154,12 @@ describe("telling the shop", { timeout: 150_000 }, () => {
   });
 
   test("D5 without a mail server payments go on", async () => {
-    const shop = await open("d5-none", { env: { MAIL_DRIVER: "none", SMTP_HOST: "" } });
-    await sell(shop);
+    const shop = await open("d5-none", { env: { MAIL_DRIVER: "", SMTP_HOST: "" } });
+    const { buyer } = await sell(shop);
     await shop.receiver.waitFor("payment.confirmed");
+    const mail = await waitFor("the mail to be given up", async () =>
+      (await lab.sql`SELECT * FROM email_outbox WHERE organization_id = ${shop.org} AND next_attempt_at IS NULL`)[0]);
+    expect(mail).toMatchObject({ sent_at: null, last_error: "no mail server is set up", attempts: 1 });
+    expect(await lab.mails(`${buyer.id}@buyer.test`)).toEqual([]);
   });
 });

@@ -67,13 +67,14 @@ describe("crashes", { timeout: 150_000 }, () => {
     shop = await createMerchant(lab);
     shop.receiver.answer = "hang";
     await subscribed(shop);
-    await waitFor("a first try", async () => shop.receiver.all.length > 0);
+    const tries = () => shop.receiver.all.filter((r) => r.event === "subscription.created");
+    await waitFor("a first try", async () => tries().length > 0, 60_000);
     await lab.indexer!.kill();
     shop.receiver.answer = 200;
     await lab.startIndexer();
     await lab.advance(3600);
     const [event] = await shop.receiver.waitFor("subscription.created");
-    const tries = shop.receiver.all.filter((r) => r.event === "subscription.created");
-    expect(new Set(tries.map((t) => t.id))).toEqual(new Set([event.id]));
+    expect(tries().length).toBeGreaterThan(1);
+    expect(new Set(tries().map((t) => t.id))).toEqual(new Set([event.id]));
   });
 });

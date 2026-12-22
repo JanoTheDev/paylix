@@ -27,7 +27,7 @@ export async function startReceiver(secret: string) {
     /** Events that were accepted. */
     events: (event?: string) => all.filter((r) => r.answered === 200 && (!event || r.event === event)),
     waitFor: (event: string, count = 1, timeoutMs = 20_000) =>
-      waitFor(`${count} × ${event} (got: ${all.map((r) => r.event).join(", ") || "nothing"})`, async () => {
+      waitFor(() => `${count} × ${event} (got: ${all.map((r) => `${r.event} ${r.answered}`).join(", ") || "nothing"})`, async () => {
         const found = receiver.events(event);
         return found.length >= count && found;
       }, timeoutMs),
