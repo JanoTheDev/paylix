@@ -2,7 +2,7 @@
 import path from "node:path";
 import type { BrowserContextOptions, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type LabBrowser, openBrowser } from "../src/browser";
+import { type LabBrowser, openBrowser, rejected } from "../src/browser";
 import { type Buyer, createBuyer } from "../src/buyer";
 import { type Lab, startLab } from "../src/lab";
 import { createMerchant, type Merchant } from "../src/merchant";
@@ -57,6 +57,19 @@ async function visit(page: Page, address: string) {
   await page.waitForLoadState("networkidle");
 }
 
+/** The send button of a refund, with the merchant's wallet connected. */
+async function sendButton(page: Page, name: RegExp) {
+  const connect = page.getByRole("button", { name: "Connect your wallet" });
+  const sendIt = page.getByRole("button", { name });
+  await connect.or(sendIt).first().waitFor();
+  if (await connect.isVisible()) {
+    await connect.click();
+    await page.getByText("Lab Wallet").first().click();
+  }
+  await sendIt.waitFor();
+  return sendIt;
+}
+
 describe("the merchant pages", () => {
   test.each([
     ["wide", { width: 1440, height: 900 }],
@@ -86,13 +99,7 @@ describe("the merchant pages", () => {
     const amount = page.getByLabel("Amount in US dollars");
     expect(await amount.inputValue()).toBe("10.00");
     await amount.fill("4.00");
-    const connect = page.getByRole("button", { name: "Connect your wallet" });
-    const sendIt = page.getByRole("button", { name: /^Send \$4\.00/ });
-    await connect.or(sendIt).first().waitFor();
-    if (await connect.isVisible()) {
-      await connect.click();
-      await page.getByText("Lab Wallet").first().click();
-    }
+    const sendIt = await sendButton(page, /^Send \$4\.00/);
     // Paylix pays the network fee everywhere else, so an empty wallet is likely.
     await sendIt.click();
     await page.getByText(/needs some ETH .* Nothing was sent/).waitFor();
@@ -105,6 +112,98 @@ describe("the merchant pages", () => {
     const refunds = await lab.sql`SELECT amount FROM refunds WHERE payment_id = ${payment.id}`;
     expect(refunds.map((r) => Number(r.amount))).toEqual([400]);
   }, 120_000);
+
+  test("a refund that got stuck is neither sent twice nor booked for something else", async () => {
+    const checkout = await shop.checkout(productId, { token: "USDC", customerId: "bea" });
+    await buyer.pay(checkout);
+    await buyer.completed(checkout);
+    const [paid] = await lab.sql`
+      SELECT p.id, p.customer_id, p.organization_id, p.livemode FROM payments p
+      JOIN checkout_sessions s ON s.payment_id = p.id WHERE s.id = ${checkout}`;
+    const [request] = await lab.sql`
+      INSERT INTO refund_requests (organization_id, livemode, payment_id, customer_id, amount)
+      VALUES (${paid.organization_id}, ${paid.livemode}, ${paid.id}, ${paid.customer_id}, 200) RETURNING id`;
+    await lab.live.client.setBalance({ address: shop.wallet, value: 10n ** 18n });
+    const before = await shop.balance("USDC", buyer.address);
+    const { page, wallet, context } = await signedIn(shop);
+    const address = `payments/${paid.id}/refund`;
+    const answer = (work: () => Promise<void> | void) => {
+      wallet.onRequest = async (method: string) => {
+        if (method === "eth_sendTransaction") await work();
+      };
+    };
+
+    const booked = () => lab.sql`SELECT amount FROM refunds WHERE payment_id = ${paid.id}`;
+
+    // The wallet gives no clear answer. Cancelling the next try keeps the warning.
+    await visit(page, address);
+    await page.getByLabel("Amount in US dollars").fill("5.00");
+    const first = await sendButton(page, /^Send \$5\.00/);
+    answer(() => { throw new Error("lost"); });
+    await first.click();
+    await page.getByText(/no clear answer/).waitFor();
+    answer(() => { throw rejected(); });
+    await first.click();
+    await page.getByText(/You cancelled in your wallet/).waitFor();
+    await page.getByText(/A refund of \$5\.00 was started here/).waitFor();
+
+    // The customer's request is another job.
+    const asked = await context.newPage();
+    await visit(asked, `${address}?request=${request.id}`);
+    await asked.getByText(/Finish that one first/).waitFor();
+    expect(await asked.getByRole("button", { name: /^Send|Connect your wallet/ }).count()).toBe(0);
+
+    // Two tabs, one wallet. The server is out of reach when the transfer is done.
+    const second = await context.newPage();
+    await visit(second, address);
+    const again = await sendButton(second, /^Send \$5\.00/);
+    let release = () => {};
+    const open = new Promise<void>((resolve) => { release = resolve; });
+    answer(() => open);
+    const refundRoute = `**/api/payments/${paid.id}/refund`;
+    await context.route(refundRoute, (route) => route.abort());
+    const count = () => wallet.asked.filter((m) => m === "eth_sendTransaction").length;
+    const soFar = count();
+    await first.click();
+    await expect.poll(count).toBe(soFar + 1);
+    await again.click();
+    await second.getByText(/being sent in another tab/).waitFor();
+    release();
+    await second.getByText(/You sent \$5\.00/).waitFor({ timeout: 30_000 });
+    expect(await second.getByRole("button", { name: /^Send/ }).count()).toBe(0);
+    expect(count()).toBe(soFar + 1);
+
+    // Starting over takes a second thought.
+    await second.getByRole("button", { name: /Start again/ }).click();
+    await second.getByText(/customer gets the money twice/).waitFor();
+    await second.getByRole("button", { name: "Cancel" }).click();
+    await second.getByText(/You sent \$5\.00/).waitFor();
+
+    // From the request to the refund it was. It is recorded, but the answer gets lost.
+    await context.unroute(refundRoute);
+    await context.route(refundRoute, async (route) => { await route.fetch(); await route.abort(); });
+    await asked.getByRole("link", { name: "Go to that refund" }).click();
+    await asked.getByRole("button", { name: "Record this refund" }).click();
+    await expect.poll(async () => (await booked()).length, { timeout: 30_000 }).toBe(1);
+    await asked.getByRole("button", { name: "Record this refund" }).waitFor();
+    await context.unroute(refundRoute);
+    await asked.reload();
+    await sendButton(asked, /^Send \$5\.00/);
+    expect(await asked.getByText(/You sent/).count()).toBe(0);
+
+    expect((await booked()).map((r) => Number(r.amount))).toEqual([500]);
+    expect((await shop.balance("USDC", buyer.address)) - before).toBe(5_000_000n);
+
+    // Now the request, for what the customer asked.
+    wallet.onRequest = null;
+    await visit(asked, `${address}?request=${request.id}`);
+    expect(await asked.getByLabel("Amount in US dollars").inputValue()).toBe("2.00");
+    await (await sendButton(asked, /^Send \$2\.00/)).click();
+    await asked.waitForURL(/\/refund-requests$/, { timeout: 60_000 });
+    const [done] = await lab.sql`SELECT status FROM refund_requests WHERE id = ${request.id}`;
+    expect(done.status).toBe("approved");
+    expect((await shop.balance("USDC", buyer.address)) - before).toBe(7_000_000n);
+  }, 180_000);
 
   test("saving a product keeps its tax", async () => {
     const taxed = await shop.product({ name: "Taxed beans", taxRateBps: 1900 });
