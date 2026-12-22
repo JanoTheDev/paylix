@@ -148,19 +148,17 @@ describe("the dashboard frame", () => {
   test("a customer opens by keyboard, takes typed metadata, and a failed delete says so", async () => {
     const page = await (await signedIn(shop)).context.newPage();
     await page.goto(`${APP_URL}/customers`);
-    await page.getByRole("button", { name: "Ada" }).press("Enter");
-    const drawer = page.getByRole("dialog");
-    await drawer.getByLabel("Metadata key 1").click();
+    await page.getByRole("link", { name: "Ada" }).press("Enter");
+    await page.getByLabel("Metadata key 1").click();
     await page.keyboard.type("plan");
-    expect(await drawer.getByLabel("Metadata key 1").inputValue()).toBe("plan");
-    await drawer.getByRole("button", { name: "Add row" }).click();
-    await drawer.getByLabel("Metadata key 2").waitFor();
+    expect(await page.getByLabel("Metadata key 1").inputValue()).toBe("plan");
+    await page.getByRole("button", { name: "Add row" }).click();
+    await page.getByLabel("Metadata key 2").waitFor();
 
-    await page.route("**/api/customers/*/delete", (route) => route.abort());
-    await page.route("**/api/customers/*", (route) => (route.request().method() === "DELETE" ? route.abort() : route.continue()));
-    await drawer.getByRole("button", { name: /delete/i }).first().click();
-    const confirm = page.getByRole("dialog").last();
-    await confirm.getByRole("button", { name: /delete|erase/i }).click();
+    await page.route("**/api/customers/**", (route) => (route.request().method() === "GET" ? route.continue() : route.abort()));
+    await page.getByRole("button", { name: /^delete/i }).click();
+    const confirm = page.getByRole("dialog");
+    await confirm.getByRole("button", { name: "Delete customer" }).click();
     await confirm.getByRole("alert").waitFor();
     expect(await confirm.getByRole("alert").textContent()).toMatch(/connection/);
   });
