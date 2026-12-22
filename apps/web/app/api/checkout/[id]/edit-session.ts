@@ -1,20 +1,20 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { NextResponse } from "next/server";
 import {
-  checkoutSessions,
-  products,
   type CheckoutSession,
+  checkoutSessions,
   type Product,
+  products,
 } from "@paylix/db/schema";
+import { and, eq, gt, inArray, or } from "drizzle-orm";
+import { NextResponse } from "next/server";
 import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import type { CheckoutFailure } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
 import { resolveCaller } from "@/lib/require-active-org";
 import {
+  type CheckoutProof,
   checkoutProof,
   withCheckoutCookie,
-  type CheckoutProof,
 } from "../../_shared/checkout-token";
 import { STALE_LOCK_MS } from "./relay/lock";
 
@@ -48,6 +48,31 @@ export function isRelayInFlight(session: InFlight): boolean {
     (session.relayInFlightAt !== null &&
       session.relayInFlightAt.getTime() > Date.now() - STALE_LOCK_MS)
   );
+}
+
+/**
+ * Is a payment for this product under way? The subscription contract charges
+ * the interval the buyer signed, and the indexer compares it with the
+ * product's, so type and interval must stay as they are until it is recorded.
+ */
+export async function hasPaymentUnderWay(tx: Tx, productId: string): Promise<boolean> {
+  const [session] = await tx
+    .select({ id: checkoutSessions.id })
+    .from(checkoutSessions)
+    .where(
+      and(
+        eq(checkoutSessions.productId, productId),
+        or(
+          eq(checkoutSessions.status, "relaying"),
+          and(
+            inArray(checkoutSessions.status, [...OPEN_STATUSES]),
+            gt(checkoutSessions.relayInFlightAt, new Date(Date.now() - STALE_LOCK_MS)),
+          ),
+        ),
+      ),
+    )
+    .limit(1);
+  return !!session;
 }
 
 export function isOpen(status: CheckoutSession["status"]): boolean {

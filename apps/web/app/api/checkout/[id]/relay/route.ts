@@ -251,7 +251,9 @@ async function loadCheckout(
     .from(checkoutSessions)
     .innerJoin(products, eq(checkoutSessions.productId, products.id))
     .leftJoin(coupons, eq(checkoutSessions.appliedCouponId, coupons.id))
-    .where(eq(checkoutSessions.id, id));
+    .where(eq(checkoutSessions.id, id))
+    // Waits for a change of the interval that did not see our lock yet.
+    .for("share", { of: products });
   if (!row) throw refused({ code: "session_not_found" }, 404);
   const { session, ...product } = row;
   return { session, product };
