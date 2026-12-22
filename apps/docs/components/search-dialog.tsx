@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -15,11 +16,18 @@ interface Entry {
   description?: string;
   path: string;
   headings: Heading[];
+  /** First cells of tables: error codes, fields, settings. */
+  terms: { text: string; anchor?: string }[];
 }
 
 type Result =
   | { kind: "page"; entry: Entry; score: number }
-  | { kind: "heading"; entry: Entry; heading: Heading; score: number };
+  | { kind: "heading"; entry: Entry; heading: { text: string; anchor?: string }; score: number };
+
+function hrefFor(r: Result): string {
+  if (r.kind === "page" || !r.heading.anchor) return r.entry.path;
+  return `${r.entry.path}#${r.heading.anchor}`;
+}
 
 function score(haystack: string, query: string): number {
   const h = haystack.toLowerCase();
@@ -51,11 +59,26 @@ function rank(entries: Entry[], query: string): Result[] {
         out.push({ kind: "heading", entry, heading, score: s * 0.9 });
       }
     }
+    for (const term of entry.terms) {
+      const s = score(term.text, query);
+      if (s > 0) out.push({ kind: "heading", entry, heading: term, score: s * 0.8 });
+    }
   }
-  return out.sort((a, b) => b.score - a.score).slice(0, 20);
+  out.sort((a, b) => b.score - a.score);
+  // Several fields can stand under one heading: show the best of them.
+  const seen = new Set<string>();
+  return out.filter((r) => !seen.has(hrefFor(r)) && seen.add(hrefFor(r))).slice(0, 20);
 }
 
-export function SearchDialog() {
+export function SearchDialog({
+  shortcut = false,
+  onNavigate,
+}: {
+  /** Opens with Ctrl K. Only one dialog on a page may. */
+  shortcut?: boolean;
+  onNavigate?: () => void;
+}) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [query, setQuery] = useState("");
@@ -65,7 +88,7 @@ export function SearchDialog() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      if (shortcut && mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setOpen((prev) => !prev);
       } else if (e.key === "Escape" && open) {
@@ -74,7 +97,7 @@ export function SearchDialog() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, shortcut]);
 
   useEffect(() => {
     if (!open || entries) return;
@@ -100,9 +123,9 @@ export function SearchDialog() {
 
   const close = useCallback(() => setOpen(false), []);
 
-  function hrefFor(r: Result): string {
-    if (r.kind === "page") return r.entry.path;
-    return `${r.entry.path}#${r.heading.anchor}`;
+  function go() {
+    close();
+    onNavigate?.();
   }
 
   function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -115,7 +138,8 @@ export function SearchDialog() {
     } else if (e.key === "Enter") {
       const r = results[activeIdx];
       if (r) {
-        window.location.href = hrefFor(r);
+        router.push(hrefFor(r));
+        go();
       }
     }
   }
@@ -129,9 +153,11 @@ export function SearchDialog() {
       >
         <Search className="size-3.5" />
         <span className="flex-1">Search docs</span>
-        <kbd className="rounded border border-sidebar-border px-1.5 py-0.5 font-mono text-[10px] text-foreground-dim">
-          ⌘K
-        </kbd>
+        {shortcut && (
+          <kbd className="rounded border border-sidebar-border px-1.5 py-0.5 font-mono text-[10px] text-foreground-dim">
+            Ctrl K
+          </kbd>
+        )}
       </button>
 
       {open && (
@@ -143,7 +169,10 @@ export function SearchDialog() {
             aria-label="Close search"
           />
           <div
-            className="relative z-10 mt-[12vh] w-full max-w-[560px] overflow-hidden rounded-xl border border-border bg-surface-1 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search docs"
+            className="relative z-10 mx-4 mt-[12vh] w-full max-w-[560px] overflow-hidden rounded-xl border border-border bg-surface-1 shadow-2xl"
           >
             <div className="flex items-center gap-3 border-b border-border px-4 py-3">
               <Search className="size-4 text-foreground-muted" />
@@ -156,6 +185,7 @@ export function SearchDialog() {
                 }}
                 onKeyDown={onInputKeyDown}
                 placeholder="Search docs…"
+                aria-label="Search docs"
                 className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-foreground-muted"
               />
               <button
@@ -193,7 +223,7 @@ export function SearchDialog() {
                       <li key={href}>
                         <Link
                           href={href}
-                          onClick={close}
+                          onClick={go}
                           onMouseEnter={() => setActiveIdx(i)}
                           className={cn(
                             "flex flex-col gap-0.5 rounded-md px-3 py-2 text-sm transition-colors",

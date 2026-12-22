@@ -21,35 +21,14 @@ export function Toc() {
     if (!main) return;
 
     const headings = Array.from(
-      main.querySelectorAll("h2, h3"),
+      main.querySelectorAll("h2[id], h3[id]"),
     ) as HTMLElement[];
 
-    const usedIds = new Set<string>();
-    headings.forEach((h) => {
-      if (!h.id) {
-        h.id = (h.textContent ?? "")
-          .toLowerCase()
-          .replace(/[^\w\s-]/g, "")
-          .replace(/\s+/g, "-")
-          .slice(0, 60);
-      }
-      let slug = h.id;
-      if (usedIds.has(slug)) {
-        let i = 2;
-        while (usedIds.has(`${slug}-${i}`)) i++;
-        slug = `${slug}-${i}`;
-        h.id = slug;
-      }
-      usedIds.add(slug);
-    });
-
-    const tocItems: TocItem[] = headings
-      .filter((h) => h.id)
-      .map((h) => ({
-        id: h.id,
-        text: h.textContent ?? "",
-        level: h.tagName === "H2" ? 2 : 3,
-      }));
+    const tocItems: TocItem[] = headings.map((h) => ({
+      id: h.id,
+      text: h.textContent ?? "",
+      level: h.tagName === "H2" ? 2 : 3,
+    }));
     setItems(tocItems);
     setActiveId(tocItems[0]?.id ?? null);
 
@@ -70,7 +49,7 @@ export function Toc() {
   if (items.length === 0) return null;
 
   return (
-    <nav>
+    <nav aria-label="On this page">
       <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.8px] text-foreground-dim">
         On this page
       </p>
@@ -79,13 +58,6 @@ export function Toc() {
           <li key={item.id} className={item.level === 3 ? "pl-4" : ""}>
             <a
               href={`#${item.id}`}
-              onClick={(e) => {
-                e.preventDefault();
-                document
-                  .getElementById(item.id)
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                history.pushState(null, "", `#${item.id}`);
-              }}
               className={cn(
                 "-ml-px block border-l-2 pl-3 text-[13px] transition-colors",
                 activeId === item.id

@@ -13,4 +13,3 @@ export { PageHeading } from "./page-heading";
 export { SectionHeading, SubsectionHeading } from "./section-heading";
 export { List, P, Sample, Table } from "./prose";
 export { ApiGroup } from "./api-group";
-export { ParamRow } from "./param-row";
