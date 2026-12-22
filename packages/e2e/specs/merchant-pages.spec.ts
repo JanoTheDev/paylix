@@ -181,7 +181,11 @@ describe("the merchant pages", () => {
 
     // From the request to the refund it was. It is recorded, but the answer gets lost.
     await context.unroute(refundRoute);
-    await context.route(refundRoute, async (route) => { await route.fetch(); await route.abort(); });
+    await context.route(refundRoute, async (route) => {
+      // Only the browser knows the lab by the app's own address.
+      await route.fetch({ url: `${lab.url}/api/payments/${paid.id}/refund` });
+      await route.abort();
+    });
     await asked.getByRole("link", { name: "Go to that refund" }).click();
     await asked.getByRole("button", { name: "Record this refund" }).click();
     await expect.poll(async () => (await booked()).length, { timeout: 30_000 }).toBe(1);
@@ -243,6 +247,40 @@ describe("the merchant pages", () => {
         expect(await form.getByLabel("Code").inputValue()).toBe("TWICE");
       }
     }
+  });
+
+  test("a second filter picked before the first is answered wins", async () => {
+    const { page } = await signedIn(shop);
+    await visit(page, "customers");
+    let slow = 0;
+    // The first answer takes long. A page load in advance does not count.
+    await page.route((url) => url.searchParams.get("group") === "deleted", async (route) => {
+      if (route.request().headers()["next-router-prefetch"]) return route.continue();
+      slow++;
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.continue();
+    });
+    const chips = page.getByRole("navigation", { name: "Customers to show" });
+    await chips.getByRole("link", { name: "Deleted" }).click();
+    await chips.getByRole("link", { name: "Paid, no subscription" }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("group"), { timeout: 10_000 }).toBe("one-time");
+    await page.waitForTimeout(2500);
+    expect(slow).toBe(1);
+    expect(await chips.locator("[aria-current]").innerText()).toBe("Paid, no subscription");
+    expect(await page.getByRole("cell", { name: "ada" }).count()).toBeGreaterThan(0);
+
+    // Two different filters, one right after the other: both count.
+    await visit(page, "payments");
+    await page.route((url) => url.searchParams.get("status") === "pending" && !url.searchParams.has("from"), async (route) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.continue();
+    });
+    await page.getByLabel("Status").selectOption("pending");
+    await page.getByLabel("From").fill("2020-01-01");
+    await page.getByLabel("From").press("Enter");
+    expect(await page.getByLabel("Status").inputValue()).toBe("pending");
+    await expect.poll(() => new URL(page.url()).search, { timeout: 10_000 }).toBe("?status=pending&from=2020-01-01");
+    await page.getByText("No payments found").waitFor();
   });
 
   test("a page whose data cannot be read says so and can be tried again", async () => {
