@@ -117,8 +117,9 @@ export async function upsertSessionCustomer(
         organizationId: session.organizationId,
         customerId: customerIdentifier,
         ...details,
-        // Mails to this address will carry the customer's portal link.
-        email: session.customerId && isPublic ? null : details.email,
+        // Mails to this address will carry the customer's portal link, and the
+        // wallet counts as theirs from then on.
+        ...(session.customerId && isPublic && { email: null, walletAddress: null }),
         livemode,
       })
       .onConflictDoNothing()
