@@ -1,5 +1,5 @@
 import { webhooks } from "@paylix/sdk/webhooks";
-import { POST } from "../quickstart/webhook";
+import { POST } from "../app/api/webhooks/paylix/route";
 
 const secret = process.env.PAYLIX_WEBHOOK_SECRET!;
 

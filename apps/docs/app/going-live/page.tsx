@@ -14,15 +14,15 @@ export default function Page() {
       <List
         items={[
           "Set the default payout wallet under **Settings, Payments**. Send a small amount to it and move it on, so you know that you hold the key.",
-          "Fill in **Settings, Business Profile**: it is printed on invoices.",
-          "Create your products with real prices. Count the zeros: `10000000` is 10 USDC on most networks.",
+          "Fill in **Settings, Business Profile**: it is printed on invoices. Without a legal name **and** a support email no invoice is mailed.",
+          "Create your products with real prices. The form takes 10 for 10 USDC. The API takes `10000000`: see [prices](/products#prices).",
           "Create your webhook endpoint and copy its new secret.",
           "Create a live key.",
           "Give your team the right [roles](/team).",
         ]}
       />
       <SectionHeading>In your app</SectionHeading>
-      <P>The code stays the same. These values change:</P>
+      <P>The code stays the same. These values change, and `ACCEPT_TEST_EVENTS` goes:</P>
       <CodeBlock language="bash" filename=".env">{`PAYLIX_URL=https://pay.example.com
 PAYLIX_SECRET_KEY=sk_live_...
 PAYLIX_PRODUCT_ID=...                  # the id of the live product
@@ -32,7 +32,7 @@ PAYLIX_WEBHOOK_SECRET=whsec_...        # of the live endpoint`}</CodeBlock>
           "The customer id comes from the session on your server.",
           "Orders are fulfilled by the webhook, not by the success page.",
           "The webhook checks the signature and does its work once per event id.",
-          "Your live server skips events with `livemode` false. **Send test** sends those to a live endpoint too.",
+          "The webhook skips events with `livemode` false, as the printed handlers do. **Send test** sends those to a live endpoint too.",
           "A failed call to Paylix shows the buyer a message and gives you a line in the log with `code` and `requestId`.",
           "If you give prices by network and token, they name the live network, such as `base` for `base-sepolia`.",
         ]}

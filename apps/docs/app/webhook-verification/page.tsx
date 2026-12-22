@@ -11,7 +11,7 @@ export default function Page() {
         description="Every event is signed with the secret of your endpoint. Check it before you believe the body."
       />
       <SectionHeading>With the SDK</SectionHeading>
-      <Sample file="quickstart/webhook.ts" />
+      <Sample file="quickstart/app/api/webhooks/paylix/route.ts" />
       <P>
         `webhooks.parse` checks the signature and its age and returns a typed event. It throws
         `WebhookVerificationError` on anything it cannot trust, a missing secret included. `webhooks.verifyAsync` only

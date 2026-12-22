@@ -1,6 +1,6 @@
 import { type PaylixEvent, WebhookVerificationError, webhooks } from "@paylix/sdk/webhooks";
 import fastify from "fastify";
-import { events, orders } from "../../your-app";
+import { events, orders } from "./your-app";
 
 const app = fastify();
 
@@ -21,6 +21,8 @@ app.post("/webhooks/paylix", async (request, reply) => {
     if (!(err instanceof WebhookVerificationError)) throw err;
     return reply.code(400).send("Invalid signature");
   }
+  // "Send test" signs example data with the live secret too: only a test server may use it.
+  if (!event.livemode && process.env.ACCEPT_TEST_EVENTS !== "true") return "ok";
   if (event.event === "payment.confirmed" && !(await events.isHandled(event.id))) {
     await orders.markPaid(event.data.metadata.orderId, event.data.paymentId);
     await events.markHandled(event.id);

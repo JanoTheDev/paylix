@@ -1,6 +1,6 @@
 import { PaylixError } from "@paylix/sdk";
-import { paylix } from "../client";
-import { currentUser, orders } from "../your-app";
+import { paylix } from "../../../lib/paylix";
+import { currentUser, orders } from "../../../lib/your-app";
 
 export async function POST() {
   // Who is buying comes from your session, never from the browser's request.
@@ -14,7 +14,7 @@ export async function POST() {
         productId: process.env.PAYLIX_PRODUCT_ID!,
         customerId: user.id,
         successUrl: `${process.env.APP_URL}/thanks`,
-        cancelUrl: `${process.env.APP_URL}/cart`,
+        cancelUrl: `${process.env.APP_URL}/pricing`,
         metadata: { orderId: order.id },
       },
       { idempotencyKey: `order-${order.id}` },

@@ -39,6 +39,7 @@ test("the quickstart leads to a paid order", async () => {
   vi.stubEnv("PAYLIX_SECRET_KEY", shop.apiKey);
   vi.stubEnv("PAYLIX_WEBHOOK_SECRET", shop.secret);
   vi.stubEnv("APP_URL", "http://localhost:3000");
+  vi.stubEnv("ACCEPT_TEST_EVENTS", "true");
   vi.stubEnv("TEST_WALLET", buyer.address);
 
   // Step 4: a product and test money.
@@ -50,7 +51,7 @@ test("the quickstart leads to a paid order", async () => {
   expect(await buyer.balance("USDC")).toBe(1_000_000_000n);
 
   // Step 7 comes before paying here: the endpoint has to hear about it.
-  const { POST: receive } = await import("../../../apps/docs/samples/quickstart/webhook");
+  const { POST: receive } = await import("../../../apps/docs/samples/quickstart/app/api/webhooks/paylix/route");
   const answers: number[] = [];
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -65,8 +66,8 @@ test("the quickstart leads to a paid order", async () => {
 
   try {
     // Step 5: the shop's server makes the checkout and sends the buyer there.
-    const { POST: buy } = await import("../../../apps/docs/samples/quickstart/checkout");
-    const { isPaid } = await import("../../../apps/docs/samples/quickstart/thanks");
+    const { POST: buy } = await import("../../../apps/docs/samples/quickstart/app/api/checkout/route");
+    const { isPaid } = await import("../../../apps/docs/samples/quickstart/lib/is-paid");
     const answer = await buy();
     expect(answer.status).toBe(303);
     expect(answer.headers.get("location")).toContain(`/checkout/${saved.checkout}?key=`);

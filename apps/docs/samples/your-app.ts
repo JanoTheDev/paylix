@@ -1,22 +1,36 @@
-/** Stands for the reader's own code: their session and their database. */
+/** Stands for your own login and database: replace what is in here. */
+interface Order {
+  id: string;
+  userId: string;
+  checkoutId?: string;
+}
+
 export async function currentUser(): Promise<{ id: string } | null> {
   return { id: "user_123" };
 }
 
 export const orders = {
-  async create(_order: { userId: string; checkoutId?: string }): Promise<{ id: string }> {
-    return { id: "order_42" };
+  async create(order: { userId: string }): Promise<Order> {
+    return { id: `order_${Date.now()}`, ...order };
   },
-  async saveCheckout(_orderId: string, _checkoutId: string): Promise<void> {},
-  async latestFor(_userId: string): Promise<{ id: string; checkoutId: string } | null> {
+  async saveCheckout(orderId: string, checkoutId: string): Promise<void> {
+    console.log("Checkout", checkoutId, "is for", orderId);
+  },
+  async latestFor(_userId: string): Promise<Order | null> {
     return null;
   },
-  async markPaid(_orderId: string | undefined, _paymentId: string): Promise<void> {},
+  async markPaid(orderId: string | undefined, paymentId: string): Promise<void> {
+    console.log("Paid:", orderId, "with", paymentId);
+  },
 };
 
 export const access = {
-  async grant(_customerId: string): Promise<void> {},
-  async end(_customerId: string): Promise<void> {},
+  async grant(customerId: string): Promise<void> {
+    console.log("Access for", customerId);
+  },
+  async end(customerId: string): Promise<void> {
+    console.log("No more access for", customerId);
+  },
 };
 
 export const events = {

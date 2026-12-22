@@ -1,4 +1,4 @@
-import { paylix } from "../client";
+import { paylix } from "./lib/paylix";
 
 const product = await paylix.createProduct({
   name: "Test product",

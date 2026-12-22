@@ -22,12 +22,17 @@ func paylixWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var event struct {
-		ID    string          `json:"id"`
-		Event string          `json:"event"`
-		Data  json.RawMessage `json:"data"`
+		ID       string          `json:"id"`
+		Event    string          `json:"event"`
+		Livemode bool            `json:"livemode"`
+		Data     json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(body, &event); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	// "Send test" signs example data with the live secret too: only a test server may use it.
+	if !event.Livemode && os.Getenv("ACCEPT_TEST_EVENTS") != "true" {
 		return
 	}
 	if event.Event == "payment.confirmed" {

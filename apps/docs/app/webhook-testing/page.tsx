@@ -32,12 +32,13 @@ export default function Page() {
       </Callout>
       <SectionHeading>In your own tests</SectionHeading>
       <P>Sign an event with your secret and call the handler. No Paylix is needed:</P>
-      <Sample file="webhooks/handler-test.ts" as="test/deliver.ts" />
+      <Sample file="quickstart/test/deliver.ts" as="test/deliver.ts" />
       <P>The [event reference](/webhook-events) has an example of every event to copy.</P>
       <SectionHeading>What a test event is</SectionHeading>
       <P>
         **Send test** sends example data to an endpoint, signed like a real event and with `livemode` false. The ids in it
-        belong to nothing. The endpoint must be subscribed to that event, and there are at most 20 a minute per team.
+        belong to nothing. The endpoint must be subscribed to that event, and there are at most 20 a minute per team. The printed handlers do the work for it only where `ACCEPT_TEST_EVENTS=true` is
+        set, and answer 200 without doing anything elsewhere.
       </P>
     </>
   );

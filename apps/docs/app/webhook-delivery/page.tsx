@@ -46,7 +46,7 @@ export default function Page() {
       <SectionHeading>Look back and send again</SectionHeading>
       <P>
         The endpoint page in the dashboard shows what was sent, what your server answered and when the next try is.
-        **Replay** sends an event again, at most ten times a minute per endpoint. With the API:
+        **Send again** sends an event again, at most ten times a minute per endpoint. With the API:
       </P>
       <Sample file="api/webhooks.ts#listWebhookDeliveries" />
       <Sample file="api/webhooks.ts#replayWebhookDelivery" />
