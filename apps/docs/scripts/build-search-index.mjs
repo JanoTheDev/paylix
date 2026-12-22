@@ -199,6 +199,8 @@ if (problems.length) {
 // ── Write ──────────────────────────────────────────────────────────
 
 if (!process.argv.includes("--check")) {
+  // Git keeps no empty folder, so a fresh clone has no public/.
+  fs.mkdirSync(path.join(docsDir, "public"), { recursive: true });
   const write = (name, content) => fs.writeFileSync(path.join(docsDir, "public", name), content);
   write(
     "search-index.json",
