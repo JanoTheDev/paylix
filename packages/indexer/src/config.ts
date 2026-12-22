@@ -44,12 +44,22 @@ export function parsePositiveIntEnv(name: string, fallback: number): number {
   return value;
 }
 
+/** Accepts a key with or without 0x, and says which setting is wrong, never its value. */
+export function parsePrivateKey(name: string, value: string): `0x${string}` {
+  const hex = value.trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(`[Config] ${name} is not a private key: expected 64 hex characters`);
+  }
+  return `0x${hex}`;
+}
+
 // Shared config applies across every deployment.
 export const config = {
   databaseUrl: requireEnv("DATABASE_URL"),
-  keeperPrivateKey: requireEnv("KEEPER_PRIVATE_KEY") as `0x${string}`,
-  relayerPrivateKey: process.env.RELAYER_PRIVATE_KEY as `0x${string}` | undefined,
-  keeperIntervalMinutes: parsePositiveIntEnv("KEEPER_INTERVAL_MINUTES", 60),
+  keeperPrivateKey: parsePrivateKey("KEEPER_PRIVATE_KEY", requireEnv("KEEPER_PRIVATE_KEY")),
+  relayerPrivateKey: process.env.RELAYER_PRIVATE_KEY?.trim()
+    ? parsePrivateKey("RELAYER_PRIVATE_KEY", process.env.RELAYER_PRIVATE_KEY)
+    : undefined,
   publicAppUrl: process.env.PUBLIC_APP_URL ?? "http://localhost:3000",
   defaultFromEmail: process.env.INVOICE_FROM_EMAIL ?? "invoices@paylix.local",
 };

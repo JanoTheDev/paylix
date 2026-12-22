@@ -1,40 +1,38 @@
+import { isOurRevert } from "./charge-error";
+import { revertOf } from "./subscription-abi";
+
 export type TrialConversionError =
   | "insufficient_balance"
   | "allowance_revoked"
   | "permit_expired"
   | "nonce_drift"
   /**
-   * The stored SubscriptionIntent signature predates the current typehash (it
-   * has no `maxFeeBps`/`flow`, or names a retired SubscriptionManager). It can
-   * never verify and re-signing needs the buyer, so the subscription must be
-   * re-authorised from checkout. Detected before submission, never from a
-   * revert — see checkIntentCompatibility in trial-converter.ts.
+   * The stored signature was made for another contract or an older message
+   * format. It can never verify and the buyer has to sign again. Read from the
+   * stored row, never from a revert: see checkIntentCompatibility.
    */
   | "intent_schema_outdated"
   | "unknown";
 
-export function classifyTrialConversionError(err: unknown): TrialConversionError {
-  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  const lower = message.toLowerCase();
+/**
+ * Reads only what the contract or the token answered. "ours" is everything
+ * else, and settings of the operator that stop every trial alike: the trial
+ * waits and nothing counts against the buyer.
+ */
+export function classifyTrialConversionError(err: unknown): TrialConversionError | "ours" {
+  const revert = revertOf(err);
+  if (!revert || isOurRevert(revert)) return "ours";
+  const { name, reason } = revert;
 
-  if (lower.includes("transfer amount exceeds balance")) return "insufficient_balance";
-  if (lower.includes("insufficient allowance")) return "allowance_revoked";
-  if (lower.includes("expired deadline") || lower.includes("permit expired")) return "permit_expired";
-  if (
-    lower.includes("intentalreadyused") ||
-    lower.includes("intent already used") ||
-    lower.includes("nonce")
-  ) {
-    return "nonce_drift";
+  if (/^(Token not accepted|Fee above signed max)$/.test(reason)) return "ours";
+  if (name === "ERC20InsufficientBalance" || /exceeds balance/i.test(reason)) {
+    return "insufficient_balance";
   }
+  if (name === "ERC20InsufficientAllowance" || /(insufficient|exceeds) allowance/i.test(reason)) {
+    return "allowance_revoked";
+  }
+  if (/expired/i.test(reason)) return "permit_expired";
+  if (/^Invalid (intent signature|signer)$|nonce used/i.test(reason)) return "nonce_drift";
+  if (reason === "Bad intent signature length") return "intent_schema_outdated";
   return "unknown";
-}
-
-export function isTerminal(category: TrialConversionError): boolean {
-  return (
-    category === "permit_expired" ||
-    category === "nonce_drift" ||
-    category === "allowance_revoked" ||
-    category === "intent_schema_outdated"
-  );
 }

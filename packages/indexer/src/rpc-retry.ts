@@ -1,11 +1,21 @@
+import { BaseError, HttpRequestError, RpcRequestError } from "viem";
+import { errorText } from "./error-text";
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
 export function isRateLimitError(err: unknown): boolean {
   if (!err) return false;
-  const msg = err instanceof Error ? err.message : String(err);
-  return /429|rate limit|too many requests|exceeded|throttle/i.test(msg);
+  let text = err instanceof Error ? err.message : String(err);
+  if (err instanceof BaseError) {
+    const http = err.walk((e) => e instanceof HttpRequestError) as HttpRequestError | null;
+    if (http?.status === 429) return true;
+    // The full message also holds the request, where any address can contain "429".
+    const rpc = err.walk((e) => e instanceof RpcRequestError) as RpcRequestError | null;
+    text = rpc?.details ?? err.details ?? err.shortMessage;
+  }
+  return /\b429\b|rate limit|too many requests|exceeded|throttle/i.test(text);
 }
 
 /**
@@ -62,7 +72,7 @@ export async function withChunkRetry<T>(
       const delayMs = Math.min(10_000, 500 * 2 ** (attempt - 1));
       console.warn(
         `[Listener] ${label}: chunk read failed, retrying in ${delayMs}ms (attempt ${attempt}/${maxAttempts}):`,
-        err instanceof Error ? err.message : err
+        errorText(err),
       );
       await sleepFn(delayMs);
     }
