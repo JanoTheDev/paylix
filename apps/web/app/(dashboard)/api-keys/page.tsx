@@ -35,6 +35,8 @@ import {
   col,
 } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { useWorkspace } from "@/components/workspace";
+import { errorMessage } from "@/lib/error-message";
 
 interface ApiKey {
   id: string;
@@ -65,14 +67,12 @@ type ApiKeyRow = {
 type GraceOption = "none" | "24h" | "7d";
 
 export default function ApiKeysPage() {
+  const canManage = useWorkspace().role !== "member";
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyType, setNewKeyType] = useState<"publishable" | "secret">(
-    "publishable",
-  );
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
@@ -85,10 +85,11 @@ export default function ApiKeysPage() {
     setLoadError(null);
     try {
       const res = await fetch("/api/keys");
-      if (!res.ok) throw new Error("Request failed");
-      setKeys(await res.json());
-    } catch {
-      setLoadError("We couldn't load your API keys.");
+      const body = await res.json();
+      if (!res.ok) throw body;
+      setKeys(body);
+    } catch (err) {
+      setLoadError(errorMessage(err, "Could not load your API keys."));
     } finally {
       setLoading(false);
     }
@@ -105,21 +106,20 @@ export default function ApiKeysPage() {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName, type: newKeyType }),
+        body: JSON.stringify({ name: newKeyName, type: "secret" }),
       });
       if (res.ok) {
         const data = await res.json();
         setCreatedKey(data.key);
         setCreateOpen(false);
         setNewKeyName("");
-        setNewKeyType("publishable");
         fetchKeys();
         toast.success("API key created");
       } else {
-        toast.error("Failed to create API key");
+        throw await res.json().catch(() => null);
       }
-    } catch {
-      toast.error("Failed to create API key");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not create the API key. Please try again."));
     } finally {
       setCreating(false);
     }
@@ -145,28 +145,20 @@ export default function ApiKeysPage() {
             : `Key rotated. Previous secret stays valid for ${rotateGrace}.`,
         );
       } else {
-        toast.error("Failed to rotate API key");
+        throw await res.json().catch(() => null);
       }
-    } catch {
-      toast.error("Failed to rotate API key");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not rotate the API key. Please try again."));
     } finally {
       setRotating(false);
     }
   }
 
-  async function handleRevoke(id: string) {
-    try {
-      const res = await fetch(`/api/keys/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setRevokeId(null);
-        fetchKeys();
-        toast.success("API key revoked");
-      } else {
-        toast.error("Failed to revoke API key");
-      }
-    } catch {
-      toast.error("Failed to revoke API key");
-    }
+  async function handleRevoke() {
+    const res = await fetch(`/api/keys/${revokeId}`, { method: "DELETE" });
+    if (!res.ok) throw await res.json().catch(() => null);
+    fetchKeys();
+    toast.success("API key revoked");
   }
 
   const rows: ApiKeyRow[] = keys.map((k) => ({
@@ -200,7 +192,7 @@ export default function ApiKeysPage() {
     col.date<ApiKeyRow>("lastUsedAt", "Last Used"),
     col.date<ApiKeyRow>("createdAt", "Created"),
     col.actions<ApiKeyRow>((row) => {
-      if (!row.isActive) return null;
+      if (!row.isActive || !canManage) return null;
       const items: ActionItem[] = [
         {
           label: "Rotate",
@@ -223,8 +215,8 @@ export default function ApiKeysPage() {
     <PageShell>
       <PageHeader
         title="API Keys"
-        description="Publishable keys are safe in client code. Secret keys must stay server-side."
-        action={<Button onClick={() => setCreateOpen(true)}>Generate Key</Button>}
+        description="Keys your own server uses to talk to Paylix. Never put one in a web page or an app."
+        action={canManage && <Button onClick={() => setCreateOpen(true)}>Generate Key</Button>}
       />
 
       {loading ? (
@@ -238,8 +230,12 @@ export default function ApiKeysPage() {
           emptyState={
             <EmptyState
               title="No API keys yet"
-              description="Generate your first key to start making API calls."
-              action={
+              description={
+                canManage
+                  ? "Generate your first key to start making API calls."
+                  : "Only an owner or admin can create one."
+              }
+              action={canManage &&
                 <Button variant="outline" onClick={() => setCreateOpen(true)}>
                   Generate your first key
                 </Button>
@@ -253,7 +249,7 @@ export default function ApiKeysPage() {
         <DialogContent className="border-border bg-surface-1 sm:max-w-[440px]">
           <DialogHeader>
             <DialogTitle>Generate API Key</DialogTitle>
-            <DialogDescription>Name and scope the new key.</DialogDescription>
+            <DialogDescription>A name helps you to find the key again later.</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
@@ -264,23 +260,6 @@ export default function ApiKeysPage() {
                 onChange={(e) => setNewKeyName(e.target.value)}
                 placeholder="e.g. Production Backend"
               />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="key-type">Type</Label>
-              <Select
-                value={newKeyType}
-                onValueChange={(v) =>
-                  setNewKeyType(v as "publishable" | "secret")
-                }
-              >
-                <SelectTrigger id="key-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="publishable">Publishable</SelectItem>
-                  <SelectItem value="secret">Secret</SelectItem>
-                </SelectContent>
-              </Select>
             </div>
           </div>
           <DialogFooter>
@@ -349,9 +328,7 @@ export default function ApiKeysPage() {
         description="This cannot be undone. Any integrations using this key will stop working immediately."
         confirmLabel="Revoke Key"
         variant="destructive"
-        onConfirm={() => {
-          if (revokeId) handleRevoke(revokeId);
-        }}
+        onConfirm={handleRevoke}
       />
     </PageShell>
   );
