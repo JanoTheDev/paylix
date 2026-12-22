@@ -7,8 +7,9 @@ import { POST as checkout } from "@/app/api/checkout/route";
 import { GET as read, PATCH as update } from "@/app/api/products/[id]/route";
 import { POST as create } from "@/app/api/products/route";
 
-// A checkout reads these two from the chain.
+// A checkout reads these from the chain.
 vi.mock("@/lib/accepted-tokens", () => ({ isTokenAccepted: async () => true }));
+vi.mock("@/lib/contract-version", () => ({ areContractsCurrent: async () => true }));
 vi.mock("@/app/api/_shared/platform-fee", async (original) => ({
   ...(await original<object>()),
   getPlatformFeeBps: async () => 50n,
