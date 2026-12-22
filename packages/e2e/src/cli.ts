@@ -1,7 +1,7 @@
 import { fork, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildAll } from "./build";
 import { TEST, waitFor } from "./contracts";
 import { type LabOptions, startLab, sweep } from "./lab";
@@ -96,6 +96,7 @@ function run(patterns: string[]) {
   const names = patterns.filter((p) => !files.includes(p));
   const report = path.join(LAB_DIR, `run-${process.pid}.json`);
   const { status } = spawnSync(process.execPath, [
+    "--import", pathToFileURL(path.join(E2E, "src/worker-exits.mjs")).href,
     path.join(E2E, "node_modules/vitest/vitest.mjs"), "run", "--reporter=default", "--reporter=json", `--outputFile.json=${report}`,
     ...files.map((f) => `specs/${f}.spec.ts`),
     ...(names.length > 0 ? ["-t", names.join("|")] : []),

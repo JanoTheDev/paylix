@@ -218,7 +218,7 @@ export async function startLab(options: LabOptions = {}) {
       let asked = false;
       const gone = new Promise<void>((r) => child.once("exit", (code, signal) => {
         running.delete(child);
-        if (!asked) fs.appendFileSync(log, `[Lab] It ended by itself: ${signal ?? `code ${code}`}\n`);
+        if (!asked && !name.startsWith("tool-")) fs.appendFileSync(log, `[Lab] It ended by itself: ${signal ?? `code ${code}`}\n`);
         r();
       }));
       const kill = async () => {
