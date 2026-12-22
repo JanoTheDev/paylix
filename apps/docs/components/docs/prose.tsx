@@ -24,7 +24,7 @@ export function rich(children: ReactNode): ReactNode {
               <code
                 // biome-ignore lint/suspicious/noArrayIndexKey: the text never changes order
                 key={i}
-                className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary [overflow-wrap:anywhere]"
+                className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary break-words"
               >
                 {part.slice(1, -1)}
               </code>

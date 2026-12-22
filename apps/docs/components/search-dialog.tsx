@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
@@ -107,9 +107,10 @@ export function SearchDialog({
       .catch(() => setEntries([]));
   }, [open, entries]);
 
-  useEffect(() => {
+  // Within the tap itself: phones open the keyboard only then.
+  useLayoutEffect(() => {
     if (open) {
-      requestAnimationFrame(() => inputRef.current?.focus());
+      inputRef.current?.focus();
     } else {
       setQuery("");
       setActiveIdx(0);

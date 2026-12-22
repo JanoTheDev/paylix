@@ -68,7 +68,7 @@ export function DocTableCell({
   return (
     <td
       className={cn(
-        "px-4 py-3 align-top",
+        "px-4 py-3 align-top last:min-w-48",
         align === "left" ? "text-left" : "text-right",
         mono && "font-mono text-xs",
       )}
