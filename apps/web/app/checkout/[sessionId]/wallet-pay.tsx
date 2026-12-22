@@ -43,8 +43,8 @@ export interface WalletPayProps {
   /** Stores what the buyer typed and reads the checkout again; null when that failed. */
   prepare: () => Promise<Checkout | null>;
   refresh: () => Promise<unknown>;
-  /** Asks for a new quote in the same coin, with today's fee. */
-  requote: () => Promise<unknown>;
+  /** Asks for a new quote in the same coin, with today's fee; false when that is refused. */
+  requote: () => Promise<boolean>;
   onBusy: (busy: boolean) => void;
   onRelayed: (txHash: string) => void;
   onTrialStarted: (answer: Record<string, unknown>) => void;
@@ -100,6 +100,8 @@ function PayPanel(props: WalletPayProps) {
 
   const [step, setStep] = useState<{ text: string; inWallet: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The server knows other terms than this page, so signing again cannot help. */
+  const [outdated, setOutdated] = useState(false);
   // Also a lock: two quick clicks both run before React has drawn the first.
   const attempt = useRef<{ sending: boolean } | null>(null);
   const signed = useRef<{ key: string; at: number; body: Record<string, unknown> } | null>(null);
@@ -301,8 +303,18 @@ function PayPanel(props: WalletPayProps) {
         finish(null);
         return props.onTrialRefused(message);
       case "fee_above_signed_max":
-        await props.requote().catch(() => {});
-        return finish("The payment fee has changed. Nothing was charged. Press the button again.");
+        return finish(
+          (await props.requote().catch(() => false))
+            ? "The payment fee has changed. Nothing was charged. Press the button again."
+            : "The payment fee has changed. Nothing was charged. Open the checkout again from the shop, or ask for a new link.",
+        );
+      case "trial_signature_too_short":
+      case "deadline_out_of_window":
+      case "invalid_signature":
+        setOutdated(true);
+        return finish(
+          "This order may have changed since you opened it. Nothing was charged. Load it again to see the current terms.",
+        );
       case "approval_required":
         void queryClient.invalidateQueries({ queryKey: readsQuery.queryKey });
         break;
@@ -349,11 +361,11 @@ function PayPanel(props: WalletPayProps) {
       <Button
         size="xl"
         className="h-auto min-h-11 whitespace-normal py-2"
-        onClick={() => void pay()}
-        disabled={step !== null || blocked !== null || missing > 0n}
+        onClick={() => (outdated ? window.location.reload() : void pay())}
+        disabled={!outdated && (step !== null || blocked !== null || missing > 0n)}
         aria-describedby="checkout-explained"
       >
-        {step ? step.text : payLabel(checkout, trial)}
+        {outdated ? "Load the order again" : step ? step.text : payLabel(checkout, trial)}
       </Button>
       <p className="sr-only" role="status">
         {step?.text}

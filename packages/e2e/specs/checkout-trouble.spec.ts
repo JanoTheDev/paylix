@@ -120,6 +120,46 @@ describe("the checkout page in trouble", { timeout: 120_000 }, () => {
     expect(await payButton(page).isEnabled()).toBe(true);
   });
 
+  test("terms that changed while the page was open lead to the new ones", async () => {
+    const buyer = await createBuyer(lab);
+    const product = await shop.product({ every: "monthly", trialDays: 14 });
+    const checkout = await shop.checkout(product, { token: "USDC", customerId: buyer.id });
+    const page = await (await visit(browser, buyer)).checkout(checkout);
+    await page.getByLabel("Email").fill(`${buyer.id}@buyer.test`);
+    const start = button(page, /^start free trial$/i);
+    await start.waitFor();
+    await lab.sql`UPDATE products SET trial_days = 28 WHERE id = ${product}`;
+    await start.click();
+    await picture(page, "terms-changed");
+    await button(page, /^load the order again$/i).click();
+    await start.click();
+    await page.getByRole("heading", { name: "Your free trial has started" }).waitFor();
+    expect((await shop.subscriptions()).filter((s) => s.subscriber_address.toLowerCase() === buyer.address.toLowerCase())).toHaveLength(1);
+  });
+
+  test("a higher fee is quoted anew, and without the key says how to go on", async () => {
+    const buyer = await createBuyer(lab);
+    const profile = await visit(browser, buyer);
+    const product = await shop.product();
+    const [mine, incomplete] = [await shop.checkout(product, { token: "USDC" }), await shop.checkout(product, { token: "USDC" })];
+    await lab.sql`UPDATE checkout_sessions SET max_fee_bps = 0 WHERE id IN (${mine}, ${incomplete})`;
+
+    const page = await profile.checkout(mine);
+    await payButton(page).click();
+    await page.getByText(/fee has changed.*press the button again/i).waitFor();
+    await payButton(page).click();
+    await buyer.completed(mine);
+
+    const other = await profile.checkout(incomplete);
+    await payButton(other).waitFor();
+    await other.context().clearCookies();
+    await other.goto(other.url().split("?")[0]);
+    await payButton(other).click();
+    await other.getByText(/fee has changed.*ask for a new link/i).waitFor();
+    await picture(other, "fee-no-key");
+    expect((await shop.session(incomplete)).relay_tx_hash).toBeNull();
+  });
+
   test("an expired checkout offers a new one", async () => {
     const buyer = await createBuyer(lab);
     const checkout = await shop.checkout(await shop.product(), { token: "USDC" });

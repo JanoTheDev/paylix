@@ -281,11 +281,12 @@ export function CheckoutClient({
                   }}
                   refresh={refresh}
                   requote={async () => {
-                    await api.request("/pick-currency", "POST", {
+                    const { ok } = await api.request("/pick-currency", "POST", {
                       networkKey: network.key,
                       tokenSymbol: token.symbol,
                     });
-                    return refresh();
+                    await refresh();
+                    return ok;
                   }}
                   onBusy={setPaying}
                   onRelayed={(txHash) => {
