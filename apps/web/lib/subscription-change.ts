@@ -329,6 +329,11 @@ export async function holdOldCharge(
   return held.length > 0 ? until : null;
 }
 
+const isUnpaid = and(
+  inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
+  isNull(subscriptions.cancelRequestedAt),
+);
+
 /** For as long as the payment can land. `releaseRelay` ends it when it cannot any more. */
 const heldUntil = (signedUntil: bigint) =>
   new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS);
@@ -341,7 +346,8 @@ export async function stillHeld(tx: Tx, oldId: string, signedUntil: bigint): Pro
   const [row] = await tx
     .select({ until: subscriptions.chargeLeaseUntil })
     .from(subscriptions)
-    .where(eq(subscriptions.id, oldId))
+    // It can have ended since, and a failed trial that ends keeps its hold.
+    .where(and(eq(subscriptions.id, oldId), isUnpaid))
     .for("update");
   return row?.until?.getTime() === heldUntil(signedUntil).getTime();
 }
@@ -364,8 +370,7 @@ function unpaidOf(reader: Reader, session: CheckoutSession, wallet: string) {
     eq(subscriptions.organizationId, session.organizationId),
     eq(subscriptions.livemode, session.livemode),
     eq(subscriptions.productId, session.productId),
-    inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
-    isNull(subscriptions.cancelRequestedAt),
+    isUnpaid,
     or(
       inArray(subscriptions.customerId, theirs),
       isPublic ? sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})` : undefined,

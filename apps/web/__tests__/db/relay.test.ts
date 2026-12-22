@@ -1260,6 +1260,36 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       },
     );
 
+    it.each([
+      // What the indexer writes once it has read another payment for the old one.
+      ["trial_conversion_failed" as const, { status: "cancelled" as const }],
+      ["past_due" as const, { cancelRequestedAt: new Date() }],
+    ])("sends no change of a %s one that ends just before", async (status, ended) => {
+      const { storeRelay } = await import("@/app/api/checkout/[id]/relay/store");
+      const { holdOldCharge } = await import("@/lib/subscription-change");
+      const { buyer, customer, old } = await unpaid({ status });
+      const { id: productId } = await makeProduct(team, PLAN);
+      const lock = new Date();
+      const change = await makePlan({
+        productId,
+        customerId: customer.customerId,
+        replacesSubscriptionId: old.id,
+        relayInFlightAt: lock,
+      });
+      const until = BigInt(Math.floor(Date.now() / 1000) + 1800);
+      const signed = { hash: `0x${"cd".repeat(32)}`, raw: "0x" } as Parameters<typeof storeRelay>[4];
+      const store = () =>
+        db.transaction(async (tx) => {
+          await storeRelay(tx, change, lock, buyer.address, signed, until);
+          throw new Error("stored");
+        });
+      const planned = { old } as Parameters<typeof holdOldCharge>[0];
+      expect(await holdOldCharge(planned, until)).not.toBeNull();
+      await expect(store()).rejects.toThrow("stored");
+      await db.update(subscriptions).set(ended).where(eq(subscriptions.id, old.id));
+      await expect(store()).rejects.toMatchObject({ code: "invalid_state" });
+    });
+
     it("takes over only from one that has not ended meanwhile", async () => {
       const { requireNoSubscription } = await import("@/app/api/checkout/[id]/relay/store");
       const { buyer, customer, productId, old } = await unpaid();
