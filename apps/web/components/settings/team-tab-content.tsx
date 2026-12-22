@@ -1,57 +1,45 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { FormSection } from "@/components/paykit";
-import { TeamMembersTable } from "@/app/(dashboard)/settings/team/members-table";
-import { PendingInvitesTable } from "@/app/(dashboard)/settings/team/pending-invites-table";
 import { InviteForm } from "@/app/(dashboard)/settings/team/invite-form";
+import {
+  type TeamMember,
+  TeamMembersTable,
+} from "@/app/(dashboard)/settings/team/members-table";
+import {
+  type PendingInvite,
+  PendingInvitesTable,
+} from "@/app/(dashboard)/settings/team/pending-invites-table";
+import { ErrorState, FormSection, LoadingState } from "@/components/paykit";
+import { DangerZone } from "@/components/settings/danger-zone";
+import { errorMessage } from "@/lib/error-message";
 
-interface TeamMember {
-  memberId: string;
+interface Team {
+  members: TeamMember[];
+  pending: PendingInvite[];
+  currentUserId: string;
   role: string;
-  joinedAt: Date;
-  userId: string | null;
-  name: string | null;
-  email: string | null;
-}
-
-interface PendingInvite {
-  id: string;
-  email: string;
-  expiresAt: Date;
-  status: string;
+  mailIsSetUp: boolean;
+  org: { id: string; name: string; slug: string } | null;
 }
 
 export function TeamTabContent() {
-  const [members, setMembers] = useState<TeamMember[]>([]);
-  const [pending, setPending] = useState<PendingInvite[]>([]);
-  const [currentUserId, setCurrentUserId] = useState("");
-  const [isOwner, setIsOwner] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [team, setTeam] = useState<Team | null>(null);
+  const [error, setError] = useState("");
 
   const load = useCallback(async () => {
+    setError("");
     try {
       const res = await fetch("/api/settings/team");
-      if (!res.ok) return;
-      const data = await res.json();
-      setMembers(
-        (data.members ?? []).map((m: TeamMember & { joinedAt: string }) => ({
-          ...m,
-          joinedAt: new Date(m.joinedAt),
-        })),
-      );
-      setPending(
-        (data.pending ?? []).map((p: PendingInvite & { expiresAt: string }) => ({
-          ...p,
-          expiresAt: new Date(p.expiresAt),
-        })),
-      );
-      setCurrentUserId(data.currentUserId ?? "");
-      setIsOwner(data.isOwner ?? false);
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
+      const body = await res.json();
+      if (!res.ok) throw body;
+      setTeam({
+        ...body,
+        members: body.members.map((m: TeamMember) => ({ ...m, joinedAt: new Date(m.joinedAt) })),
+        pending: body.pending.map((p: PendingInvite) => ({ ...p, expiresAt: new Date(p.expiresAt) })),
+      });
+    } catch (err) {
+      setError(errorMessage(err, "Could not load the team."));
     }
   }, []);
 
@@ -59,36 +47,51 @@ export function TeamTabContent() {
     load();
   }, [load]);
 
-  if (loading) {
-    return <p className="text-sm text-foreground-muted">Loading team...</p>;
-  }
+  if (error) return <ErrorState description={error} onRetry={load} />;
+  if (!team) return <LoadingState variant="table" />;
+  const canManage = team.role !== "member";
 
   return (
     <div className="space-y-6">
-      <FormSection
-        title="Invite a teammate"
-        description="Send an email invitation. They'll get a link to join."
-      >
-        <InviteForm />
-      </FormSection>
+      {canManage && (
+        <FormSection
+          title="Invite a teammate"
+          description={
+            team.mailIsSetUp
+              ? "They get a mail with a link to join."
+              : "This server cannot send mail. You get a link to pass on yourself."
+          }
+        >
+          <InviteForm mailIsSetUp={team.mailIsSetUp} onInvited={load} />
+        </FormSection>
+      )}
 
-      <FormSection
-        title="Members"
-        description="Everyone currently in this team."
-      >
+      {team.pending.length > 0 && (
+        <FormSection
+          title="Pending invites"
+          description="Not accepted yet. Only the invited address can use its link."
+        >
+          <PendingInvitesTable rows={team.pending} onChanged={load} />
+        </FormSection>
+      )}
+
+      <FormSection title="Members" description="Everyone currently in this team.">
         <TeamMembersTable
-          rows={members}
-          currentUserId={currentUserId}
-          canRemove={isOwner}
+          rows={team.members}
+          currentUserId={team.currentUserId}
+          canManage={canManage}
+          onChanged={load}
         />
       </FormSection>
 
-      {pending.length > 0 && (
-        <FormSection
-          title="Pending invites"
-          description="Invitations that haven't been accepted yet."
-        >
-          <PendingInvitesTable rows={pending} />
+      {team.role === "owner" && team.org && (
+        <FormSection title="Danger zone" description="Only the owner sees this.">
+          <DangerZone
+            members={team.members}
+            currentUserId={team.currentUserId}
+            org={team.org}
+            onChanged={load}
+          />
         </FormSection>
       )}
     </div>
