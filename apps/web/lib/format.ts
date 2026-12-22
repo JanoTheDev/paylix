@@ -1,4 +1,4 @@
-import { NETWORKS } from "@paylix/config/networks";
+import type { NetworkKey } from "@paylix/config/networks";
 import { fromNativeUnits } from "./amounts";
 
 /** Whole cents as dollars: `1000` is "$10.00". */
@@ -68,6 +68,25 @@ export function truncateHash(value: string): string {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
 
+// Written out here because the registry brings 20 KB of chain definitions into
+// every page. format.test.ts compares the two.
+const EXPLORERS: Record<NetworkKey, string> = {
+  ethereum: "https://etherscan.io",
+  base: "https://basescan.org",
+  arbitrum: "https://arbiscan.io",
+  optimism: "https://optimistic.etherscan.io",
+  polygon: "https://polygonscan.com",
+  bnb: "https://bscscan.com",
+  avalanche: "https://snowtrace.io",
+  "ethereum-sepolia": "https://sepolia.etherscan.io",
+  "base-sepolia": "https://sepolia.basescan.org",
+  "arbitrum-sepolia": "https://sepolia.arbiscan.io",
+  "op-sepolia": "https://sepolia-optimism.etherscan.io",
+  "polygon-amoy": "https://amoy.polygonscan.com",
+  "bnb-testnet": "https://testnet.bscscan.com",
+  "avalanche-fuji": "https://testnet.snowtrace.io",
+};
+
 /**
  * The block explorer page of a transaction or address, or null when the network
  * is unknown. There is no default: a link to the wrong chain shows nothing.
@@ -77,7 +96,6 @@ export function explorerUrl(
   kind: "tx" | "address",
   value: string,
 ): string | null {
-  if (!networkKey || !Object.hasOwn(NETWORKS, networkKey)) return null;
-  const { blockExplorer } = NETWORKS[networkKey as keyof typeof NETWORKS];
-  return `${blockExplorer}/${kind}/${encodeURIComponent(value)}`;
+  if (!networkKey || !Object.hasOwn(EXPLORERS, networkKey)) return null;
+  return `${EXPLORERS[networkKey as NetworkKey]}/${kind}/${encodeURIComponent(value)}`;
 }

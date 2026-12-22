@@ -1,3 +1,4 @@
+import { NETWORKS } from "@paylix/config/networks";
 import { afterEach, describe, it, expect } from "vitest";
 import {
   formatAmount,
@@ -66,6 +67,12 @@ describe("truncateHash", () => {
 });
 
 describe("explorerUrl", () => {
+  it("knows the explorer of every network", () => {
+    for (const [key, network] of Object.entries(NETWORKS)) {
+      expect(explorerUrl(key, "tx", "0x1")).toBe(`${network.blockExplorer}/tx/0x1`);
+    }
+  });
+
   it("links to the explorer of the network the transaction is on", () => {
     expect(explorerUrl("base", "tx", "0xabc")).toBe("https://basescan.org/tx/0xabc");
     expect(explorerUrl("base-sepolia", "address", "0xabc")).toBe(
