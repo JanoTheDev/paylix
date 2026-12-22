@@ -136,6 +136,10 @@ contract OwnershipTest is Test {
         vm.expectRevert();
         subs.setRelayer(attacker);
         vm.expectRevert();
+        subs.setKeeper(attacker);
+        vm.expectRevert();
+        subs.setRelayerCancelLimit(type(uint256).max);
+        vm.expectRevert();
         subs.setAcceptedToken(address(usdc), false);
         vm.expectRevert();
         subs.setGaslessPaused(true);
@@ -150,6 +154,12 @@ contract OwnershipTest is Test {
         vm.prank(owner);
         vm.expectRevert("Invalid relayer address");
         vault.setRelayer(address(0));
+    }
+
+    function test_setKeeper_rejects_zero() public {
+        vm.prank(owner);
+        vm.expectRevert("Invalid keeper address");
+        subs.setKeeper(address(0));
     }
 
     function test_constructor_rejects_zero_platform_wallet() public {

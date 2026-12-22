@@ -5,9 +5,9 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "../../src/interfaces/IPermit2.sol";
 
 /// @dev Shared Permit2 stand-ins for tests that need Permit2 etched at the
-/// canonical address. Signature verification is deliberately skipped — that is
-/// Uniswap's code, not ours. What these do model faithfully is the *token
-/// movement*, which is what our custody and reentrancy assertions depend on.
+/// canonical address and do not care about signatures: these skip verification
+/// and model the *token movement* and nonces. PaymentVaultPermit2.t.sol and
+/// SubscriptionManagerPermit2.t.sol run against the real code instead.
 
 /// SignatureTransfer flow, used by PaymentVault.createPaymentWithPermit2.
 contract StubPermit2SignatureTransfer {
@@ -39,6 +39,7 @@ contract StubPermit2SignatureTransfer {
 contract StubPermit2AllowanceTransfer {
     mapping(address => mapping(address => mapping(address => uint160))) public allowed;
     mapping(address => mapping(address => mapping(address => uint48))) public expiry;
+    mapping(address => mapping(address => mapping(address => uint48))) public nonces;
 
     function permit(
         address owner,
@@ -46,6 +47,9 @@ contract StubPermit2AllowanceTransfer {
         bytes calldata /* signature */
     ) external {
         require(block.timestamp <= p.sigDeadline, "Permit2: sig expired");
+        require(
+            nonces[owner][p.details.token][p.spender]++ == p.details.nonce, "Permit2: bad nonce"
+        );
         allowed[owner][p.details.token][p.spender] = p.details.amount;
         expiry[owner][p.details.token][p.spender] = p.details.expiration;
     }
@@ -55,7 +59,7 @@ contract StubPermit2AllowanceTransfer {
         view
         returns (uint160, uint48, uint48)
     {
-        return (allowed[user][token][spender], expiry[user][token][spender], 0);
+        return (allowed[user][token][spender], expiry[user][token][spender], nonces[user][token][spender]);
     }
 
     function transferFrom(address from, address to, uint160 amount, address token) external {

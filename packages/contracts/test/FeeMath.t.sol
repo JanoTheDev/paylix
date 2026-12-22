@@ -136,9 +136,18 @@ contract NonCustodyHandler is Test {
     uint256 public chargesSettled;
     uint256 public starvedCharges;
     uint256 public starvedWithBackup;
+    uint256 public recoveredSeen;
+
+    // Set when a charge broke a rule. A failed assert inside the handler would
+    // only revert that call and be ignored, so the invariants read these.
+    bool public chargedAboveSignedAmount;
+    bool public feeAboveSignedCeiling;
+    bool public chargeableTwice;
+
+    /// totalCharged at the moment of cancelling, plus one.
+    mapping(uint256 => uint256) public chargedAtCancel;
 
     uint256 private constant MONTHLY = 30 days;
-    uint256 private constant MAX_FEE_BPS = 50;
 
     bytes32 private constant SUBSCRIPTION_INTENT_TYPEHASH = keccak256(
         "SubscriptionIntent(address buyer,address token,address merchant,uint256 amount,uint256 interval,bytes32 productId,bytes32 customerId,uint256 permitValue,uint256 maxFeeBps,uint8 flow,uint256 nonce,uint256 deadline)"
@@ -210,7 +219,7 @@ contract NonCustodyHandler is Test {
             permitValue: amount * 10,
             discountAmount: discount,
             discountCycles: cycles,
-            maxFeeBps: MAX_FEE_BPS,
+            maxFeeBps: subs.platformFee(),
             deadline: block.timestamp + 1 hours,
             v: 0,
             r: bytes32(0),
@@ -227,6 +236,7 @@ contract NonCustodyHandler is Test {
         usdc.mint(payer, amount * 10);
 
         uint256 deadline = block.timestamp + 1 hours;
+        (,, uint48 permit2Nonce) = subs.PERMIT2().allowance(payer, address(usdc), address(subs));
         SubscriptionManager.CreateSubPermit2Params memory p = SubscriptionManager
             .CreateSubPermit2Params({
             token: address(usdc),
@@ -236,7 +246,7 @@ contract NonCustodyHandler is Test {
             interval: MONTHLY,
             productId: "p",
             customerId: "c",
-            maxFeeBps: MAX_FEE_BPS,
+            maxFeeBps: subs.platformFee(),
             deadline: deadline
         });
         IPermit2.PermitSingle memory ps = IPermit2.PermitSingle({
@@ -244,7 +254,7 @@ contract NonCustodyHandler is Test {
                 token: address(usdc),
                 amount: uint160(amount * 10),
                 expiration: uint48(block.timestamp + 3650 days),
-                nonce: 0
+                nonce: permit2Nonce
             }),
             spender: address(subs),
             sigDeadline: deadline
@@ -300,65 +310,107 @@ contract NonCustodyHandler is Test {
         backupsAdded++;
     }
 
-    /// @dev Cancelled and PastDue subscriptions are terminal. Gating creation
-    /// on the number of *live* subscriptions (rather than the array length)
-    /// keeps the fuzzer from parking every slot in a dead state and then
-    /// no-opping for the rest of the run.
+    /// @dev Gating creation on the number of *live* subscriptions (rather than
+    /// the array length) keeps the fuzzer from parking every slot in a dead
+    /// state and then no-opping for the rest of the run.
     function _needsMoreSubs() internal view returns (bool) {
         if (subIds.length >= 40) return false;
         uint256 live;
         for (uint256 i = 0; i < subIds.length; i++) {
-            if (_status(subIds[i]) == SubscriptionManager.Status.Active) live++;
+            if (_isLive(subIds[i])) live++;
         }
         return live < 4;
     }
 
-    /// @dev Finds an Active subscription starting at `seed`. Without this the
-    /// fuzzer keeps picking cancelled/past-due ids, every call no-ops, and the
+    function _isLive(uint256 id) internal view returns (bool) {
+        SubscriptionManager.Status st = _status(id);
+        return st == SubscriptionManager.Status.Active || st == SubscriptionManager.Status.PastDue;
+    }
+
+    /// @dev Finds an Active or PastDue subscription starting at `seed`. Without
+    /// this the fuzzer keeps picking cancelled ids, every call no-ops, and the
     /// invariants hold vacuously.
-    function _pickActive(uint256 seed) internal view returns (bool found, uint256 id) {
+    function _pickLive(uint256 seed) internal view returns (bool found, uint256 id) {
         uint256 n = subIds.length;
         for (uint256 i = 0; i < n; i++) {
             uint256 candidate = subIds[(seed + i) % n];
-            if (_status(candidate) == SubscriptionManager.Status.Active) {
-                return (true, candidate);
-            }
+            if (_isLive(candidate)) return (true, candidate);
         }
         return (false, 0);
     }
 
+    /// The owner moves the fee while subscriptions are running.
+    function setFee(uint256 bps) public {
+        address owner = subs.owner();
+        bps = bound(bps, 0, 1000);
+        vm.prank(owner);
+        subs.setPlatformFee(bps);
+    }
+
     function chargeDue(uint256 seed, uint256 warpBy) public {
         if (subIds.length == 0) return;
-        (bool found, uint256 id) = _pickActive(seed);
+        (bool found, uint256 id) = _pickLive(seed);
         if (!found) return;
-        (, , , , , uint256 nextChargeDate, , , , , ) = subs.subscriptions(id);
-        warpBy = bound(warpBy, 0, 60 days);
-        uint256 target = nextChargeDate + warpBy;
-        if (target > block.timestamp) vm.warp(target);
+        _warpPastDue(id, warpBy);
         // No top-up here on purpose: whether this succeeds or flips the
         // subscription to PastDue depends on the balances left by starve/fund.
-        uint256 backupBefore = usdc.balanceOf(backup);
-        (, , , uint256 subAmount, , , , , , , ) = subs.subscriptions(id);
+        uint256 subAmount = _amount(id);
         if (usdc.balanceOf(payer) < subAmount) {
             starvedCharges++;
             if (subs.backupPayerMaxAmount(id, backup) >= subAmount) starvedWithBackup++;
         }
-        (uint256 discountBefore, uint256 cyclesBefore) = subs.subscriptionDiscounts(id);
+        _charge(id);
+    }
+
+    /// The buyer fixes the payment: money and allowance are back, then the
+    /// keeper retries. Without this a run can end with every slot past due.
+    function refillAndCharge(uint256 seed, uint256 warpBy) public {
+        if (subIds.length == 0) return;
+        (bool found, uint256 id) = _pickLive(seed);
+        if (!found) return;
+        usdc.mint(payer, _amount(id));
+        vm.prank(payer);
+        usdc.approve(address(subs), type(uint256).max);
+        _warpPastDue(id, warpBy);
+        _charge(id);
+    }
+
+    /// Up to 60 days late, so some charges skip whole periods.
+    function _warpPastDue(uint256 id, uint256 warpBy) internal {
+        uint256 target = _nextChargeDate(id) + bound(warpBy, 0, 60 days);
+        if (target > block.timestamp) vm.warp(target);
+    }
+
+    /// Every charge goes through here and is checked against what was signed.
+    function _charge(uint256 id) internal {
+        bool wasPastDue = _status(id) == SubscriptionManager.Status.PastDue;
+        address platform = subs.platformWallet();
+        uint256 platformBefore = usdc.balanceOf(platform);
+        uint256 backupBefore = usdc.balanceOf(backup);
+        uint256 chargedBefore = _charged(id);
+        (, uint256 cyclesBefore) = subs.subscriptionDiscounts(id);
+
         subs.chargeSubscription(id);
 
-        if (_status(id) == SubscriptionManager.Status.PastDue) {
+        uint256 taken = _charged(id) - chargedBefore;
+        uint256 fee = usdc.balanceOf(platform) - platformBefore;
+        if (taken > _amount(id)) chargedAboveSignedAmount = true;
+        if (fee > (taken * subs.subscriptionMaxFeeBps(id)) / 10000) feeAboveSignedCeiling = true;
+
+        if (taken == 0) {
             pastDueSeen++;
         } else {
             chargesSettled++;
+            if (wasPastDue) recoveredSeen++;
+            try subs.chargeSubscription(id) {
+                chargeableTwice = true;
+            } catch {}
         }
         if (usdc.balanceOf(backup) < backupBefore) backupFundedSeen++;
         (, uint256 cyclesAfter) = subs.subscriptionDiscounts(id);
-        if (discountBefore > 0 && cyclesAfter < cyclesBefore) discountConsumedSeen++;
+        if (cyclesAfter < cyclesBefore) discountConsumedSeen++;
     }
 
-    /// Kept deliberately rare: cancelling is terminal, and a fuzzer that
-    /// cancels freely parks every subscription in a dead state within a few
-    /// calls and stops exercising anything.
     /// Composite action: empties the primary wallet and charges a subscription
     /// that *does* have a funded backup, in one call. Relying on a lucky
     /// starve-then-charge adjacency in the random sequence left the wallet-walk
@@ -375,23 +427,11 @@ contract NonCustodyHandler is Test {
             usdc.transfer(sink, bal);
         }
 
-        (, , , uint256 amount, , uint256 nextChargeDate, , , , , ) = subs.subscriptions(id);
-        usdc.mint(backup, amount * 2);
-
-        warpBy = bound(warpBy, 0, 60 days);
-        uint256 target = nextChargeDate + warpBy;
-        if (target > block.timestamp) vm.warp(target);
-
-        uint256 backupBefore = usdc.balanceOf(backup);
+        usdc.mint(backup, _amount(id) * 2);
+        _warpPastDue(id, warpBy);
         starvedCharges++;
         starvedWithBackup++;
-        subs.chargeSubscription(id);
-        if (_status(id) == SubscriptionManager.Status.PastDue) {
-            pastDueSeen++;
-        } else {
-            chargesSettled++;
-        }
-        if (usdc.balanceOf(backup) < backupBefore) backupFundedSeen++;
+        _charge(id);
     }
 
     function _pickActiveWithBackup(uint256 seed) internal view returns (bool, uint256) {
@@ -409,15 +449,16 @@ contract NonCustodyHandler is Test {
         return (false, 0);
     }
 
+    /// Kept deliberately rare: cancelling is terminal, and a fuzzer that
+    /// cancels freely parks every subscription in a dead state within a few
+    /// calls and stops exercising anything.
     function cancel(uint256 seed) public {
         if (subIds.length == 0 || seed % 16 != 0) return;
         uint256 id = subIds[seed % subIds.length];
-        SubscriptionManager.Status st = _status(id);
-        if (st != SubscriptionManager.Status.Active && st != SubscriptionManager.Status.PastDue) {
-            return;
-        }
+        if (!_isLive(id)) return;
         vm.prank(payer);
         subs.cancelSubscription(id);
+        chargedAtCancel[id] = _charged(id) + 1;
     }
 
     /// Move the payer's balance out of reach so the next charge fails — this is
@@ -454,6 +495,18 @@ contract NonCustodyHandler is Test {
         return st;
     }
 
+    function _amount(uint256 id) internal view returns (uint256 amount) {
+        (, , , amount, , , , , , , ) = subs.subscriptions(id);
+    }
+
+    function _nextChargeDate(uint256 id) internal view returns (uint256 next) {
+        (, , , , , next, , , , , ) = subs.subscriptions(id);
+    }
+
+    function _charged(uint256 id) internal view returns (uint256 charged) {
+        (, , , , , , , , , , charged) = subs.subscriptions(id);
+    }
+
     function _signPermit(uint256 pk, address owner, address spender, uint256 value, uint256 deadline)
         internal
         view
@@ -472,6 +525,7 @@ contract NonCustodyHandler is Test {
         uint256 permitValue,
         uint8 flow
     ) internal view returns (bytes memory) {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             bytes.concat(
                 abi.encode(
@@ -488,12 +542,12 @@ contract NonCustodyHandler is Test {
                     permitValue,
                     p.maxFeeBps,
                     flow,
-                    subs.getIntentNonce(p.buyer),
+                    nonce,
                     p.deadline
                 )
             )
         );
-        return _sign(PAYER_PK, structHash);
+        return abi.encodePacked(_sign(PAYER_PK, structHash), nonce);
     }
 
     function _signDiscountIntent(SubscriptionManager.CreateSubPermitDiscountParams memory p)
@@ -501,6 +555,7 @@ contract NonCustodyHandler is Test {
         view
         returns (bytes memory)
     {
+        uint256 nonce = vm.randomUint();
         bytes32 structHash = keccak256(
             bytes.concat(
                 abi.encode(
@@ -521,12 +576,12 @@ contract NonCustodyHandler is Test {
                     p.discountCycles,
                     p.maxFeeBps,
                     subs.FLOW_EIP2612(),
-                    subs.getIntentNonce(p.buyer),
+                    nonce,
                     p.deadline
                 )
             )
         );
-        return _sign(PAYER_PK, structHash);
+        return abi.encodePacked(_sign(PAYER_PK, structHash), nonce);
     }
 
     function _signBackupAuth(SubscriptionManager.BackupPayerParams memory p)
@@ -655,19 +710,46 @@ contract NonCustodyInvariantTest is StdInvariant, Test {
         assertGt(handler.chargesSettled(), 0, "handler never settled a recurring charge");
     }
 
-    /// A subscription that went PastDue must never be chargeable again, and a
-    /// cancelled one must stay cancelled.
-    /// @dev see also HandlerReachabilityTest.
+    /// No charge took more than the signed amount or fee, and right after a
+    /// charge there is never a second one.
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 120
-    function invariant_inactive_subscriptions_stay_inactive() public view {
+    function invariant_every_charge_stays_within_the_signature() public view {
+        assertFalse(handler.chargedAboveSignedAmount(), "charged above the signed amount");
+        assertFalse(handler.feeAboveSignedCeiling(), "fee above the signed ceiling");
+        assertFalse(handler.chargeableTwice(), "charged twice in one period");
+    }
+
+    /// At most the creation charge plus one per interval that has passed.
+    /// forge-config: default.invariant.runs = 32
+    /// forge-config: default.invariant.depth = 120
+    function invariant_never_more_than_one_charge_per_period() public view {
+        uint256 n = handler.subCount();
+        for (uint256 i = 0; i < n; i++) {
+            (, , , uint256 amount, uint256 interval, , , , uint256 createdAt, , uint256 charged) =
+                subs.subscriptions(handler.subIds(i));
+            assertLe(charged, amount * (1 + (block.timestamp - createdAt) / interval));
+        }
+    }
+
+    /// forge-config: default.invariant.runs = 32
+    /// forge-config: default.invariant.depth = 120
+    function invariant_cancelled_subscriptions_are_never_charged_again() public view {
         uint256 n = handler.subCount();
         for (uint256 i = 0; i < n; i++) {
             uint256 id = handler.subIds(i);
-            (, , , , , , , , , SubscriptionManager.Status st, ) = subs.subscriptions(id);
-            // None is impossible for an issued id; Active/PastDue/Cancelled are
-            // the only reachable states.
-            assertTrue(st != SubscriptionManager.Status.None, "issued id reads as None");
+            (, , , , , , , , , SubscriptionManager.Status st, uint256 charged) =
+                subs.subscriptions(id);
+            uint256 atCancel = handler.chargedAtCancel(id);
+            if (atCancel == 0) {
+                assertTrue(
+                    st == SubscriptionManager.Status.Active
+                        || st == SubscriptionManager.Status.PastDue
+                );
+            } else {
+                assertEq(uint8(st), uint8(SubscriptionManager.Status.Cancelled));
+                assertEq(charged, atCancel - 1);
+            }
         }
     }
 }
@@ -730,6 +812,13 @@ contract HandlerReachabilityTest is Test {
         handler.chargeDue(0, 1);
         handler.chargeDue(1, 1);
         assertGt(handler.pastDueSeen(), 0, "PastDue reached");
+
+        // Money comes back: the past-due subscription recovers.
+        handler.fund(100_000e6);
+        handler.chargeDue(0, 1);
+        handler.chargeDue(1, 1);
+        handler.chargeDue(2, 1);
+        assertGt(handler.recoveredSeen(), 0, "recovery reached");
 
         // And through all of it the contracts held nothing.
         assertEq(usdc.balanceOf(address(subs)), 0);
