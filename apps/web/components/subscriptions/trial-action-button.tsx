@@ -5,37 +5,47 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ConfirmDialog, ActionMenu } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { Field, FormDialog } from "@/app/(dashboard)/form-dialog";
 import { errorMessage } from "@/lib/error-message";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { send } from "@/lib/send";
+import { CalendarPlus, RefreshCw, Trash2 } from "lucide-react";
 
 interface TrialActionButtonProps {
   subscriptionId: string;
   action: "cancel" | "retry";
   productName?: string | null;
+  /** Owners and admins may add days to a trial. */
+  canManage: boolean;
 }
 
 export function TrialActionButton({
   subscriptionId,
   action,
   productName,
+  canManage,
 }: TrialActionButtonProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [extending, setExtending] = useState(false);
   const [busy, setBusy] = useState(false);
 
   /** Throws what went wrong, in words to show. */
-  async function post() {
-    const res = await fetch(`/api/subscriptions/${subscriptionId}/${action}-trial`, {
-      method: "POST",
-    });
-    if (!res.ok) {
-      throw new Error(errorMessage(await res.json().catch(() => null), "This did not work. Try again."));
-    }
+  async function post(path = `${action}-trial`, body?: unknown) {
+    await send("POST", `/api/subscriptions/${subscriptionId}/${path}`, body);
     router.refresh();
   }
 
   if (action === "cancel") {
     const items: ActionItem[] = [
+      ...(canManage
+        ? [
+            {
+              label: "Make the trial longer",
+              icon: <CalendarPlus className="h-3.5 w-3.5" />,
+              onSelect: () => setExtending(true),
+            },
+          ]
+        : []),
       {
         label: "Cancel trial",
         icon: <Trash2 className="h-3.5 w-3.5" />,
@@ -58,8 +68,18 @@ export function TrialActionButton({
           }
           confirmLabel="Cancel trial"
           variant="destructive"
-          onConfirm={post}
+          onConfirm={() => post()}
         />
+        <FormDialog
+          open={extending}
+          onOpenChange={setExtending}
+          title="Make the trial longer"
+          description="The first charge moves by as many days."
+          submitLabel="Add days"
+          onSubmit={(read) => post("extend-trial", { days: Number(read("days")) })}
+        >
+          <Field label="Days to add" name="days" type="number" required min={1} max={365} step={1} />
+        </FormDialog>
       </>
     );
   }
