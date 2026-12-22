@@ -157,7 +157,7 @@ try {
     );
   }
 
-  console.log(`\n  Database : ${url.replace(/:[^:@/]*@/, ":****@")}`);
+  console.log(`\n  Database : ${sql.options.host.join(",")}/${sql.options.database}`);
   console.log(`  Stamping : ${toStamp.length} migrations as already applied (through ${CUTOFF_TAG})`);
   console.log(`  Leaving  : ${toRun.length} to be applied by db:migrate`);
   for (const e of toRun) console.log(`             - ${e.tag}`);
