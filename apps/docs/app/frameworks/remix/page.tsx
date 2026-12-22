@@ -1,113 +1,37 @@
 import type { Metadata } from "next";
-import {
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-} from "@/components/docs";
+import { CodeBlock, P, PageHeading, Sample, SectionHeading } from "@/components/docs";
 
 export const metadata: Metadata = { title: "Remix" };
 
-export default function Remix() {
+export default function Page() {
   return (
     <>
-      <PageHeading
-        title="Remix"
-        description="Integrate Paylix in Remix using loaders and actions. Any .server.ts file is guaranteed to stay out of client bundles."
-      />
-
-      <SectionHeading>1. Install</SectionHeading>
+      <PageHeading title="Remix" description="An action for the checkout and a resource route for webhooks. React Router 7 works the same way." />
+      <SectionHeading>Install</SectionHeading>
       <CodeBlock language="bash">{`npm install @paylix/sdk`}</CodeBlock>
-
-      <SectionHeading>2. Environment variables</SectionHeading>
-      <CodeBlock language="bash" filename=".env">{`PAYLIX_SECRET_KEY=sk_live_...
+      <CodeBlock language="bash" filename=".env">{`PAYLIX_URL=https://pay.example.com
+PAYLIX_SECRET_KEY=sk_test_...
+PAYLIX_PRODUCT_ID=...            # the id on the product page
 PAYLIX_WEBHOOK_SECRET=whsec_...
-PAYLIX_URL=https://your-paylix-instance.com
-APP_URL=https://yourapp.com`}</CodeBlock>
-
-      <SectionHeading>3. File structure</SectionHeading>
-      <CodeBlock language="bash">{`app/
-  lib/
-    paylix.server.ts                # SDK instance (server-only)
-  routes/
-    _index.tsx                      # landing page
-    checkout.tsx                    # action creates session, redirects
-    api.webhooks.paylix.tsx         # action handles webhook events
-    success.tsx                     # post-payment`}</CodeBlock>
-
-      <SectionHeading>4. SDK instance</SectionHeading>
-      <CodeBlock language="ts" filename="app/lib/paylix.server.ts">{`import { Paylix } from "@paylix/sdk";
-
-export const paylix = new Paylix({
-  apiKey: process.env.PAYLIX_SECRET_KEY!,
-  network: "base",
-  backendUrl: process.env.PAYLIX_URL!,
-});`}</CodeBlock>
-
-      <SectionHeading>5. Checkout action</SectionHeading>
-      <CodeBlock language="ts" filename="app/routes/checkout.tsx">{`import { redirect, type ActionFunctionArgs } from "@remix-run/node";
-import { Form } from "@remix-run/react";
-import { paylix } from "~/lib/paylix.server";
-
-export async function action({ request }: ActionFunctionArgs) {
-  const form = await request.formData();
-  const productId = form.get("productId") as string;
-
-  const { checkoutUrl } = await paylix.createCheckout({
-    productId,
-    successUrl: \`\${process.env.APP_URL}/success\`,
-    cancelUrl: \`\${process.env.APP_URL}/checkout\`,
-  });
-
-  return redirect(checkoutUrl);
-}
-
-export default function Checkout() {
-  return (
-    <div>
-      <h1>Choose a plan</h1>
-      <Form method="post">
-        <input type="hidden" name="productId" value="prod_starter" />
-        <button type="submit">Starter — $10/mo</button>
-      </Form>
-      <Form method="post">
-        <input type="hidden" name="productId" value="prod_pro" />
-        <button type="submit">Pro — $25/mo</button>
-      </Form>
-    </div>
-  );
-}`}</CodeBlock>
-
-      <SectionHeading>6. Handle webhooks</SectionHeading>
-      <CodeBlock language="ts" filename="app/routes/api.webhooks.paylix.tsx">{`import { json, type ActionFunctionArgs } from "@remix-run/node";
-import { webhooks } from "@paylix/sdk";
-
-export async function action({ request }: ActionFunctionArgs) {
-  const payload = await request.text();
-  const signature = request.headers.get("x-paylix-signature")!;
-
-  const valid = webhooks.verify({
-    payload,
-    signature,
-    secret: process.env.PAYLIX_WEBHOOK_SECRET!,
-  });
-
-  if (!valid) {
-    return json({ error: "Invalid signature" }, { status: 401 });
-  }
-
-  const webhook = JSON.parse(payload);
-
-  switch (webhook.event) {
-    case "payment.confirmed":
-      // fulfill order
-      break;
-    case "subscription.created":
-      // activate subscription
-      break;
-  }
-
-  return json({ received: true });
-}`}</CodeBlock>
+APP_URL=http://localhost:3000`}</CodeBlock>
+      <SectionHeading>Client</SectionHeading>
+      <Sample file="remix/paylix.server.ts" as="app/paylix.server.ts" />
+      <P>The ending `.server.ts` keeps the file out of the browser.</P>
+      <SectionHeading>Create a checkout</SectionHeading>
+      <Sample file="remix/checkout.tsx" as="app/routes/checkout.tsx" />
+      <P>`currentUser`, `orders` and `events` stand for your own login and database.</P>
+      <SectionHeading>Receive webhooks</SectionHeading>
+      <P>
+        An action gets the same `Request` as Next.js. Take the handler from
+        [the quickstart](/quickstart#7-let-paylix-tell-your-server) and save it as
+        `app/routes/webhooks.paylix.ts`. Its first line becomes
+        `export async function action(&#123; request &#125;: ActionFunctionArgs)`.
+      </P>
+      <SectionHeading>After paying</SectionHeading>
+      <P>
+        Do not trust that somebody opened your success page. Ask Paylix with the checkout id you saved: see
+        [the quickstart](/quickstart#6-pay). Fulfil the order from the webhook.
+      </P>
     </>
   );
 }

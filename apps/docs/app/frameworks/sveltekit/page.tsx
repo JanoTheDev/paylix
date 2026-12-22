@@ -1,127 +1,45 @@
 import type { Metadata } from "next";
-import {
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-} from "@/components/docs";
+import { CodeBlock, P, PageHeading, Sample, SectionHeading } from "@/components/docs";
 
 export const metadata: Metadata = { title: "SvelteKit" };
 
-export default function SvelteKit() {
+export default function Page() {
   return (
     <>
-      <PageHeading
-        title="SvelteKit"
-        description="Integrate Paylix in SvelteKit using form actions and server endpoints. The SDK lives in $lib/server so it's only available server-side."
-      />
-
-      <SectionHeading>1. Install</SectionHeading>
+      <PageHeading title="SvelteKit" description="A form action for the checkout and an endpoint for webhooks." />
+      <SectionHeading>Install</SectionHeading>
       <CodeBlock language="bash">{`npm install @paylix/sdk`}</CodeBlock>
-
-      <SectionHeading>2. Environment variables</SectionHeading>
-      <CodeBlock language="bash" filename=".env">{`PAYLIX_SECRET_KEY=sk_live_...
+      <CodeBlock language="bash" filename=".env">{`PAYLIX_URL=https://pay.example.com
+PAYLIX_SECRET_KEY=sk_test_...
+PAYLIX_PRODUCT_ID=...            # the id on the product page
 PAYLIX_WEBHOOK_SECRET=whsec_...
-PAYLIX_URL=https://your-paylix-instance.com
-PUBLIC_NETWORK=base`}</CodeBlock>
-
-      <SectionHeading>3. File structure</SectionHeading>
-      <CodeBlock language="bash">{`src/
-  lib/
-    server/
-      paylix.ts                     # SDK instance (server-only)
-  routes/
-    +page.svelte                    # landing page
-    checkout/
-      +page.svelte                  # pricing / checkout trigger
-      +page.server.ts               # form action — creates session
-    api/
-      webhooks/
-        paylix/
-          +server.ts                # POST — receives webhook events
-    success/
-      +page.svelte                  # post-payment page`}</CodeBlock>
-
-      <SectionHeading>4. SDK instance</SectionHeading>
-      <CodeBlock language="ts" filename="src/lib/server/paylix.ts">{`import { Paylix } from "@paylix/sdk";
-import { PAYLIX_SECRET_KEY, PAYLIX_URL } from "$env/static/private";
-import { PUBLIC_NETWORK } from "$env/static/public";
-
-export const paylix = new Paylix({
-  apiKey: PAYLIX_SECRET_KEY,
-  network: PUBLIC_NETWORK === "base" ? "base" : "base-sepolia",
-  backendUrl: PAYLIX_URL,
-});`}</CodeBlock>
-
-      <SectionHeading>5. Checkout form action</SectionHeading>
-      <CodeBlock language="ts" filename="src/routes/checkout/+page.server.ts">{`import { redirect } from "@sveltejs/kit";
-import type { Actions } from "./$types";
-import { paylix } from "$lib/server/paylix";
-
-export const actions: Actions = {
-  default: async ({ request }) => {
-    const form = await request.formData();
-    const productId = form.get("productId") as string;
-
-    const { checkoutUrl } = await paylix.createCheckout({
-      productId,
-      successUrl: "https://yourapp.com/success",
-      cancelUrl: "https://yourapp.com/checkout",
-    });
-
-    throw redirect(303, checkoutUrl);
-  },
-};`}</CodeBlock>
-
-      <SectionHeading>6. Checkout page</SectionHeading>
-      <CodeBlock language="ts" filename="src/routes/checkout/+page.svelte">{`<script>
-  import { enhance } from "$app/forms";
+APP_URL=http://localhost:3000`}</CodeBlock>
+      <SectionHeading>Client</SectionHeading>
+      <P>Files in `$lib/server` cannot be imported by browser code. SvelteKit sees to that.</P>
+      <Sample file="sveltekit/lib/paylix.ts" as="src/lib/server/paylix.ts" />
+      <SectionHeading>Create a checkout</SectionHeading>
+      <Sample file="sveltekit/checkout/page.server.ts" as="src/routes/checkout/+page.server.ts" />
+      <CodeBlock language="svelte" filename="src/routes/checkout/+page.svelte">{`<script lang="ts">
+  let { form } = $props();
 </script>
 
-<h1>Choose a plan</h1>
-
-<form method="POST" use:enhance>
-  <input type="hidden" name="productId" value="prod_starter" />
-  <button type="submit">Starter — $10/mo</button>
+<form method="POST">
+  <button>Buy</button>
 </form>
-
-<form method="POST" use:enhance>
-  <input type="hidden" name="productId" value="prod_pro" />
-  <button type="submit">Pro — $25/mo</button>
-</form>`}</CodeBlock>
-
-      <SectionHeading>7. Handle webhooks</SectionHeading>
-      <CodeBlock language="ts" filename="src/routes/api/webhooks/paylix/+server.ts">{`import { json } from "@sveltejs/kit";
-import type { RequestHandler } from "./$types";
-import { webhooks } from "@paylix/sdk";
-import { PAYLIX_WEBHOOK_SECRET } from "$env/static/private";
-
-export const POST: RequestHandler = async ({ request }) => {
-  const payload = await request.text();
-  const signature = request.headers.get("x-paylix-signature")!;
-
-  const valid = webhooks.verify({
-    payload,
-    signature,
-    secret: PAYLIX_WEBHOOK_SECRET,
-  });
-
-  if (!valid) {
-    return json({ error: "Invalid signature" }, { status: 401 });
-  }
-
-  const webhook = JSON.parse(payload);
-
-  switch (webhook.event) {
-    case "payment.confirmed":
-      // fulfill order
-      break;
-    case "subscription.created":
-      // activate subscription
-      break;
-  }
-
-  return json({ received: true });
-};`}</CodeBlock>
+{#if form?.error}<p>{form.error}</p>{/if}`}</CodeBlock>
+      <P>`currentUser`, `orders` and `events` stand for your own login and database.</P>
+      <SectionHeading>Receive webhooks</SectionHeading>
+      <P>
+        A SvelteKit endpoint gets the same `Request` as Next.js. Take the handler from
+        [the quickstart](/quickstart#7-let-paylix-tell-your-server) and save it as
+        `src/routes/api/webhooks/paylix/+server.ts`. Its first line becomes
+        `POST(&#123; request &#125;)`, and the secret is `env.PAYLIX_WEBHOOK_SECRET`.
+      </P>
+      <SectionHeading>After paying</SectionHeading>
+      <P>
+        Do not trust that somebody opened your success page. Ask Paylix with the checkout id you saved: see
+        [the quickstart](/quickstart#6-pay). Fulfil the order from the webhook.
+      </P>
     </>
   );
 }
