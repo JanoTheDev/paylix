@@ -15,6 +15,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { NextResponse } from "next/server";
+import { readSecret } from "@/lib/server-env";
 
 const COOKIE_NAME = "paylix_checkout";
 const KEY_HEADER = "x-checkout-key";
@@ -23,14 +24,7 @@ const KEY_HEADER = "x-checkout-key";
 const TOKEN_TTL_MS = 60 * 60 * 1000;
 
 function getSecret(): string {
-  const secret =
-    process.env.CHECKOUT_TOKEN_SECRET ?? process.env.BETTER_AUTH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      "CHECKOUT_TOKEN_SECRET or BETTER_AUTH_SECRET (>=32 chars) is required to issue checkout session tokens",
-    );
-  }
-  return secret;
+  return readSecret("CHECKOUT_TOKEN_SECRET", "BETTER_AUTH_SECRET");
 }
 
 function digest(sessionId: string, issuedAtMs: number): string {

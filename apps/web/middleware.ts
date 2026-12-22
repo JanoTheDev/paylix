@@ -86,10 +86,10 @@ function isCsrfRejected(request: NextRequest): boolean {
   if (!STATE_CHANGING.has(request.method)) return false;
 
   const path = request.nextUrl.pathname;
-  if (CSRF_EXEMPT_PREFIXES.some((p) => path.startsWith(p))) return false;
+  if (CSRF_EXEMPT_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) return false;
 
   // API-key auth: no ambient credential, nothing to forge.
-  if (request.headers.get("authorization")) return false;
+  if (/^bearer\b/i.test(request.headers.get("authorization")?.trim() ?? "")) return false;
 
   // No session cookie: the request cannot act as a logged-in user.
   if (!hasSessionCookie(request)) return false;
@@ -109,7 +109,7 @@ function isCsrfRejected(request: NextRequest): boolean {
 }
 
 function csrfResponse(): NextResponse {
-  const res = NextResponse.json(
+  return NextResponse.json(
     {
       error: {
         code: "csrf_rejected",
@@ -118,22 +118,23 @@ function csrfResponse(): NextResponse {
     },
     { status: 403 },
   );
-  res.headers.set("x-paylix-version", PAYLIX_API_VERSION);
-  return res;
 }
 
 export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
-  if (isCsrfRejected(request)) {
-    return csrfResponse();
-  }
-
   // API routes: attach the version header, but skip the session redirect —
   // API auth is per-route (session, API key, or signed portal token).
   if (path.startsWith("/api/")) {
-    const response = NextResponse.next();
+    // Always our own, so a caller cannot write into the server's log.
+    const id = crypto.randomUUID();
+    const headers = new Headers(request.headers);
+    headers.set("x-request-id", id);
+    const response = isCsrfRejected(request)
+      ? csrfResponse()
+      : NextResponse.next({ request: { headers } });
     response.headers.set("x-paylix-version", PAYLIX_API_VERSION);
+    response.headers.set("x-request-id", id);
     return response;
   }
 
@@ -148,14 +149,22 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/api/:path*",
-    "/overview/:path*",
-    "/products/:path*",
-    "/payments/:path*",
-    "/subscribers/:path*",
+    "/analytics/:path*",
+    "/api-keys/:path*",
+    "/audit-log/:path*",
+    "/blocklist/:path*",
+    "/checkout-links/:path*",
+    "/coupons/:path*",
     "/customers/:path*",
     "/invoices/:path*",
-    "/api-keys/:path*",
-    "/webhooks/:path*",
+    "/overview/:path*",
+    "/payment-links/:path*",
+    "/payments/:path*",
+    "/products/:path*",
+    "/refund-requests/:path*",
     "/settings/:path*",
+    "/subscribers/:path*",
+    "/user/:path*",
+    "/webhooks/:path*",
   ],
 };
