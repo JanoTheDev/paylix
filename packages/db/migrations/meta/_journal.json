@@ -274,6 +274,13 @@
       "when": 1797949868409,
       "tag": "0039_link_checkout_to_replaced_subscription",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797949928409,
+      "tag": "0040_remember_who_scheduled_a_cancellation",
+      "breakpoints": true
     }
   ]
 }

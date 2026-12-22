@@ -338,7 +338,7 @@ const tests = {
     // The migration's own SQL can run again without changing a row.
     const settled = await contents(sql);
     const schema = await catalog(sql);
-    for (const f of fs.readdirSync(MIGRATIONS).filter((f) => /^003[5-9]_.*\.sql$/.test(f))) {
+    for (const f of fs.readdirSync(MIGRATIONS).filter((f) => /^00(3[5-9]|40)_.*\.sql$/.test(f))) {
       for (const stmt of fs.readFileSync(path.join(MIGRATIONS, f), "utf8").split("--> statement-breakpoint")) {
         await sql.unsafe(stmt);
       }

@@ -101,6 +101,8 @@ export const subscriptions = pgTable(
     couponCyclesRemaining: integer("coupon_cycles_remaining"),
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     cancelScheduledAt: timestamp("cancel_scheduled_at", { withTimezone: true }),
+    // "merchant" or "customer": only who scheduled the end may take it back.
+    cancelScheduledBy: text("cancel_scheduled_by"),
     // Cancel asked for; the row becomes `cancelled` once the chain confirms it.
     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
