@@ -251,8 +251,8 @@ describe("handleSubscriptionCreated trial activation", () => {
     expect(updateCalls[0].set.currentPeriodEnd).toBeInstanceOf(Date);
     expect(updateCalls[0].set.nextChargeDate).toBeInstanceOf(Date);
 
-    // Second update: link lastPaymentId
-    expect(updateCalls[1].set).toMatchObject({ lastPaymentId: "pay_trial_1" });
+    // The payment is linked to the subscription.
+    expect(updateCalls.map((call) => call.set)).toContainEqual({ lastPaymentId: "pay_trial_1" });
 
     // Payment insert was issued (not a subscription insert).
     expect(insertCalls.length).toBeGreaterThanOrEqual(1);
