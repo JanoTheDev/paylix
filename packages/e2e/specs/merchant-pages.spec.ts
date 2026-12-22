@@ -25,7 +25,7 @@ beforeAll(async () => {
   [browser, shop, empty, buyer] = await Promise.all([
     openBrowser(lab), createMerchant(lab), createMerchant(lab), createBuyer(lab),
   ]);
-  productId = await shop.product({ name: "Beans", taxRateBps: 1900 });
+  productId = await shop.product({ name: "Beans" });
   await shop.paymentLink(productId, { token: "USDC" });
   await shop.coupon({ percent: 10 });
   const checkout = await shop.checkout(productId, { token: "USDC", customerId: "ada" });
@@ -84,7 +84,7 @@ describe("the merchant pages", () => {
     const before = await shop.balance("USDC", buyer.address);
     await visit(page, `payments/${payment.id}/refund`);
     const amount = page.getByLabel("Amount in US dollars");
-    expect(await amount.inputValue()).toBe("11.90");
+    expect(await amount.inputValue()).toBe("10.00");
     await amount.fill("4.00");
     const connect = page.getByRole("button", { name: "Connect your wallet" });
     const sendIt = page.getByRole("button", { name: /^Send \$4\.00/ });
@@ -93,6 +93,11 @@ describe("the merchant pages", () => {
       await connect.click();
       await page.getByText("Lab Wallet").first().click();
     }
+    // Paylix pays the network fee everywhere else, so an empty wallet is likely.
+    await sendIt.click();
+    await page.getByText(/needs some ETH .* Nothing was sent/).waitFor();
+    expect(wallet.asked).not.toContain("eth_sendTransaction");
+    await lab.live.client.setBalance({ address: shop.wallet, value: 10n ** 18n });
     await sendIt.click();
     await page.waitForURL(/\/payments$/, { timeout: 60_000 });
     expect(wallet.asked.filter((m) => m === "eth_sendTransaction")).toHaveLength(1);
@@ -102,12 +107,14 @@ describe("the merchant pages", () => {
   }, 120_000);
 
   test("saving a product keeps its tax", async () => {
+    const taxed = await shop.product({ name: "Taxed beans", taxRateBps: 1900 });
     const { page } = await signedIn(shop);
-    await visit(page, `products/${productId}/edit`);
+    await visit(page, `products/${taxed}/edit`);
+    expect(await page.getByLabel("Tax rate in percent").inputValue()).toBe("19");
     await page.getByLabel("Name", { exact: true }).fill("Better beans");
-    await page.getByRole("button", { name: /^Save/ }).click();
+    await page.getByRole("button", { name: "Update Product" }).click();
     await page.getByRole("cell", { name: "Better beans" }).first().waitFor();
-    const [row] = await lab.sql`SELECT name, tax_rate_bps FROM products WHERE id = ${productId}`;
+    const [row] = await lab.sql`SELECT name, tax_rate_bps FROM products WHERE id = ${taxed}`;
     expect(row).toMatchObject({ name: "Better beans", tax_rate_bps: 1900 });
   });
 
@@ -159,6 +166,7 @@ describe("the actions on a subscription", () => {
     const trial = await shop.product({ name: "Tea club", every: "monthly", trialDays: 7 });
     for (const [product, customerId] of [[plan, "sub"], [trial, "try"]]) {
       const checkout = await shop.checkout(product, { token: "USDC", customerId });
+      await buyer.details(checkout, { email: `${customerId}@buyer.test` });
       await buyer.pay(checkout);
       await buyer.completed(checkout);
     }
