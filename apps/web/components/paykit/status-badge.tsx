@@ -23,8 +23,11 @@ type CheckoutStatus =
   | "viewed"
   | "abandoned"
   | "completed"
-  | "expired";
+  | "expired"
+  | "awaiting_currency"
+  | "relaying";
 type DeliveryStatus = "pending" | "delivered" | "failed";
+type PaymentRequestStatus = "open" | "paid" | "void";
 
 export type StatusKind =
   | { kind: "payment"; status: PaymentStatus }
@@ -34,7 +37,8 @@ export type StatusKind =
   | { kind: "productType"; status: ProductType }
   | { kind: "productState"; status: ProductState }
   | { kind: "checkout"; status: CheckoutStatus }
-  | { kind: "delivery"; status: DeliveryStatus };
+  | { kind: "delivery"; status: DeliveryStatus }
+  | { kind: "paymentRequest"; status: PaymentRequestStatus };
 
 // DESIGN.md §2/§7 — the payment-state palette is fixed and must not be
 // re-invented: green = confirmed/active, blue = pending, amber = past_due,
@@ -51,10 +55,14 @@ const STYLES: Record<string, string> = {
   active: SUCCESS,
   completed: SUCCESS,
   delivered: SUCCESS,
+  paid: SUCCESS,
   pending: PENDING,
   incomplete: PENDING,
   one_time: PENDING,
   viewed: PENDING,
+  awaiting_currency: PENDING,
+  relaying: PENDING,
+  open: PENDING,
   trialing: PENDING,
   paused: PENDING,
   past_due: WARNING,
@@ -69,6 +77,7 @@ const STYLES: Record<string, string> = {
   disabled: NEUTRAL,
   abandoned: NEUTRAL,
   inactive: NEUTRAL,
+  void: NEUTRAL,
   subscription: "bg-primary/10 text-primary ring-primary/20",
 };
 
@@ -89,6 +98,11 @@ const LABELS: Record<string, string> = {
   subscription: "Subscription",
   inactive: "Inactive",
   viewed: "Viewed",
+  awaiting_currency: "Choosing currency",
+  relaying: "Confirming",
+  open: "Open",
+  paid: "Paid",
+  void: "Void",
   abandoned: "Abandoned",
   completed: "Completed",
   delivered: "Delivered",

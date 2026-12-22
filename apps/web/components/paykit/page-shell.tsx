@@ -15,7 +15,7 @@ export function PageShell({
   return (
     <main
       className={cn(
-        "mx-auto w-full px-8 py-10",
+        "mx-auto w-full px-4 py-6 sm:px-8 sm:py-10",
         size === "default" && "max-w-[1200px]",
         size === "sm" && "max-w-[720px]",
         className,

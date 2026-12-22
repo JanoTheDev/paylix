@@ -31,7 +31,7 @@ export function ActionMenu({ items, label = "Actions" }: ActionMenuProps) {
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={label}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-foreground-dim transition-colors hover:bg-surface-2 hover:text-foreground"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-foreground-dim transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <MoreHorizontal className="h-4 w-4" />
       </DropdownMenuTrigger>
