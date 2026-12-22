@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { dateSchema, metadataSchema, uuidSchema } from "./shared";
+import { baseUnitsSchema, dateSchema, metadataSchema, uuidSchema } from "./shared";
 
 export const createCheckoutSchema = z.object({
   productId: uuidSchema,
@@ -33,10 +33,9 @@ export const checkoutSchema = z.object({
   type: z.enum(["one_time", "subscription"]),
   productId: uuidSchema,
   customerId: z.string().nullable(),
-  // Smallest unit of the token, as a string so no digit is lost.
-  amount: z.string().nullable(),
-  subtotalAmount: z.string().nullable(),
-  taxAmount: z.string().nullable(),
+  amount: baseUnitsSchema.nullable(),
+  subtotalAmount: baseUnitsSchema.nullable(),
+  taxAmount: baseUnitsSchema.nullable(),
   networkKey: z.string().nullable(),
   tokenSymbol: z.string().nullable(),
   paymentId: uuidSchema.nullable(),
@@ -60,6 +59,6 @@ export const applyCouponResultSchema = z.object({
   duration: z.enum(["once", "forever", "repeating"]),
   durationInCycles: z.number().int().nullable(),
   discountCents: z.number().int(),
-  subtotalAmount: z.string(),
-  amount: z.string(),
+  subtotalAmount: baseUnitsSchema,
+  amount: baseUnitsSchema,
 });

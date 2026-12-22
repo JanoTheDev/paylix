@@ -1,14 +1,20 @@
 import { z } from "zod/v4";
 
 /**
- * Bodies and answers of the public API, one file per resource. The routes
- * check requests with these schemas and the OpenAPI file is built from them,
- * so what is documented is what is accepted.
+ * Bodies and answers of the public API, one file per resource. The OpenAPI file
+ * is built from them. A route should check its body with the schema here, so
+ * that what is documented is what is accepted.
  */
 
 export const metadataSchema = z.record(z.string(), z.string());
 export const uuidSchema = z.string().uuid();
 export const dateSchema = z.string().datetime();
+/** Every amount that is not in cents. The file's readers see the description. */
+export const baseUnitsSchema = z
+  .string()
+  .describe(
+    'Whole number in the token\'s smallest unit, not cents: "10000000" is 10 USDC where USDC has 6 decimals; on BNB it has 18.',
+  );
 export const evmAddressSchema = z
   .string()
   .trim()

@@ -22,6 +22,8 @@ import * as webhooks from "./api-schemas/webhooks";
 
 interface Shapes {
   body?: z.ZodType;
+  /** The body may be left out altogether. */
+  bodyOptional?: true;
   /** The answer; for a list, one row of it. */
   result: z.ZodType;
   /** Success status, 200 unless given. */
@@ -52,7 +54,12 @@ const SHAPES: Record<SdkMethod, Shapes> = {
   },
   giftSubscription: { body: subscriptions.giftSubscriptionSchema, result: subscriptions.giftedSubscriptionSchema, status: 201 },
   cancelSubscription: { result: subscriptions.cancelResultSchema },
-  scheduleSubscriptionCancellation: { body: subscriptions.cancelSubscriptionSchema, result: subscriptions.cancelScheduledResultSchema },
+  scheduleSubscriptionCancellation: {
+    // The route also takes "immediate", also when `when` is left out: too easy to
+    // hit by accident under this name.
+    body: z.object({ when: z.literal("period_end") }),
+    result: subscriptions.cancelScheduledResultSchema,
+  },
   resumeSubscriptionSchedule: { result: successSchema },
   pauseSubscription: { result: successSchema },
   resumeSubscription: { result: successSchema },
@@ -79,7 +86,7 @@ const SHAPES: Record<SdkMethod, Shapes> = {
   getCustomer: { result: customers.customerDetailSchema },
   listCustomers: { result: customers.customerSchema },
   updateCustomer: { body: customers.updateCustomerSchema, result: wrap("customer", customers.customerSchema) },
-  deleteCustomer: { body: customers.deleteCustomerSchema, result: customers.deletedCustomerSchema },
+  deleteCustomer: { body: customers.deleteCustomerSchema, bodyOptional: true, result: customers.deletedCustomerSchema },
   getCustomerPortal: { result: customers.customerDetailSchema },
   createPortalSession: { result: customers.portalSessionSchema },
   listCustomerInvoices: { result: customers.customerInvoiceSchema },
@@ -138,7 +145,13 @@ export function bodySchema(method: SdkMethod): z.ZodType | undefined {
 }
 
 function jsonSchema(schema: z.ZodType, io: "input" | "output") {
-  const { $schema: _, ...rest } = z.toJSONSchema(schema, { io });
+  const { $schema: _, ...rest } = z.toJSONSchema(schema, {
+    io,
+    // Answers can hold more fields than documented, now and later.
+    override: ({ jsonSchema: node }) => {
+      if (node.additionalProperties === false) delete node.additionalProperties;
+    },
+  });
   return rest;
 }
 
@@ -188,7 +201,7 @@ export function buildOpenApi() {
       continue;
     }
 
-    const { body, status = 200, filters } = SHAPES[method];
+    const { body, bodyOptional, status = 200, filters } = SHAPES[method];
     paths[op.path][verb] = {
       operationId: name,
       tags: [op.group],
@@ -196,7 +209,7 @@ export function buildOpenApi() {
       "x-sdk-methods": [name],
       parameters: parameters(op, filters),
       ...(body
-        ? { requestBody: { required: true, content: json(jsonSchema(body, "input")) } }
+        ? { requestBody: { required: !bodyOptional, content: json(jsonSchema(body, "input")) } }
         : {}),
       responses: {
         [status]: {

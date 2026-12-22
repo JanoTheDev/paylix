@@ -1,10 +1,11 @@
 import { z } from "zod/v4";
-import { dateSchema, uuidSchema } from "./shared";
+import { baseUnitsSchema, dateSchema, uuidSchema } from "./shared";
 
 const baseUnits = z
   .string()
   .regex(/^\d+$/, "must be an integer string in the token's smallest unit")
-  .max(40);
+  .max(40)
+  .describe(baseUnitsSchema.description ?? "");
 
 const line = z.object({
   description: z.string().trim().min(1).max(200),
@@ -40,11 +41,11 @@ export const paymentRequestSchema = z.object({
   recipientName: z.string().nullable(),
   recipientEmail: z.string().nullable(),
   lines: z.array(line),
-  subtotalAmount: z.string(),
-  taxAmount: z.string().nullable(),
+  subtotalAmount: baseUnitsSchema,
+  taxAmount: baseUnitsSchema.nullable(),
   taxRateBps: z.number().int().nullable(),
   taxLabel: z.string().nullable(),
-  amount: z.string(),
+  amount: baseUnitsSchema,
   networkKey: z.string(),
   tokenSymbol: z.string(),
   note: z.string().nullable(),

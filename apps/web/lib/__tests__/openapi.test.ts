@@ -31,6 +31,43 @@ describe("OpenAPI file", () => {
     expect(properties.name).toEqual({ type: "string", minLength: 1, maxLength: 100 });
   });
 
+  it("says the unit of every amount that is not in cents", () => {
+    let seen = 0;
+    const walk = (node: unknown, path: string) => {
+      if (typeof node !== "object" || node === null) return;
+      for (const [key, value] of Object.entries(node)) {
+        // Properties are named *amount*; a string is in the token's smallest unit.
+        if (/amount/i.test(key) && path.endsWith("/properties")) {
+          const field = JSON.stringify(value);
+          if (field.includes('"type":"string"')) {
+            seen++;
+            expect(field, `${path}/${key}`).toContain("smallest unit");
+          }
+        }
+        walk(value, `${path}/${key}`);
+      }
+    };
+    walk(doc.paths, "");
+    expect(seen).toBeGreaterThan(10);
+    const faucet = JSON.stringify(doc.paths["/api/test/faucet"].post);
+    expect(faucet.match(/Whole test USDC/g)).toHaveLength(2);
+    expect(faucet).toContain('"maximum":1000');
+  });
+
+  it("lets answers hold more fields than it shows", () => {
+    expect(JSON.stringify(doc)).not.toContain('"additionalProperties":false');
+  });
+
+  it("does not offer an immediate cancellation as one at the end of the period", () => {
+    const body = JSON.stringify(doc.paths["/api/subscriptions/{id}/cancel"].post.requestBody);
+    expect(body).toContain('"required":["when"]');
+    expect(body).not.toContain("immediate");
+  });
+
+  it("lets a customer be deleted without a body", () => {
+    expect(doc.paths["/api/customers/{id}/delete"].post.requestBody).toMatchObject({ required: false });
+  });
+
   it("knows every error code the routes send", () => {
     const web = join(__dirname, "../..");
     const sent = ["app/api", "lib"]

@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { dateSchema, metadataSchema, uuidSchema } from "./shared";
+import { baseUnitsSchema, dateSchema, metadataSchema, uuidSchema } from "./shared";
 
 /** Beyond any real token supply. */
 const PRICE_AMOUNT_MAX_DIGITS = 40;
@@ -12,7 +12,8 @@ export const priceInputSchema = z.object({
     .string()
     .regex(/^\d+$/, "price amount must be a non-negative integer string")
     .max(PRICE_AMOUNT_MAX_DIGITS, "price amount is out of range")
-    .refine((v) => !/^0*$/.test(v), "price amount must be greater than zero"),
+    .refine((v) => !/^0*$/.test(v), "price amount must be greater than zero")
+    .describe(baseUnitsSchema.description ?? ""),
 });
 
 const billingInterval = z.enum([
@@ -94,7 +95,7 @@ export const productSchema = z.object({
         productId: uuidSchema,
         networkKey: z.string(),
         tokenSymbol: z.string(),
-        amount: z.string(),
+        amount: baseUnitsSchema,
         isActive: z.boolean(),
       }),
     )
