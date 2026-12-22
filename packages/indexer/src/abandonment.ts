@@ -5,7 +5,7 @@
 import { createElement } from "react";
 import { createDb } from "@paylix/db/client";
 import { releaseRelay } from "@paylix/db/relay-state";
-import { checkoutSessions, customers, products, unmatchedEvents } from "@paylix/db/schema";
+import { checkoutSessions, customers, paymentRequests, products, unmatchedEvents } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
 import { appUrl } from "./app-url";
@@ -145,7 +145,21 @@ async function expireSessions(): Promise<void> {
       .set({ status: "expired" })
       .where(inArray(checkoutSessions.id, ids))
       .returning();
+    // Paid through another checkout: the shop has that news already.
+    const paidBills = await tx
+      .select({ id: paymentRequests.id })
+      .from(paymentRequests)
+      .where(
+        and(
+          inArray(
+            paymentRequests.id,
+            expired.flatMap((session) => session.paymentRequestId ?? []),
+          ),
+          eq(paymentRequests.status, "paid"),
+        ),
+      );
     for (const session of expired) {
+      if (paidBills.some((bill) => bill.id === session.paymentRequestId)) continue;
       // Left over from before this existed: nobody waits for that news.
       if (session.expiresAt < ago(24 + RECOVERY_HOURS)) continue;
       await enqueueWebhook(tx, {

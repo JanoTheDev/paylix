@@ -111,6 +111,7 @@ async function onPayment(event: ChainEvent<"PaymentReceived">): Promise<Outcome>
         taxLabel: session.taxLabel,
       },
       money.discountCents,
+      session,
     );
     await completeSession(tx, session, recorded, customer.customerId);
 

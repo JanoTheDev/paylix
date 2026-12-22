@@ -1,4 +1,5 @@
 import type { Database } from "@paylix/db/client";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import {
   type CheckoutSession,
   checkoutSessions,
@@ -6,6 +7,7 @@ import {
   invoiceLineItems,
   invoices,
   merchantProfiles,
+  type PaymentRequest,
   paymentRequests,
   payments,
   products,
@@ -66,15 +68,15 @@ export function taxShare(amountCents: number, fullCents: number, taxCents: numbe
 }
 
 /**
- * Anybody can open a payment link or restart a checkout, and such a session may
- * name any customer. Only the wallet that pays shows whether it is them.
+ * A public checkout may name any customer. Only the wallet that pays shows
+ * whether it is them.
  */
 export function isTheirSession(
-  session: Pick<CheckoutSession, "paymentLinkId" | "restartedFrom"> | undefined,
+  session: Parameters<typeof isPublicCheckout>[0] | undefined,
   customer: Pick<Customer, "walletAddress">,
   wallet: string,
 ): boolean {
-  if (session && !session.paymentLinkId && !session.restartedFrom) return true;
+  if (session && !isPublicCheckout(session)) return true;
   return customer.walletAddress?.toLowerCase() === wallet.toLowerCase();
 }
 
@@ -98,7 +100,7 @@ export async function upsertSessionCustomer(
         ),
       );
   let [customer] = await find();
-  const isPublic = !!(session.paymentLinkId || session.restartedFrom);
+  const isPublic = isPublicCheckout(session);
 
   const details = {
     walletAddress: wallet,
@@ -149,10 +151,8 @@ export async function upsertSessionCustomer(
   return updated;
 }
 
-/** The lines of a bill, whose hidden product has its id. Undefined when one is not in whole cents. */
-async function billLines(tx: Tx, billId: string) {
-  const [bill] = await tx.select().from(paymentRequests).where(eq(paymentRequests.id, billId));
-  if (!bill) return undefined;
+/** The lines of a bill for its invoice. Undefined when one is not in whole cents. */
+function billLines(bill: PaymentRequest) {
   const { decimals } = getToken(bill.networkKey as NetworkKey, bill.tokenSymbol);
   const unitsPerCent = 10n ** BigInt(decimals - 2);
   if (bill.lines.some((line) => BigInt(line.unitAmount) % unitsPerCent !== 0n)) return undefined;
@@ -175,6 +175,7 @@ export async function recordPaymentWithInvoice(
     taxCents: number;
   },
   discountCents = 0,
+  session?: CheckoutSession,
 ) {
   const [payment] = await tx
     .insert(payments)
@@ -206,14 +207,24 @@ export async function recordPaymentWithInvoice(
     })
     .returning();
 
-  const lines = product.isInternal ? await billLines(tx, product.id) : undefined;
+  const [bill] = session?.paymentRequestId
+    ? await tx.select().from(paymentRequests).where(eq(paymentRequests.id, session.paymentRequestId))
+    : [];
   const built = buildInvoice({
     profile,
     product,
-    customer,
+    // A bill says itself whom it is for, whoever pays it. The customer stays as it is.
+    customer: bill
+      ? {
+          ...customer,
+          ...(bill.recipientName && { firstName: bill.recipientName, lastName: null }),
+          email: bill.recipientEmail ?? customer.email,
+          country: customer.country ?? session?.buyerCountry ?? null,
+        }
+      : customer,
     payment,
     discountCents,
-    lines,
+    lines: bill && billLines(bill),
     sequence: profile[counter],
   });
 

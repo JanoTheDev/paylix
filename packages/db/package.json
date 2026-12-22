@@ -12,7 +12,8 @@
     "./url-safety": "./src/url-safety.ts",
     "./relayer-queue": "./src/relayer-queue.ts",
     "./relay-state": "./src/relay-state.ts",
-    "./payment-request-link": "./src/payment-request-link.ts"
+    "./payment-request-link": "./src/payment-request-link.ts",
+    "./public-checkout": "./src/public-checkout.ts"
   },
   "scripts": {
     "lint": "biome lint .",
