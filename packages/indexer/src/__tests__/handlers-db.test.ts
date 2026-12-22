@@ -1,5 +1,6 @@
 import {
   auditLogs,
+  coupons,
   customers,
   invoices,
   merchantProfiles,
@@ -274,6 +275,75 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect((await reloadSession(session.id)).status).toBe("viewed");
     });
 
+    it("takes a coupon off the first charges and keeps the full price for later", async () => {
+      const [coupon] = await db
+        .insert(coupons)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          code: "HALF",
+          type: "percent",
+          percentOff: 50,
+          duration: "once",
+        })
+        .returning();
+      const session = await makeSession(team, {
+        type: "subscription",
+        amount: 6_000_000n,
+        subtotalAmount: 10_000_000n,
+        discountAmount: 5_000_000n,
+        taxAmount: 1_000_000n,
+        taxRateBps: 2000,
+        taxLabel: "VAT",
+        appliedCouponId: coupon.id,
+      });
+      const charge = (amount: bigint) => ({
+        amount,
+        fee: 0n,
+        timestamp: at("2026-01-10T12:00:00Z"),
+        logIndex: 2,
+      });
+      const start = (amount: bigint, first: bigint) =>
+        handleEvent(creationFor(session, { amount, charge: charge(first) }));
+      expect(await start(6_000_000n, 6_000_000n)).toMatchObject({ done: false, final: true });
+      expect(await start(12_000_000n, 1n)).toMatchObject({ done: false, final: true });
+      expect(await start(12_000_000n, 6_000_000n)).toEqual({ done: true });
+
+      const { subscriptionId } = await reloadSession(session.id);
+      expect(await reloadSubscription(subscriptionId!)).toMatchObject({
+        amount: 12_000_000n,
+        subtotalCents: 1000,
+        taxCents: 200,
+      });
+      const [invoice] = await invoicesOf(team.id);
+      expect(invoice).toMatchObject({ totalCents: 600, taxCents: 100, subtotalCents: 500 });
+    });
+
+    it("ends the customer's failed trial, which would charge them again", async () => {
+      const trial = await makeSubscription(team, {
+        status: "trial_conversion_failed",
+        onChainId: null,
+      });
+      const sending = await makeSubscription(team, {
+        status: "trial_conversion_failed",
+        onChainId: null,
+        customerId: trial.customerId,
+        trialConversionSubmittedAt: new Date(),
+      });
+      const session = await makeSession(team, {
+        type: "subscription",
+        customerId: trial.externalCustomerId,
+      });
+      await handleEvent(creationFor(session));
+      expect(await reloadSubscription(trial.id)).toMatchObject({
+        status: "cancelled",
+        cancelledAt: expect.any(Date),
+        pendingPermitSignature: null,
+      });
+      // Its transaction may still land; that event decides.
+      expect((await reloadSubscription(sending.id)).status).toBe("trial_conversion_failed");
+    });
+
     it("ends the customer's old one that is past due", async () => {
       const old = await makeSubscription(team, { status: "past_due" });
       const session = await makeSession(team, {
@@ -336,7 +406,10 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
         status: "trial_conversion_failed",
       });
       await handleEvent(creationFor(session, { subscriber }));
-      expect((await reloadSubscription(trial.id)).status).toBe("active");
+      expect(await reloadSubscription(trial.id)).toMatchObject({
+        status: "active",
+        cancelledAt: null,
+      });
     });
 
     it("refuses other terms than the signed ones", async () => {
@@ -413,6 +486,17 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       await handleEvent(charged(sub));
       expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
         new Date("2026-03-31T00:00:00Z"),
+      );
+    });
+
+    it("does not take back days that a pause has added", async () => {
+      const sub = await makeSubscription(team, {
+        nextChargeDate: new Date("2026-02-28T00:00:00Z"),
+      });
+      chainSays("active", "2026-03-20T00:00:00Z");
+      await handleEvent(charged(sub));
+      expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
+        new Date("2026-03-30T00:00:00Z"),
       );
     });
 

@@ -107,3 +107,26 @@ export function mismatch(expected: Expected, paid: Paid): string | null {
   }
   return null;
 }
+
+/**
+ * What a new subscription costs. The contract stores the full price and takes a
+ * "once" or "repeating" coupon off the first charges; the session's amount is
+ * the first charge. The same rule as `subscriptionTerms` in
+ * apps/web/lib/typed-data.ts, which makes the buyer sign it.
+ */
+export function subscriptionPrice(
+  session: {
+    amount: bigint;
+    subtotalAmount: bigint | null;
+    taxAmount: bigint | null;
+    taxRateBps: number | null;
+  },
+  couponDuration: string | undefined,
+): { full: bigint; fullTax: bigint; first: bigint } {
+  const first = session.amount;
+  if (!couponDuration || couponDuration === "forever" || session.subtotalAmount === null) {
+    return { full: first, fullTax: session.taxAmount ?? 0n, first };
+  }
+  const fullTax = (session.subtotalAmount * BigInt(session.taxRateBps ?? 0)) / 10_000n;
+  return { full: session.subtotalAmount + fullTax, fullTax, first };
+}

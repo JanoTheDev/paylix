@@ -4,6 +4,7 @@ import { createDb } from "@paylix/db/client";
 import {
   type CheckoutSession,
   checkoutSessions,
+  coupons,
   customers,
   paymentRequests,
   payments,
@@ -28,7 +29,7 @@ import {
   type Tx,
   upsertSessionCustomer,
 } from "./record-payment";
-import { type Expected, findSessionId, mismatch } from "./session-match";
+import { type Expected, findSessionId, mismatch, subscriptionPrice } from "./session-match";
 
 const db = createDb(config.databaseUrl);
 
@@ -183,7 +184,8 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
       livemode,
     });
     if (wrong) return wrong;
-    const short = firstChargeProblem(charge.amount, args.amount);
+    const price = await priceOf(tx, session);
+    const short = firstChargeProblem(charge.amount, price.first);
     if (short) {
       return {
         done: false as const,
@@ -194,27 +196,26 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
     }
 
     const customer = await upsertSessionCustomer(tx, session, args.subscriber, livemode);
-    const replaced = await retirePastDue(tx, session.productId, customer.id, livemode);
+    const replaced = await retireUnpaid(tx, session.productId, customer.id, livemode);
     const money = sessionMoney(session);
-    const fullCents = money.cents(args.amount);
-    const chargedCents = money.cents(charge.amount);
+    const fullTaxCents = money.cents(price.fullTax);
     const recorded = await recordPaymentWithInvoice(
       tx,
       customer,
       {
         productId: session.productId,
         organizationId: session.organizationId,
-        amount: chargedCents,
+        amount: money.cents(charge.amount),
         fee: money.cents(charge.fee),
         ...onChain(event, args.subscriber, args.merchant),
         logIndex: charge.logIndex,
         token: session.tokenSymbol!,
         quantity: session.quantity,
-        taxCents: taxShare(chargedCents, fullCents, money.taxCents),
+        taxCents: money.taxCents,
         taxRateBps: session.taxRateBps,
         taxLabel: session.taxLabel,
       },
-      chargedCents === fullCents ? money.discountCents : 0,
+      money.discountCents,
     );
 
     const metadata = session.metadata ?? {};
@@ -233,8 +234,8 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
         networkKey,
         tokenSymbol: session.tokenSymbol!,
         amount: args.amount,
-        subtotalCents: fullCents - money.taxCents,
-        taxCents: money.taxCents,
+        subtotalCents: money.cents(args.amount) - fullTaxCents,
+        taxCents: fullTaxCents,
         taxRateBps: session.taxRateBps,
         taxLabel: session.taxLabel,
         metadata,
@@ -323,7 +324,7 @@ async function activateTrial(
     const cancelled = trial.status === "cancelled";
     const replaced = cancelled
       ? null
-      : await retirePastDue(tx, trial.productId, customer.id, livemode);
+      : await retireUnpaid(tx, trial.productId, customer.id, livemode, trial.id);
 
     const { decimals } = getToken(trial.networkKey as NetworkKey, trial.tokenSymbol);
     const fullCents = toCents(args.amount, decimals);
@@ -449,10 +450,14 @@ async function onSubscriptionCharged(
     // so the next one is a full interval after this charge.
     const chargedAt = Number(args.timestamp) * 1000;
     const intervalMs = Number(chain.interval) * 1000;
-    const nextCharge =
+    const chainNext =
       chain.nextChargeDate.getTime() > chargedAt
-        ? chain.nextChargeDate
-        : new Date(chargedAt + intervalMs);
+        ? chain.nextChargeDate.getTime()
+        : chargedAt + intervalMs;
+    // A pause or a free period moves our date and not the chain's. The customer
+    // paid for a full interval from that later date on.
+    const ownNext = (subscription.nextChargeDate?.getTime() ?? 0) + intervalMs;
+    const nextCharge = new Date(Math.max(chainNext, ownNext));
 
     const { status } = subscription;
     const recovered = status === "past_due" && chain.status === "active";
@@ -698,6 +703,16 @@ async function lockSession(tx: Tx, id: string): Promise<CheckoutSession> {
   return session;
 }
 
+async function priceOf(tx: Tx, session: CheckoutSession) {
+  const [coupon] = session.appliedCouponId
+    ? await tx
+        .select({ duration: coupons.duration })
+        .from(coupons)
+        .where(eq(coupons.id, session.appliedCouponId))
+    : [];
+  return subscriptionPrice(session, coupon?.duration);
+}
+
 async function expectedOf(tx: Tx, session: CheckoutSession): Promise<Expected> {
   const [product] = await tx
     .select({ billingInterval: products.billingInterval })
@@ -708,7 +723,8 @@ async function expectedOf(tx: Tx, session: CheckoutSession): Promise<Expected> {
     networkKey: session.networkKey,
     tokenSymbol: session.tokenSymbol,
     merchant: session.merchantWallet,
-    amount: session.amount,
+    amount:
+      session.type === "subscription" ? (await priceOf(tx, session)).full : session.amount,
     interval:
       session.type === "subscription"
         ? BigInt(intervalToSeconds(product?.billingInterval))
@@ -812,26 +828,40 @@ async function subscriptionTax(tx: Tx, row: Subscription, known?: CheckoutSessio
 }
 
 /**
- * A customer whose renewal failed may buy the same product again. The old
- * subscription must then end, or both are charged once the wallet is refilled.
+ * A customer whose renewal or trial conversion failed may buy the same product
+ * again. The old subscription must then end, or both are charged once the
+ * wallet is refilled. `except` is the row that is being paid right now.
  */
-async function retirePastDue(
+async function retireUnpaid(
   tx: Tx,
   productId: string,
   customerId: string,
   livemode: boolean,
+  except?: string,
 ): Promise<string | null> {
+  const same = and(
+    eq(subscriptions.customerId, customerId),
+    eq(subscriptions.productId, productId),
+    eq(subscriptions.livemode, livemode),
+    except ? ne(subscriptions.id, except) : undefined,
+  );
+  // Never reached the chain, so it ends here. One whose transaction is under
+  // way is left alone: its own event decides.
+  await tx
+    .update(subscriptions)
+    .set({ status: "cancelled", cancelledAt: new Date(), pendingPermitSignature: null })
+    .where(
+      and(
+        same,
+        eq(subscriptions.status, "trial_conversion_failed"),
+        isNull(subscriptions.trialConversionSubmittedAt),
+        isNull(subscriptions.onChainId),
+      ),
+    );
   const [old] = await tx
     .update(subscriptions)
     .set({ cancelRequestedAt: new Date() })
-    .where(
-      and(
-        eq(subscriptions.customerId, customerId),
-        eq(subscriptions.productId, productId),
-        eq(subscriptions.livemode, livemode),
-        eq(subscriptions.status, "past_due"),
-      ),
-    )
+    .where(and(same, eq(subscriptions.status, "past_due")))
     .returning({ id: subscriptions.id });
   return old?.id ?? null;
 }
