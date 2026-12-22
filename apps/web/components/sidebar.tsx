@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { ChevronUp, LogOut, Settings, User } from "lucide-react";
@@ -72,13 +72,14 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               className={cn(
                 "flex h-9 items-center gap-3 rounded-md px-3 text-sm transition-colors",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                "has-data-pending:bg-primary/10 has-data-pending:text-primary",
                 active
                   ? "bg-primary/10 text-primary [&_svg]:text-primary"
                   : "text-foreground-muted hover:bg-surface-1 hover:text-foreground",
               )}
             >
               <Icon size={16} strokeWidth={1.75} />
-              {label}
+              <ItemLabel>{label}</ItemLabel>
             </Link>
           );
         })}
@@ -129,6 +130,12 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <UserProfileMenu onSignOut={handleSignOut} onNavigate={onNavigate} />
     </div>
   );
+}
+
+/** Lights the item up from the click on; a large page takes a moment to build. */
+function ItemLabel({ children }: { children: string }) {
+  const { pending } = useLinkStatus();
+  return <span data-pending={pending || undefined}>{children}</span>;
 }
 
 const DOT_TONE = {
