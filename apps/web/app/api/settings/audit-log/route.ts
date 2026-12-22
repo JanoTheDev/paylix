@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, gte, ilike, lte, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, ilike, lte, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { auditLogs, user } from "@paylix/db/schema";
+import { apiKeys, auditLogs, user } from "@paylix/db/schema";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
-
-const MAX_LIMIT = 200;
-const DEFAULT_LIMIT = 50;
+import { pageOf, readPage } from "../../_shared/pagination";
 
 export async function GET(request: Request) {
   const ctx = await resolveActiveOrg();
@@ -14,7 +12,10 @@ export async function GET(request: Request) {
   const { organizationId, livemode } = ctx;
 
   const url = new URL(request.url);
-  const filters: SQL[] = [orgScope(auditLogs, { organizationId, livemode })];
+  const scope = orgScope(auditLogs, { organizationId, livemode });
+  const page = await readPage(request, auditLogs, scope, { max: 200, fallback: 50 });
+  if (!page.ok) return page.response;
+  const filters: (SQL | undefined)[] = [scope, page.value.where];
 
   const action = url.searchParams.get("action");
   if (action) filters.push(eq(auditLogs.action, action));
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
   // on details::text is recommended (migration pending).
   const q = url.searchParams.get("q");
   if (q) {
-    const term = `%${q.replace(/[%_]/g, (c) => `\\${c}`)}%`;
+    const term = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
     const textMatch = or(
       ilike(auditLogs.resourceId, term),
       ilike(sql`${auditLogs.details}::text`, term),
@@ -58,7 +59,8 @@ export async function GET(request: Request) {
     if (textMatch) filters.push(textMatch);
   }
 
-  // Cursor pagination: pass the createdAt of the last row as `before`.
+  // The older way to page, which can skip rows of the same moment.
+  // `starting_after` with the id of the last row does not.
   const before = url.searchParams.get("before");
   if (before) {
     const d = new Date(before);
@@ -67,12 +69,7 @@ export async function GET(request: Request) {
     }
   }
 
-  const limit = Math.min(
-    MAX_LIMIT,
-    Math.max(1, Number(url.searchParams.get("limit") ?? DEFAULT_LIMIT)),
-  );
-
-  const logs = await db
+  const rows = await db
     .select({
       id: auditLogs.id,
       userId: auditLogs.userId,
@@ -84,35 +81,36 @@ export async function GET(request: Request) {
       details: auditLogs.details,
       ipAddress: auditLogs.ipAddress,
       createdAt: auditLogs.createdAt,
+      apiKeyName: apiKeys.name,
     })
     .from(auditLogs)
     .leftJoin(user, eq(auditLogs.userId, user.id))
+    .leftJoin(
+      apiKeys,
+      and(
+        eq(apiKeys.organizationId, organizationId),
+        eq(sql`${apiKeys.id}::text`, sql`${auditLogs.details}->>'apiKeyId'`),
+      ),
+    )
     .where(and(...filters))
-    .orderBy(desc(auditLogs.createdAt))
-    .limit(limit);
+    .orderBy(...page.value.orderBy)
+    .limit(page.value.limit + 1);
+  const { rows: logs, hasMore } = pageOf(rows, page.value);
 
-  // Distinct action + resourceType values for the client dropdowns.
-  // Cheap: auditLogs.action cardinality is low (single digits of distinct
-  // values per org in practice).
-  const [actions, resourceTypes] = await Promise.all([
-    db
-      .selectDistinct({ v: auditLogs.action })
-      .from(auditLogs)
-      .where(orgScope(auditLogs, { organizationId, livemode })),
-    db
-      .selectDistinct({ v: auditLogs.resourceType })
-      .from(auditLogs)
-      .where(orgScope(auditLogs, { organizationId, livemode })),
-  ]);
+  // For the filters on the page.
+  const kinds = await db
+    .selectDistinct({ action: auditLogs.action, resourceType: auditLogs.resourceType })
+    .from(auditLogs)
+    .where(scope);
 
   return NextResponse.json({
     logs: logs.map((l) => ({
       ...l,
       createdAt: l.createdAt instanceof Date ? l.createdAt.toISOString() : l.createdAt,
     })),
-    nextCursor:
-      logs.length === limit ? logs[logs.length - 1].createdAt.toISOString() : null,
-    distinctActions: actions.map((a) => a.v).sort(),
-    distinctResourceTypes: resourceTypes.map((r) => r.v).sort(),
+    has_more: hasMore,
+    nextCursor: hasMore ? logs[logs.length - 1].createdAt.toISOString() : null,
+    distinctActions: [...new Set(kinds.map((k) => k.action))].sort(),
+    distinctResourceTypes: [...new Set(kinds.map((k) => k.resourceType))].sort(),
   });
 }

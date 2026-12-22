@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { payments, subscriptions, productPrices } from "@paylix/db/schema";
-import { and, eq, gte, lte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, lte, inArray } from "drizzle-orm";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import {
@@ -79,7 +79,7 @@ export async function GET(request: Request) {
       tokenSymbol: subscriptions.tokenSymbol,
       createdAt: subscriptions.createdAt,
       updatedAt: subscriptions.updatedAt,
-      subStatus: subscriptions.status,
+      cancelledAt: subscriptions.cancelledAt,
     })
     .from(subscriptions)
     .leftJoin(
@@ -103,6 +103,7 @@ export async function GET(request: Request) {
         ]),
       ),
     )
+    .orderBy(desc(subscriptions.createdAt))
     .limit(MAX_SUBSCRIPTION_ROWS);
 
   const subRows = subRowsRaw.map((r) => {
@@ -115,7 +116,8 @@ export async function GET(request: Request) {
           : 0,
       intervalSeconds: r.intervalSeconds,
       createdAt: r.createdAt,
-      cancelledAt: r.subStatus === "cancelled" ? r.updatedAt : null,
+      // Rows cancelled before the date was kept only have the last change.
+      cancelledAt: r.status === "cancelled" ? (r.cancelledAt ?? r.updatedAt) : null,
     };
   });
 
