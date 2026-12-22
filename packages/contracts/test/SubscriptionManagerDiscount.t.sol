@@ -94,6 +94,35 @@ contract SubscriptionManagerDiscountTest is Test {
         assertEq(usdc.balanceOf(merchant), running);
     }
 
+    function test_raised_fee_neither_settles_nor_reprices_a_discounted_intent() public {
+        (
+            SubscriptionManager.CreateSubPermitDiscountParams memory p,
+            bytes memory intentSig
+        ) = _build(DISCOUNT, 2);
+        vm.prank(owner);
+        subs.setPlatformFee(MAX_FEE_BPS + 1);
+        vm.prank(relayer);
+        vm.expectRevert("Fee above signed max");
+        subs.createSubscriptionWithPermitDiscount(p, intentSig);
+
+        vm.prank(owner);
+        subs.setPlatformFee(MAX_FEE_BPS);
+        vm.prank(relayer);
+        uint256 subId = subs.createSubscriptionWithPermitDiscount(p, intentSig);
+
+        vm.prank(owner);
+        subs.setPlatformFee(1000);
+        uint256 before = usdc.balanceOf(platformWallet);
+        vm.warp(block.timestamp + MONTHLY);
+        vm.prank(relayer);
+        subs.chargeSubscription(subId);
+        assertEq(
+            usdc.balanceOf(platformWallet) - before,
+            ((AMOUNT - DISCOUNT) * MAX_FEE_BPS) / 10000,
+            "fee stays at the signed ceiling"
+        );
+    }
+
     function test_rejects_zero_cycles() public {
         (
             SubscriptionManager.CreateSubPermitDiscountParams memory p,
