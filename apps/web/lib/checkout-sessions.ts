@@ -338,16 +338,23 @@ export async function checkLinkTarget(input: {
 
 type SessionCoupon = PriceCoupon & { id: string };
 
-/** Fixed coupons are in dollars and cents, so the token must be worth a dollar. */
-export function couponFitsToken(
-  coupon: PriceCoupon,
-  networkKey: string,
-  tokenSymbol: string,
+/** Can the coupon be used for this checkout in this currency? */
+export function couponFits(
+  coupon: PriceCoupon & { duration: string },
+  checkout: {
+    type: string;
+    networkKey: string;
+    tokenSymbol: string;
+    replacesSubscriptionId?: string | null;
+  },
 ): boolean {
-  return (
-    coupon.type === "percent" ||
-    getToken(networkKey as NetworkKey, tokenSymbol).isStable
-  );
+  const token = getToken(checkout.networkKey as NetworkKey, checkout.tokenSymbol);
+  // Fixed coupons are in dollars and cents, so the token must be worth a dollar.
+  if (coupon.type === "fixed" && !token.isStable) return false;
+  if (checkout.type !== "subscription" || coupon.duration === "forever") return true;
+  // The contract takes a discount on the first charges with an EIP-2612 token
+  // only. A change of plan or wallet would give the same discount once more.
+  return token.signatureScheme === "eip2612" && !checkout.replacesSubscriptionId;
 }
 
 /** Pass the open transaction when inside one; a second connection could starve. */
@@ -498,15 +505,20 @@ export async function createCheckoutSession(
   let money: Partial<SessionPrice> & { amount: bigint } = { amount: 0n };
   if (locked) {
     const { networkKey, tokenSymbol } = locked;
-    if (input.couponId) {
+    // A bill is paid as it was sent; the relay refuses any other amount.
+    if (input.couponId && !input.paymentRequestId) {
       const usable = await loadUsableCoupon(
         { id: input.couponId },
         { organizationId, livemode },
       );
       if (
         usable &&
-        couponFitsToken(usable, networkKey, tokenSymbol) &&
-        couponFitsType(usable, product.type)
+        couponFits(usable, {
+          type: product.type,
+          networkKey,
+          tokenSymbol,
+          replacesSubscriptionId: input.replacesSubscriptionId,
+        })
       ) {
         coupon = usable;
       }
@@ -568,12 +580,4 @@ export async function createCheckoutSession(
     .returning();
 
   return { ok: true, session, url: checkoutUrl(session), product };
-}
-
-/**
- * On a subscription only "forever" coupons work: they lower the amount the
- * buyer signs. The others need the discounted first charge in the signature.
- */
-export function couponFitsType(coupon: { duration: string }, type: string): boolean {
-  return type !== "subscription" || coupon.duration === "forever";
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { NETWORKS } from "@paylix/config/networks";
 import {
   checkoutSessions,
   coupons,
@@ -6,12 +7,13 @@ import {
   merchantPayoutWallets,
   merchantProfiles,
   paymentLinks,
+  paymentRequests,
   productPrices,
   products,
   subscriptions,
   user,
 } from "@paylix/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { __clearAllBuckets } from "@/lib/rate-limit";
@@ -74,10 +76,16 @@ import PayPage from "@/app/pay/[linkId]/page";
 import { createCheckoutSession } from "@/lib/checkout-sessions";
 import { paymentLinkHasRoom } from "@/lib/payment-links";
 import { resolvePayoutWallet } from "@/lib/payout-wallets";
+import { subscriptionTerms } from "@/lib/typed-data";
 
 const TEAM_WALLET = `0x${"aa".repeat(20)}`;
 const ZERO = `0x${"00".repeat(20)}`;
 const USDC = { networkKey: "base-sepolia", tokenSymbol: "USDC" };
+// This network has no token of its own that is approved through Permit2.
+const PERMIT2 = { networkKey: "base-sepolia", tokenSymbol: "PTWO" };
+Object.assign(NETWORKS["base-sepolia"].tokens, {
+  PTWO: { ...NETWORKS["base-sepolia"].tokens.USDC, symbol: "PTWO", signatureScheme: "permit2" },
+});
 
 // The restart page also writes a cookie, which the shared mock cannot do.
 const browser = new Map<string, string>();
@@ -473,7 +481,7 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       });
     });
 
-    it("refuses coupons that are free, spent, foreign or wrong for a subscription", async () => {
+    it("refuses coupons that are free, spent or foreign", async () => {
       const session = await open({ productId: (await sellable()).id });
       const other = await makeTeam(false);
       const cases = [
@@ -487,16 +495,35 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
           await errorOf(await call(applyCoupon, { ...byKey(session), body: { code: coupon.code } })),
         ).toEqual([409, code]);
       }
-      const plan = await sellable({ type: "subscription", billingInterval: "monthly" });
-      expect(
-        await errorOf(
-          await call(applyCoupon, {
-            ...byKey(await open({ productId: plan.id })),
-            body: { code: (await makeCoupon()).code },
-          }),
-        ),
-      ).toEqual([409, "not_supported"]);
       expect((await load(session.id)).amount).toBe(100_000_000n);
+    });
+
+    it("takes no coupon on a bill, which is paid as it was sent", async () => {
+      const product = await sellable();
+      const [bill] = await db
+        .insert(paymentRequests)
+        .values({
+          organizationId: team.id,
+          tokenHash: "x",
+          lines: [],
+          subtotalAmount: 100_000_000n,
+          amount: 100_000_000n,
+          ...USDC,
+          livemode: false,
+        })
+        .returning();
+      const coupon = await makeCoupon();
+      const session = await open({
+        productId: product.id,
+        paymentRequestId: bill.id,
+        couponId: coupon.id,
+      });
+      const full = { appliedCouponId: null, amount: 100_000_000n };
+      expect(session).toMatchObject(full);
+      expect(
+        await errorOf(await call(applyCoupon, { ...byKey(session), body: { code: coupon.code } })),
+      ).toEqual([409, "coupon_invalid"]);
+      expect(await load(session.id)).toMatchObject(full);
     });
 
     it("changes nothing on a session that is being paid, paid or expired", async () => {
@@ -613,6 +640,80 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
       const source = await open({ productId: product.id });
       expect(await emailAfter({ restartedFrom: source.id })).toBe("owner@example.com");
       expect(await emailAfter({})).toBe("new@example.com");
+    });
+  });
+
+  describe("coupons for the first charges of a subscription", () => {
+    const KINDS = [
+      ["once", { duration: "once" }, 1n],
+      ["repeating", { duration: "repeating", durationInCycles: 3 }, 3n],
+    ] as const;
+    const planOf = async (values: Parameters<typeof makeProduct>[1] = {}) => {
+      const plan = await sellable({ type: "subscription", billingInterval: "monthly", ...values });
+      await db
+        .insert(productPrices)
+        .values({ productId: plan.id, ...PERMIT2, amount: 100_000_000n, livemode: false });
+      return plan;
+    };
+    const fullPrice = { appliedCouponId: null, discountAmount: null, amount: 100_000_000n };
+
+    describe.each(KINDS)("%s", (_, values, cycles) => {
+      it.each([{}, { trialDays: 14 }])("lowers the first charge, not the price (%j)", async (trial) => {
+        const plan = await planOf({ ...trial, taxRateBps: 2000, allowQuantity: true });
+        const coupon = await makeCoupon(values);
+        const typed = await open({ productId: plan.id, quantity: 2 });
+        const applied = await call(applyCoupon, { ...byKey(typed), body: { code: coupon.code } });
+        expect(applied.status).toBe(200);
+        expect(await applied.json()).toMatchObject({
+          duration: values.duration,
+          durationInCycles: coupon.durationInCycles,
+          amount: "216000000",
+        });
+        const given = await open({ productId: plan.id, quantity: 2, couponId: coupon.id });
+        for (const { id } of [typed, given]) {
+          const session = await load(id);
+          expect(session).toMatchObject({ appliedCouponId: coupon.id, amount: 216_000_000n });
+          // What the buyer signs: 200 plus 20% tax, and what comes off it.
+          expect(subscriptionTerms(session, coupon)).toEqual({
+            amount: 240_000_000n,
+            discount: { amount: 24_000_000n, cycles },
+          });
+        }
+      });
+
+      it("is not used with a token the contract cannot discount", async () => {
+        const plan = await planOf();
+        const coupon = await makeCoupon(values);
+        const other = await open({ productId: plan.id, currency: PERMIT2 });
+        expect(
+          await errorOf(await call(applyCoupon, { ...byKey(other), body: { code: coupon.code } })),
+        ).toEqual([409, "invalid_currency"]);
+        const given = await open({ productId: plan.id, currency: PERMIT2, couponId: coupon.id });
+        expect(await load(given.id)).toMatchObject(fullPrice);
+
+        const session = await open({ productId: plan.id, couponId: coupon.id });
+        expect((await load(session.id)).amount).toBe(90_000_000n);
+        const picked = await call(pickCurrency, { ...byKey(session), body: PERMIT2 });
+        expect(picked.status).toBe(200);
+        expect(await load(session.id)).toMatchObject({ ...fullPrice, ...PERMIT2 });
+      });
+
+      it("is not given again when a subscription is changed", async () => {
+        const plan = await planOf();
+        const coupon = await makeCoupon(values);
+        const old = await subscriptionOf(plan.id, (await makeCustomer(team)).id);
+        const change = { productId: plan.id, replacesSubscriptionId: old.id };
+        const session = await open({ ...change, couponId: coupon.id });
+        expect(await load(session.id)).toMatchObject(fullPrice);
+        expect(
+          await errorOf(await call(applyCoupon, { ...byKey(session), body: { code: coupon.code } })),
+        ).toEqual([409, "not_supported"]);
+        const forever = await makeCoupon({ duration: "forever" });
+        expect(await open({ ...change, couponId: forever.id })).toMatchObject({
+          appliedCouponId: forever.id,
+          amount: 90_000_000n,
+        });
+      });
     });
   });
 
@@ -1016,6 +1117,37 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
         .where(eq(productPrices.productId, product.id));
       expect(await restart(session.id)).toMatchObject({ amount: 5_000_000n, appliedCouponId: null });
     });
+
+    it.each(["once", "repeating"] as const)(
+      "restarts a subscription with a coupon for %s, or at the full price",
+      async (duration) => {
+        const plan = await sellable({ type: "subscription", billingInterval: "monthly" });
+        await db
+          .insert(productPrices)
+          .values({ productId: plan.id, ...PERMIT2, amount: 100_000_000n, livemode: false });
+        const coupon = await makeCoupon({ duration, durationInCycles: 3, maxRedemptions: 1 });
+        const expired = async () => {
+          const session = await open({ productId: plan.id, couponId: coupon.id });
+          await expire(session.id);
+          return session.id;
+        };
+        const [first, second, third] = [await expired(), await expired(), await expired()];
+        expect(await restart(first)).toMatchObject({ appliedCouponId: coupon.id, amount: 90_000_000n });
+
+        // The currency is gone, and the one that is left cannot take the coupon.
+        const usdc = and(eq(productPrices.productId, plan.id), eq(productPrices.tokenSymbol, "USDC"));
+        await db.update(productPrices).set({ isActive: false }).where(usdc);
+        const next = await restart(second);
+        expect(next?.status).toBe("awaiting_currency");
+        await call(pickCurrency, { ...byKey(next!), body: PERMIT2 });
+        const full = { appliedCouponId: null, discountAmount: null, amount: 100_000_000n };
+        expect(await load(next!.id)).toMatchObject({ ...full, ...PERMIT2 });
+
+        await db.update(productPrices).set({ isActive: true }).where(usdc);
+        await db.update(coupons).set({ redemptionCount: 1 }).where(eq(coupons.id, coupon.id));
+        expect(await restart(third)).toMatchObject({ ...full, ...USDC });
+      },
+    );
 
     it("takes the tax while the merchant's own country is unknown", async () => {
       await db

@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { apiError } from "@/lib/api-error";
 import {
-  couponFitsToken,
-  couponFitsType,
+  couponFits,
   loadUsableCoupon,
   priceFor,
 } from "@/lib/checkout-sessions";
@@ -54,12 +53,10 @@ export async function POST(request: Request, { params }: Context) {
       scope,
     );
     if (!coupon) return apiError("coupon_invalid", COUPON_REJECTED, 409);
-    if (!couponFitsType(coupon, session.type)) {
-      return apiError(
-        "not_supported",
-        "This code only works on one-time purchases.",
-        409,
-      );
+    // A bill is paid as it was sent; the relay refuses any other amount.
+    if (session.paymentRequestId) return apiError("coupon_invalid", COUPON_REJECTED, 409);
+    if (session.replacesSubscriptionId && coupon.duration !== "forever") {
+      return apiError("not_supported", "This code only works on a new subscription.", 409);
     }
 
     const edited = await editSession(id, async (current, tx) => {
@@ -72,7 +69,7 @@ export async function POST(request: Request, { params }: Context) {
           status: 409,
         };
       }
-      if (!couponFitsToken(coupon, networkKey, tokenSymbol)) {
+      if (!couponFits(coupon, { ...current, networkKey, tokenSymbol })) {
         return {
           ok: false,
           code: "invalid_currency",

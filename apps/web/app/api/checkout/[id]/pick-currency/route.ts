@@ -2,7 +2,7 @@ import { coupons } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { apiError } from "@/lib/api-error";
-import { couponFitsToken, priceFor, quoteCurrency } from "@/lib/checkout-sessions";
+import { couponFits, priceFor, quoteCurrency } from "@/lib/checkout-sessions";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { limitVisitor } from "../../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../../_shared/http";
@@ -54,7 +54,7 @@ export async function POST(
       ? await tx.select().from(coupons).where(eq(coupons.id, session.appliedCouponId))
       : [];
     const coupon =
-      applied && couponFitsToken(applied, networkKey, tokenSymbol) ? applied : null;
+      applied && couponFits(applied, { ...session, networkKey, tokenSymbol }) ? applied : null;
     const priced = await priceFor({
       product,
       networkKey,
