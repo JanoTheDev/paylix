@@ -1,273 +1,54 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  DocTable,
-  DocTableBody,
-  DocTableCell,
-  DocTableHead,
-  DocTableHeader,
-  DocTableRow,
-  PageHeading,
-  SectionHeading,
-} from "@/components/docs";
+import { Callout, CodeBlock, List, P, PageHeading, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Email Notifications" };
+export const metadata: Metadata = { title: "Emails" };
 
-export default function EmailNotificationsPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Email Notifications"
-        description="Paylix sends transactional emails to customers at key moments in the payment and subscription lifecycle."
+        title="Emails"
+        description="Mails that Paylix sends for you, to your customers and to your team. Switch each on or off under Settings, Notifications."
       />
-
-      <SectionHeading>Emails sent</SectionHeading>
-      <DocTable>
-        <DocTableHead>
-          <DocTableRow>
-            <DocTableHeader>Email</DocTableHeader>
-            <DocTableHeader>When</DocTableHeader>
-            <DocTableHeader>Template details</DocTableHeader>
-          </DocTableRow>
-        </DocTableHead>
-        <DocTableBody>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Invoice</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                After each payment (one-time or subscription charge)
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Invoice number, amount, line items, hosted invoice link
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Trial Started</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Customer starts a free trial
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, trial duration, first charge date
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Trial Ending Soon</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                3 days before trial ends
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, days remaining, amount, charge date
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Trial Conversion Failed</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Keeper gives up on trial conversion
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, failure reason, restart link
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Subscription Created</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Non-trial subscription activated on-chain
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, amount, billing interval
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Subscription Cancelled</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Subscription is cancelled
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">Product name</span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Payment Receipt</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Recurring subscription charge succeeds
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, amount, next charge date
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Past Due Reminder</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Subscription charge fails, status flips to past_due
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, token needed
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Trial Converted Receipt</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                First real charge after a trial converts
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, charge amount, next charge date, tx hash
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-          <DocTableRow>
-            <DocTableCell>
-              <span className="text-foreground">Abandonment Recovery</span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Checkout went abandoned &gt; 60 min after the buyer submitted an
-                email
-              </span>
-            </DocTableCell>
-            <DocTableCell>
-              <span className="text-foreground-muted">
-                Product name, resume link to /checkout/restart/:id
-              </span>
-            </DocTableCell>
-          </DocTableRow>
-        </DocTableBody>
-      </DocTable>
-
-      <SectionHeading>Requirements</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Emails require the customer to have an email address on file. Customers
-        without an email address silently skip all notifications.
-      </p>
-
-      <SectionHeading>Disabling automatic emails</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        You can control which emails Paylix sends from{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          Settings → Notifications
-        </code>
-        . There are two layers of control:
-      </p>
-      <ul className="mt-3 space-y-2 pl-5 text-sm leading-relaxed text-foreground-muted [&>li]:list-disc">
-        <li>
-          <strong className="text-foreground">Master switch</strong> — kills
-          every email in one click. Useful when you want to take full
-          ownership of transactional email and send everything yourself.
-        </li>
-        <li>
-          <strong className="text-foreground">Per-type toggles</strong> —
-          turn individual email types on or off independently. For example,
-          send your own custom welcome email but still let Paylix send
-          recurring receipts and past-due reminders. Each of the 10 email
-          types above has its own switch.
-        </li>
-      </ul>
-      <p className="mt-4 text-sm leading-relaxed text-foreground-muted">
-        Webhook events always fire regardless of these settings — disabling
-        an email only skips the delivery, not the event. Subscribe to{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          invoice.issued
-        </code>
-        ,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          subscription.created
-        </code>
-        ,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          subscription.charged
-        </code>
-        , and{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          subscription.past_due
-        </code>{" "}
-        to drive your own templated messages.
-      </p>
-      <Callout variant="tip" title="Invoices still generate">
-        Disabling notifications only skips <em>email delivery</em>. Invoices,
-        receipts, and hosted/PDF URLs are still generated for every payment so
-        your customers can always fetch them from the{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          invoice.issued
-        </code>{" "}
-        webhook payload or the customer portal.
-      </Callout>
-
-      <SectionHeading>Mailer configuration</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Set the{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          INVOICE_FROM_EMAIL
-        </code>{" "}
-        environment variable to configure the sender address. The default is{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          invoices@paylix.local
-        </code>
-        . Email delivery uses the{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          @paylix/mailer
-        </code>{" "}
-        transport.
-      </p>
-
-      <Callout variant="info" title="Production sender">
-        For production, set{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          INVOICE_FROM_EMAIL
-        </code>{" "}
-        to a verified domain address (e.g.{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          billing@yourdomain.com
-        </code>
-        ) to ensure deliverability.
+      <SectionHeading>To customers</SectionHeading>
+      <Table
+        head={["Mail", "When"]}
+        rows={[
+          ["Invoice", "After each payment."],
+          ["Receipt", "After a renewal."],
+          ["Subscription started", "After the first payment."],
+          ["Renewal reminder", "Three days before a charge, for plans of four weeks or longer."],
+          ["Payment failed", "When a renewal fails, with a link to fix it."],
+          ["Subscription cancelled", "When it ended."],
+          ["Trial started, ending, converted, failed", "Through the [trial](/free-trials)."],
+          ["Checkout reminder", "When a buyer left a checkout unpaid."],
+          ["Payment request", "When you send a [bill](/payment-requests), and as a reminder."],
+        ]}
+      />
+      <P>
+        Mail needs an address: ask for it with `checkoutFields` on the product. Customers can switch reminders and receipts
+        off in the mail itself or in the portal.
+      </P>
+      <SectionHeading>To your team</SectionHeading>
+      <P>
+        Owners and admins hear about a failed renewal, a refund request and a webhook endpoint that keeps failing. A mail
+        for each payment is off until you switch it on. About one thing you get at most one mail an hour.
+      </P>
+      <SectionHeading>Send your own instead</SectionHeading>
+      <P>
+        Switch a mail off and use the [webhook](/webhook-events) of the same moment. Webhooks and invoices do not depend on
+        these switches.
+      </P>
+      <SectionHeading>Set up the server</SectionHeading>
+      <P>Without this no mail leaves the server. A mail that fails is tried again for about a day.</P>
+      <CodeBlock language="bash" filename=".env">{`MAIL_DRIVER=smtp                 # or resend, with RESEND_API_KEY
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=...
+SMTP_PASS=...
+INVOICE_FROM_EMAIL=billing@example.com`}</CodeBlock>
+      <Callout variant="tip" title="Mail that lands in spam">
+        Send from a domain of yours and set SPF, DKIM and DMARC the way your mail provider says.
       </Callout>
     </>
   );
