@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { checkoutSessions, products } from "@paylix/db/schema";
+import { getToken, type NetworkKey } from "@paylix/config/networks";
 import { checkExistingSubscription } from "../relay/dedup";
+import { trialSeconds } from "../relay/trial";
+import { safeMessage } from "@/lib/relayer";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { checkWalletActivity } from "@/lib/wallet-activity";
 import { resolveDeploymentForMode } from "@/lib/deployment";
@@ -82,22 +85,32 @@ export async function GET(
   const storedEmail = session.buyerEmail?.trim();
   const normalizedEmail = storedEmail ? normalizeEmail(storedEmail) : null;
 
-  const trialDuration =
-    (session.trialMinutes ?? 0) > 0
-      ? (session.trialMinutes ?? 0) * 60
-      : (session.trialDays ?? 0) * 24 * 60 * 60;
-  const productHasTrial = session.type === "subscription" && trialDuration > 0;
+  const productHasTrial = session.type === "subscription" && trialSeconds(session) > 0;
 
   if (!productHasTrial) {
     return NextResponse.json({ eligible: false, productHasTrial: false });
   }
 
   if (session.networkKey && session.tokenSymbol) {
+    if (schemeOf(session.networkKey, session.tokenSymbol) !== "eip2612") {
+      return NextResponse.json({
+        eligible: false,
+        productHasTrial: true,
+        reason: "token_not_supported",
+      });
+    }
+    let rpcUrl: string;
+    try {
+      rpcUrl = resolveDeploymentForMode(session.livemode).rpcUrl;
+    } catch (err) {
+      console.error("[trial-eligibility] no deployment:", safeMessage(err));
+      return NextResponse.json({ error: { code: "network_unavailable" } }, { status: 409 });
+    }
     const wallet = await checkWalletActivity({
       address: buyer as `0x${string}`,
       networkKey: session.networkKey,
       tokenSymbol: session.tokenSymbol,
-      rpcUrl: resolveDeploymentForMode(session.livemode).rpcUrl,
+      rpcUrl,
     });
     if (!wallet.active) {
       return NextResponse.json({
@@ -122,6 +135,15 @@ export async function GET(
     eligible: !dedup.exists,
     productHasTrial: true,
   });
+}
+
+/** A trial keeps an approval until its end, which only these tokens allow. */
+function schemeOf(networkKey: string, tokenSymbol: string): string | null {
+  try {
+    return getToken(networkKey as NetworkKey, tokenSymbol).signatureScheme;
+  } catch {
+    return null;
+  }
 }
 
 function rateLimited(retryAfterMs: number | undefined) {

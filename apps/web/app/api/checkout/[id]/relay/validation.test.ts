@@ -1,3 +1,4 @@
+import { getAddress } from "viem";
 import { describe, it, expect } from "vitest";
 import {
   parseRelayBody,
@@ -24,7 +25,7 @@ describe("parseRelayBody", () => {
     const result = parseRelayBody(validBody);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.value.buyer).toBe(validBody.buyer);
+      expect(result.value.buyer).toBe(getAddress(validBody.buyer));
       expect(result.value.deadline).toBe(BigInt(1800000000));
       expect(result.value.permitValue).toBe(BigInt(10000000000));
       expect(result.value.v).toBe(27);
@@ -306,14 +307,14 @@ describe("validateSessionForRelay", () => {
     if (!result.ok) expect(result.error.code).toBe("session_not_payable");
   });
 
-  it("rejects abandoned session", () => {
+  it("accepts an abandoned session: the buyer came back", () => {
     const result = validateSessionForRelay({
       status: "abandoned",
       expiresAt: future,
       paymentId: null,
       subscriptionId: null,
     });
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
   });
 
   it("rejects session that already has a paymentId (already relayed)", () => {
@@ -351,6 +352,11 @@ describe("validateDeadline", () => {
     const result = validateDeadline(past);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("deadline_passed");
+  });
+
+  it("rejects a signature that stays valid for longer than an hour", () => {
+    const result = validateDeadline(BigInt(Math.floor(Date.now() / 1000) + 3700));
+    expect(result.ok).toBe(false);
   });
 
   it("rejects a deadline equal to now", () => {

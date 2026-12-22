@@ -9,6 +9,8 @@ import {
   assertValidTokenSymbol,
   type NetworkKey,
 } from "@paylix/config/networks";
+import { getAddress } from "viem";
+import { MAX_PAYMENT_SIGNATURE_SECONDS, trialDeadline } from "@/lib/typed-data";
 
 export interface RelayRequestBody {
   buyer?: unknown;
@@ -41,6 +43,8 @@ export interface RelayRequestBody {
   intentSignature?: unknown;
   networkKey?: unknown;
   tokenSymbol?: unknown;
+  /** The buyer pressed a button that showed the price instead of a free trial. */
+  acceptPaid?: unknown;
   // NOTE: `maxFeeBps` is deliberately NOT accepted from the client. It is the
   // buyer's protection against a platform fee raise, so a client-chosen value
   // is worthless. The relay reads it from `checkout_sessions.max_fee_bps`,
@@ -80,6 +84,7 @@ export interface ValidatedRelayInput {
   intentSignature: `0x${string}`;
   networkKey: string;
   tokenSymbol: string;
+  acceptPaid: boolean;
 }
 
 export type ValidationError =
@@ -89,7 +94,8 @@ export type ValidationError =
   | { code: "session_not_payable"; status: string }
   | { code: "session_already_relayed" }
   | { code: "deadline_passed" }
-  | { code: "deadline_out_of_window" };
+  | { code: "deadline_out_of_window" }
+  | { code: "trial_signature_too_short"; message: string };
 
 const HEX_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const HEX_BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -110,6 +116,9 @@ export function normalizePermitV(v: number): number {
 export function parseRelayBody(
   body: RelayRequestBody,
 ): { ok: true; value: ValidatedRelayInput } | { ok: false; error: ValidationError } {
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: { code: "invalid_body", message: "body must be a JSON object" } };
+  }
   const {
     buyer,
     deadline,
@@ -125,6 +134,7 @@ export function parseRelayBody(
     intentSignature,
     networkKey,
     tokenSymbol,
+    acceptPaid,
   } = body;
 
   if (typeof buyer !== "string" || !HEX_ADDRESS_RE.test(buyer)) {
@@ -362,7 +372,9 @@ export function parseRelayBody(
   return {
     ok: true,
     value: {
-      buyer: buyer as `0x${string}`,
+      // Written the way the chain's events carry it, so both sides find the
+      // same customer.
+      buyer: getAddress(buyer.toLowerCase()),
       deadline: deadlineBig,
       v: normalizedV,
       r: rHex,
@@ -375,6 +387,7 @@ export function parseRelayBody(
       intentSignature: intentSignature as `0x${string}`,
       networkKey: networkKey,
       tokenSymbol: tokenSymbol,
+      acceptPaid: acceptPaid === true,
     },
   };
 }
@@ -386,6 +399,9 @@ export interface SessionSnapshot {
   subscriptionId: string | null;
 }
 
+/** `abandoned` only means that a tab was closed; the buyer may come back. */
+const PAYABLE = ["active", "awaiting_currency", "viewed", "abandoned"];
+
 export function validateSessionForRelay(
   session: SessionSnapshot | null,
   now: Date = new Date(),
@@ -396,7 +412,7 @@ export function validateSessionForRelay(
   if (session.expiresAt < now) {
     return { ok: false, error: { code: "session_expired" } };
   }
-  if (session.status !== "active" && session.status !== "viewed") {
+  if (!PAYABLE.includes(session.status)) {
     return { ok: false, error: { code: "session_not_payable", status: session.status } };
   }
   if (session.paymentId !== null || session.subscriptionId !== null) {
@@ -405,33 +421,38 @@ export function validateSessionForRelay(
   return { ok: true };
 }
 
+/** A payment signature is short-lived, so a trial's can never be charged now. */
 export function validateDeadline(
   deadline: bigint,
-  maxWindowSeconds?: number | Date,
-  now?: Date,
+  now: Date = new Date(),
 ): { ok: true } | { ok: false; error: ValidationError } {
-  // Handle overloads: validateDeadline(deadline) or validateDeadline(deadline, maxWindowSeconds) or validateDeadline(deadline, now) for backward compat
-  let actualMaxWindowSeconds = 60 * 60;
-  let actualNow = new Date();
-
-  if (maxWindowSeconds !== undefined) {
-    if (maxWindowSeconds instanceof Date) {
-      // Old signature: validateDeadline(deadline, now)
-      actualNow = maxWindowSeconds;
-    } else {
-      // New signature: validateDeadline(deadline, maxWindowSeconds, now?)
-      actualMaxWindowSeconds = maxWindowSeconds;
-      if (now !== undefined) {
-        actualNow = now;
-      }
-    }
+  const left = Number(deadline) - Math.floor(now.getTime() / 1000);
+  if (left <= 0) return { ok: false, error: { code: "deadline_passed" } };
+  if (left > MAX_PAYMENT_SIGNATURE_SECONDS) {
+    return { ok: false, error: { code: "deadline_out_of_window" } };
   }
+  return { ok: true };
+}
 
-  const nowSeconds = BigInt(Math.floor(actualNow.getTime() / 1000));
-  if (deadline <= nowSeconds) {
-    return { ok: false, error: { code: "deadline_passed" } };
+/** The page signs a little earlier than the trial starts, by its own clock. */
+const TRIAL_DEADLINE_SLACK_SECONDS = 60 * 60;
+
+/** A trial signature has to outlive the trial and its retries, and no more. */
+export function validateTrialDeadline(
+  deadline: bigint,
+  trialEndsAt: Date,
+): { ok: true } | { ok: false; error: ValidationError } {
+  const difference = Number(deadline - trialDeadline(trialEndsAt));
+  if (difference < -TRIAL_DEADLINE_SLACK_SECONDS) {
+    return {
+      ok: false,
+      error: {
+        code: "trial_signature_too_short",
+        message: "The signature expires before the trial can be charged. Please sign again.",
+      },
+    };
   }
-  if (deadline - nowSeconds > BigInt(actualMaxWindowSeconds)) {
+  if (difference > TRIAL_DEADLINE_SLACK_SECONDS) {
     return { ok: false, error: { code: "deadline_out_of_window" } };
   }
   return { ok: true };
