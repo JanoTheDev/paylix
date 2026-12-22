@@ -5,7 +5,6 @@ import { useSyncExternalStore } from "react";
 export interface ServiceBalance {
   configured: boolean;
   low: boolean;
-  balanceEth: string | null;
 }
 
 export interface SystemStatus {
@@ -25,10 +24,8 @@ const EMPTY: SystemStatus = {
 
 // Module-level singleton. `SidebarContent` is mounted twice on mobile-capable
 // viewports — once by `Sidebar` and once by `MobileNav` -> `Sheet` — and each
-// copy used to run its own 30s timer against three endpoints, i.e. six
-// requests a minute per open tab for three booleans and two balance strings.
-// Hoisting the poll here means one timer and one request set no matter how
-// many consumers mount (UI-40).
+// copy used to run its own timer. Hoisting the poll here means one timer and
+// one request no matter how many consumers mount.
 let snapshot: SystemStatus = EMPTY;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -37,11 +34,7 @@ let inFlight = false;
 function sameBalance(a: ServiceBalance | null, b: ServiceBalance | null) {
   if (a === b) return true;
   if (!a || !b) return false;
-  return (
-    a.configured === b.configured &&
-    a.low === b.low &&
-    a.balanceEth === b.balanceEth
-  );
+  return a.configured === b.configured && a.low === b.low;
 }
 
 /**
@@ -61,43 +54,15 @@ function publish(next: SystemStatus) {
   for (const listener of listeners) listener();
 }
 
-async function getJson(url: string): Promise<Record<string, unknown> | null> {
-  try {
-    const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) return null;
-    return (await res.json()) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function toBalance(data: Record<string, unknown> | null): ServiceBalance | null {
-  if (!data) return null;
-  return {
-    configured: Boolean(data.configured),
-    low: Boolean(data.low),
-    balanceEth: (data.balanceEth as string | null | undefined) ?? null,
-  };
-}
-
 async function refresh() {
   // A slow endpoint must not stack requests on top of each other.
   if (inFlight) return;
   inFlight = true;
   try {
-    // TODO(api): collapse into a single `/api/system/status` once the route
-    // exists — see audit/_requests-web-components.md. Only this function needs
-    // to change; every consumer reads the same snapshot.
-    const [indexer, relayer, keeper] = await Promise.all([
-      getJson("/api/system/indexer-status"),
-      getJson("/api/system/relayer-status"),
-      getJson("/api/system/keeper-status"),
-    ]);
-    publish({
-      indexerOnline: indexer ? Boolean(indexer.online) : snapshot.indexerOnline,
-      relayer: toBalance(relayer) ?? snapshot.relayer,
-      keeper: toBalance(keeper) ?? snapshot.keeper,
-    });
+    const res = await fetch("/api/system/status", { cache: "no-store" });
+    if (res.ok) publish((await res.json()) as SystemStatus);
+  } catch {
+    // Offline: keep the last known state and ask again at the next tick.
   } finally {
     inFlight = false;
   }
