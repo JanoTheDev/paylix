@@ -1,25 +1,15 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { faucetMints } from "@paylix/db/schema";
-import { and, eq, gt, sql, count } from "drizzle-orm";
 import { authenticateApiKey } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
+import { faucetSchema } from "@/lib/api-schemas/faucet";
 import { resolveDeploymentForMode } from "@/lib/deployment";
-import { mintMockUsdc } from "@/lib/faucet";
-import { checkFaucetLimits, FAUCET_WINDOW_MS } from "@/lib/faucet-limits";
+import { mintWithinLimits } from "@/lib/faucet";
+import { withIdempotency } from "@/lib/idempotency";
+import { queryErrorText } from "@/lib/query-error";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { clientIpKey } from "../../_shared/client-ip";
-import { readJsonBody, parseWith } from "../../_shared/http";
+import { parseJsonBody, parseWith } from "../../_shared/http";
 import { baseUnitsPerCentFor } from "../../_shared/token-scale";
-import { z } from "zod";
-
-const faucetSchema = z.object({
-  address: z
-    .string()
-    .trim()
-    .regex(/^0x[0-9a-fA-F]{40}$/, "address must be a valid Ethereum address"),
-  amount: z.number().int().min(1).max(100_000).optional(),
-});
 
 export async function POST(request: Request) {
   // Secret keys only. `undefined` here accepted `pk_test_` keys, which are
@@ -47,24 +37,39 @@ export async function POST(request: Request) {
   if (auth.livemode) {
     return apiError(
       "live_mode_not_supported",
-      "The faucet is only available in test mode. Use a pk_test_ or sk_test_ key.",
+      "The faucet is only available in test mode. Use an sk_test_ key.",
       400,
     );
   }
 
-  const body = await readJsonBody(request);
+  const { organizationId } = auth;
+  const response = await withIdempotency(request, { organizationId, livemode: false }, (rawBody) =>
+    mint(rawBody, organizationId),
+  );
+  for (const [name, value] of Object.entries(auth.rateLimitHeaders)) {
+    response.headers.set(name, value);
+  }
+  return response;
+}
+
+async function mint(rawBody: string, organizationId: string): Promise<Response> {
+  const body = parseJsonBody(rawBody);
   if (!body.ok) return body.response;
   const parsed = parseWith(faucetSchema, body.data);
   if (!parsed.ok) return parsed.response;
+  const { address, amount = 1000 } = parsed.data;
 
-  const address = parsed.data.address;
-  const amount = parsed.data.amount ?? 1000;
+  const unavailable = (error: unknown) => {
+    console.error("[Faucet] failed:", queryErrorText(error));
+    return apiError("faucet_unavailable", "Test tokens are not available right now", 503);
+  };
+  let deployment: ReturnType<typeof resolveDeploymentForMode>;
+  try {
+    deployment = resolveDeploymentForMode(false);
+  } catch (error) {
+    return unavailable(error);
+  }
 
-  const deployment = resolveDeploymentForMode(false);
-
-  // `amount` is whole USDC. Derive the scale from the registry rather than
-  // hardcoding `* 1_000_000n` (6 decimals) — the same assumption API-13
-  // removed from the tax, analytics and refund paths.
   const unitsPerCent = baseUnitsPerCentFor(deployment.networkKey, "USDC");
   if (unitsPerCent === null) {
     return apiError(
@@ -73,55 +78,17 @@ export async function POST(request: Request) {
       409,
     );
   }
-  const amountWei = BigInt(amount) * 100n * unitsPerCent;
-  const cutoff = new Date(Date.now() - FAUCET_WINDOW_MS);
 
-  const walletCountRow = await db
-    .select({ mints: count() })
-    .from(faucetMints)
-    .where(
-      and(
-        eq(faucetMints.walletAddress, address),
-        gt(faucetMints.createdAt, cutoff),
-      ),
-    );
-  const globalTotalRow = await db
-    .select({ total: sql<string>`coalesce(sum(${faucetMints.amount}), 0)` })
-    .from(faucetMints)
-    .where(gt(faucetMints.createdAt, cutoff));
-
-  const decision = checkFaucetLimits({
-    walletAddress: address,
-    requestedAmount: amountWei,
-    walletMintsInWindow: Number(walletCountRow[0]?.mints ?? 0),
-    globalMintedInWindow: BigInt(globalTotalRow[0]?.total ?? "0"),
-    now: new Date(),
-  });
-
-  if (!decision.ok) {
-    return apiError(decision.code, decision.reason, 429);
+  let minted: Awaited<ReturnType<typeof mintWithinLimits>>;
+  try {
+    minted = await mintWithinLimits(deployment, address, BigInt(amount) * 100n * unitsPerCent, {
+      source: "sdk",
+      organizationId,
+    });
+  } catch (error) {
+    return unavailable(error);
   }
+  if (!minted.ok) return apiError(minted.code, minted.reason, 429);
 
-  const mint = await mintMockUsdc(
-    deployment,
-    address as `0x${string}`,
-    amountWei,
-  );
-
-  await db.insert(faucetMints).values({
-    walletAddress: address,
-    amount: amountWei,
-    txHash: mint.txHash,
-    chainId: deployment.chainId,
-    source: "sdk",
-    organizationId: auth.organizationId,
-    checkoutSessionId: null,
-    livemode: false,
-  });
-
-  return NextResponse.json({
-    success: true,
-    txHash: mint.txHash,
-    amountMinted: amount,
-  });
+  return NextResponse.json({ success: true, txHash: minted.txHash, amountMinted: amount });
 }

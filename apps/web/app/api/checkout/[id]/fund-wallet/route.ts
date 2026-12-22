@@ -1,16 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { checkoutSessions, faucetMints } from "@paylix/db/schema";
-import { and, eq, gt, sql, count } from "drizzle-orm";
+import { checkoutSessions } from "@paylix/db/schema";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { apiError } from "@/lib/api-error";
 import { resolveDeploymentForMode } from "@/lib/deployment";
-import { mintMockUsdc } from "@/lib/faucet";
-import {
-  checkFaucetLimits,
-  FAUCET_WINDOW_MS,
-  PER_MINT_MAX_WEI,
-} from "@/lib/faucet-limits";
+import { mintWithinLimits } from "@/lib/faucet";
+import { PER_MINT_MAX_WEI } from "@/lib/faucet-limits";
+import { queryErrorText } from "@/lib/query-error";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { clientIpKey } from "../../../_shared/client-ip";
 import { readJsonBody, parseWith } from "../../../_shared/http";
@@ -90,9 +87,6 @@ export async function POST(
   if (!body.ok) return body.response;
   const parsed = parseWith(fundSchema, body.data);
   if (!parsed.ok) return parsed.response;
-  const address = parsed.data.address;
-
-  const amountWei = PER_MINT_MAX_WEI;
 
   let deployment: ReturnType<typeof resolveDeploymentForMode>;
   try {
@@ -101,54 +95,19 @@ export async function POST(
     console.error("[FundWallet] no test network on this server:", error);
     return faucetDown();
   }
-  const cutoff = new Date(Date.now() - FAUCET_WINDOW_MS);
 
-  const walletCountRow = await db
-    .select({ mints: count() })
-    .from(faucetMints)
-    .where(
-      and(
-        eq(faucetMints.walletAddress, address),
-        gt(faucetMints.createdAt, cutoff),
-      ),
-    );
-  const globalTotalRow = await db
-    .select({ total: sql<string>`coalesce(sum(${faucetMints.amount}), 0)` })
-    .from(faucetMints)
-    .where(gt(faucetMints.createdAt, cutoff));
-
-  const decision = checkFaucetLimits({
-    walletAddress: address,
-    requestedAmount: amountWei,
-    walletMintsInWindow: Number(walletCountRow[0]?.mints ?? 0),
-    globalMintedInWindow: BigInt(globalTotalRow[0]?.total ?? "0"),
-    now: new Date(),
-  });
-
-  if (!decision.ok) {
-    return apiError(decision.code, decision.reason, 429);
-  }
-
-  let mint: Awaited<ReturnType<typeof mintMockUsdc>>;
+  let mint: Awaited<ReturnType<typeof mintWithinLimits>>;
   try {
-    mint = await mintMockUsdc(deployment, address as `0x${string}`, amountWei);
+    mint = await mintWithinLimits(deployment, parsed.data.address, PER_MINT_MAX_WEI, {
+      source: "checkout",
+      organizationId: session.organizationId,
+      checkoutSessionId: session.id,
+    });
   } catch (error) {
-    console.error("[FundWallet] mint failed:", error);
+    console.error("[FundWallet] mint failed:", queryErrorText(error));
     return faucetDown();
   }
-
-  await db.insert(faucetMints).values({
-    walletAddress: address,
-    amount: amountWei,
-    txHash: mint.txHash,
-    chainId: deployment.chainId,
-    source: "checkout",
-    // Attribute the mint so per-org faucet accounting is possible; a null
-    // here made every checkout-sourced mint unattributable.
-    organizationId: session.organizationId,
-    checkoutSessionId: session.id,
-    livemode: false,
-  });
+  if (!mint.ok) return apiError(mint.code, mint.reason, 429);
 
   return NextResponse.json({
     success: true,
