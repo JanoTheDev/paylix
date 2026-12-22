@@ -187,6 +187,8 @@ async function runIdempotency(
       organizationId,
       key,
       requestHash,
+      // Keys are not separated by mode yet.
+      livemode: false,
       expiresAt: new Date(Date.now() + TTL_MS),
     })
     .onConflictDoNothing()

@@ -12,7 +12,7 @@ export const idempotencyKeys = pgTable(
     responseStatus: integer("response_status"),
     responseBody: jsonb("response_body").$type<unknown>(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },

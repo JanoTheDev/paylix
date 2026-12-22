@@ -20,6 +20,7 @@ export * from "./idempotency-keys";
 export * from "./faucet-mints";
 export * from "./coupons";
 export * from "./payment-links";
+export * from "./payment-requests";
 export * from "./blocklist-entries";
 export * from "./refunds";
 export * from "./customer-notification-prefs";

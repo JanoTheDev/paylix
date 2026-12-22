@@ -14,7 +14,7 @@ export const apiKeys = pgTable(
     type: apiKeyTypeEnum("type").notNull(),
     isActive: boolean("is_active").notNull().default(true),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     previousKeyHash: text("previous_key_hash"),
     previousKeyPrefix: text("previous_key_prefix"),
@@ -24,6 +24,7 @@ export const apiKeys = pgTable(
   (table) => [
     uniqueIndex("api_keys_key_hash_idx").on(table.keyHash),
     index("api_keys_previous_key_hash_idx").on(table.previousKeyHash),
+    index("api_keys_org_idx").on(table.organizationId),
   ]
 );
 

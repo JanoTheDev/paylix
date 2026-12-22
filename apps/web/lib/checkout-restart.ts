@@ -5,6 +5,7 @@ export interface RestartableSession {
     | "awaiting_currency"
     | "active"
     | "viewed"
+    | "relaying"
     | "abandoned"
     | "completed"
     | "expired";
@@ -16,7 +17,8 @@ export interface RestartableSession {
  * given session. Pure so we can unit-test the branching without touching
  * the DB.
  *
- * - `reuse`: session is still live — redirect to /checkout/[sessionId].
+ * - `reuse`: session is still live, or its payment is on the way — redirect
+ *   to /checkout/[sessionId].
  * - `create_new`: session is done (completed/expired/abandoned) or has
  *   run past its expiresAt even if still marked active. Clone and redirect.
  * - `not_found`: input is null (session id didn't resolve).
@@ -32,6 +34,9 @@ export function classifyRestart(
   if (session.status === "completed") return "create_new";
   if (session.status === "expired") return "create_new";
   if (session.status === "abandoned") return "create_new";
+
+  // Money is already moving; a second session would invite a second payment.
+  if (session.status === "relaying") return "reuse";
 
   if (pastExpiry) return "create_new";
 

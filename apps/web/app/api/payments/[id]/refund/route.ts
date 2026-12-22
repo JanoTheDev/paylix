@@ -26,7 +26,7 @@ import { baseUnitsPerCentFor } from "../../../_shared/token-scale";
 const refundSchema = z.object({
   amount: z.number().int().min(1),
   reason: z.string().max(500).optional(),
-  txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid tx hash"),
+  txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid tx hash").toLowerCase(),
 });
 
 export async function POST(
@@ -185,6 +185,7 @@ async function handleRefund(
           organizationId,
           amount: parsed.data.amount,
           reason: parsed.data.reason ?? null,
+          networkKey: payment.chain,
           txHash: parsed.data.txHash,
           status: "confirmed",
           createdBy: userId,

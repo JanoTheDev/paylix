@@ -27,7 +27,7 @@ export const blocklistEntries = pgTable(
     value: text("value").notNull(),
     reason: text("reason"),
     createdBy: text("created_by"),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

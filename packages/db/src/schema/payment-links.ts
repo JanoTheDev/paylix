@@ -29,7 +29,7 @@ export const paymentLinks = pgTable(
     maxRedemptions: integer("max_redemptions"),
     redemptionCount: integer("redemption_count").notNull().default(0),
     metadata: jsonb("metadata").$type<Record<string, string>>().default({}),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

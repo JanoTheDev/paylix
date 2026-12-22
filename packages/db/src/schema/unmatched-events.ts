@@ -1,12 +1,18 @@
 import { pgTable, uuid, text, boolean, jsonb, timestamp, bigint, integer, unique, index } from "drizzle-orm/pg-core";
+import { organization } from "./auth";
 
 export const unmatchedEvents = pgTable("unmatched_events", {
   id: uuid("id").primaryKey().defaultRandom(),
+  // The team the money was meant for, when that much is known.
+  organizationId: text("organization_id").references(() => organization.id, { onDelete: "set null" }),
+  networkKey: text("network_key"),
   eventType: text("event_type").notNull(),
   txHash: text("tx_hash").notNull(),
   blockNumber: bigint("block_number", { mode: "number" }),
   logIndex: integer("log_index"),
   payload: jsonb("payload").notNull(),
+  // Why it was kept, in words an operator can act on.
+  reason: text("reason"),
   attempts: integer("attempts").notNull().default(0),
   // Exponential-backoff cursor for the retry sweep (IDX-26, requested by the
   // EVM indexer agent). Without it every retained event is replayed on every
@@ -16,7 +22,7 @@ export const unmatchedEvents = pgTable("unmatched_events", {
   // session was removed by an org cascade) is operator-visible rather than
   // only being excluded by the attempt ceiling. "pending" | "abandoned".
   status: text("status").notNull().default("pending"),
-  livemode: boolean("livemode").notNull().default(false),
+  livemode: boolean("livemode").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   // An on-chain log is uniquely identified by (tx_hash, log_index, event_type).
@@ -35,6 +41,7 @@ export const unmatchedEvents = pgTable("unmatched_events", {
     .nullsNotDistinct(),
   // The retry loop scans in FIFO order.
   index("unmatched_events_created_idx").on(table.createdAt),
+  index("unmatched_events_org_idx").on(table.organizationId, table.createdAt),
   // FORWARD-LOOKING — currently unused. Intended for the backoff-aware sweep
   // `where status = 'pending' and next_attempt_at <= now()`. The retry scan in
   // packages/indexer/src/handlers.ts still filters on `attempts` and orders by

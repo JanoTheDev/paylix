@@ -239,6 +239,20 @@
       "when": 1776200000000,
       "tag": "0034_add_max_fee_bps",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797897600000,
+      "tag": "0035_add_columns_and_widen_amounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797897601000,
+      "tag": "0036_backfill_and_constrain",
+      "breakpoints": true
     }
   ]
 }

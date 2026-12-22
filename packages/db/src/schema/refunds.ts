@@ -8,7 +8,9 @@ import {
   pgEnum,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organization } from "./auth";
 import { payments } from "./payments";
 
@@ -44,21 +46,38 @@ export const refunds = pgTable(
     // and dedups on (chain, tx_hash); refunds had neither, so a legitimate
     // refund on chain B could be rejected for colliding with one on chain A,
     // and the dashboard could not tell which chain a refund settled on.
-    // Backfilled from the parent payment's `chain` by the migration; the
-    // default matches payments.chain so existing insert sites keep working.
-    networkKey: text("network_key").notNull().default("base"),
+    // Always the parent payment's `chain`. No default: a forgotten value would
+    // file the refund under the wrong chain.
+    networkKey: text("network_key").notNull(),
+    // Position of the transfer in the transaction, so one transaction can prove
+    // several refunds but each transfer only one. NULL = recorded before this
+    // column existed; the row then stands for the whole transaction. Negative =
+    // a repeated proof found while adding this column, kept for review.
+    logIndex: integer("log_index"),
     status: refundStatusEnum("status").notNull().default("pending"),
     createdBy: text("created_by"),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
-    // Unique per (chain, tx hash), mirroring payments_chain_tx_idx. Prevents a
-    // merchant reusing one transfer tx for multiple refund rows without
-    // rejecting an unrelated refund that happens to collide on another chain.
-    uniqueIndex("refunds_network_tx_hash_idx").on(table.networkKey, table.txHash),
+    // One transfer proves one refund, per chain. NULLs never collide in the
+    // first index, so rows without a log index get their own.
+    uniqueIndex("refunds_network_tx_log_idx").on(
+      table.networkKey,
+      table.txHash,
+      table.logIndex,
+    ),
+    uniqueIndex("refunds_network_tx_no_log_idx")
+      .on(table.networkKey, table.txHash)
+      .where(sql`log_index IS NULL`),
+    // Otherwise the same hash in other letter case would count as a new proof.
+    // Only 0x hashes: Solana signatures are case-sensitive.
+    check(
+      "refunds_tx_hash_lowercase",
+      sql`${table.txHash} NOT LIKE '0x%' OR ${table.txHash} = lower(${table.txHash})`,
+    ),
     index("refunds_payment_idx").on(table.paymentId),
     index("refunds_org_created_idx").on(table.organizationId, table.createdAt),
   ],

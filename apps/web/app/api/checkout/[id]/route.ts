@@ -384,7 +384,7 @@ export async function PATCH(
         ...setValues,
       })
       .onConflictDoUpdate({
-        target: [customers.organizationId, customers.customerId],
+        target: [customers.organizationId, customers.customerId, customers.livemode],
         set: setValues,
       });
   }

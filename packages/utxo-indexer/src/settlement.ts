@@ -136,6 +136,7 @@ export function makeSettlement(opts: SettlementOptions) {
         and(
           eq(customers.organizationId, session.organizationId),
           eq(customers.customerId, identifier),
+          eq(customers.livemode, session.livemode),
         ),
       )
       .limit(1);
@@ -152,7 +153,7 @@ export function makeSettlement(opts: SettlementOptions) {
       // recovery re-select below is never reached and the caller's payment is
       // lost. `customers_org_customer_idx` backs the target.
       .onConflictDoNothing({
-        target: [customers.organizationId, customers.customerId],
+        target: [customers.organizationId, customers.customerId, customers.livemode],
       })
       .returning();
     if (created) return created.id;
@@ -165,6 +166,7 @@ export function makeSettlement(opts: SettlementOptions) {
         and(
           eq(customers.organizationId, session.organizationId),
           eq(customers.customerId, identifier),
+          eq(customers.livemode, session.livemode),
         ),
       )
       .limit(1);

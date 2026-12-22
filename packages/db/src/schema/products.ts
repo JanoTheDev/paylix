@@ -53,7 +53,9 @@ export const products = pgTable("products", {
   allowQuantity: boolean("allow_quantity").notNull().default(false),
   minQuantity: integer("min_quantity").notNull().default(1),
   maxQuantity: integer("max_quantity"),
-  livemode: boolean("livemode").notNull().default(false),
+  // Carries payment requests, which have no product of their own. Never listed.
+  isInternal: boolean("is_internal").notNull().default(false),
+  livemode: boolean("livemode").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

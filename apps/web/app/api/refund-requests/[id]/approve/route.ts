@@ -27,7 +27,7 @@ import { requireRole } from "../../../_shared/roles";
 import { baseUnitsPerCentFor } from "../../../_shared/token-scale";
 
 const schema = z.object({
-  txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid tx hash"),
+  txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "invalid tx hash").toLowerCase(),
 });
 
 /**
@@ -158,6 +158,7 @@ export async function POST(
           organizationId,
           amount: req.amount,
           reason: req.reason ?? "Customer refund request",
+          networkKey: payment.chain,
           txHash: parsed.data.txHash,
           status: "confirmed",
           createdBy: userId,

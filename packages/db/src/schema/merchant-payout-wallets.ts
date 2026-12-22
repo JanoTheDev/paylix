@@ -13,7 +13,7 @@ import { organization } from "./auth";
  *
  * Three-state model:
  *   - row missing              → network not configured (implicitly disabled)
- *   - enabled=true, addr NULL  → use merchant's default wallet from users.walletAddress
+ *   - enabled=true, addr NULL  → use merchant_profiles.default_payout_wallet
  *   - enabled=true, addr 0x..  → use this override address for the network
  *   - enabled=false            → network disabled, even if the merchant had an override
  *

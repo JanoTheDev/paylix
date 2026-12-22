@@ -58,6 +58,7 @@ export async function recordAudit(args: {
   resourceId?: string | null;
   details?: Record<string, unknown>;
   ipAddress?: string | null;
+  livemode?: boolean;
 }): Promise<void> {
   try {
     await db.insert(auditLogs).values({
@@ -68,6 +69,7 @@ export async function recordAudit(args: {
       resourceId: args.resourceId ?? null,
       details: redactAuditDetails(args.details),
       ipAddress: args.ipAddress ?? null,
+      livemode: args.livemode ?? false,
     });
   } catch (err) {
     // Log the message only — a driver error can carry the full failed

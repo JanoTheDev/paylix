@@ -7,35 +7,12 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 import { organization } from "./auth";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type NotificationPreferences,
+} from "../notification-kinds";
 
-export const NOTIFICATION_KINDS = [
-  "invoice",
-  "trialStarted",
-  "trialEndingSoon",
-  "trialConverted",
-  "trialFailed",
-  "subscriptionCreated",
-  "subscriptionCancelled",
-  "paymentReceipt",
-  "pastDue",
-  "checkoutRecovery",
-] as const;
-
-export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
-export type NotificationPreferences = Record<NotificationKind, boolean>;
-
-export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
-  invoice: true,
-  trialStarted: true,
-  trialEndingSoon: true,
-  trialConverted: true,
-  trialFailed: true,
-  subscriptionCreated: true,
-  subscriptionCancelled: true,
-  paymentReceipt: true,
-  pastDue: true,
-  checkoutRecovery: true,
-};
+export * from "../notification-kinds";
 
 export const merchantProfiles = pgTable("merchant_profiles", {
   organizationId: text("organization_id")
@@ -53,6 +30,11 @@ export const merchantProfiles = pgTable("merchant_profiles", {
   invoicePrefix: text("invoice_prefix").notNull().default("INV-"),
   invoiceFooter: text("invoice_footer"),
   invoiceSequence: integer("invoice_sequence").notNull().default(0),
+  // Test invoices count separately, so they leave no holes in the live numbers.
+  testInvoiceCounter: integer("test_invoice_counter").notNull().default(0),
+  // Used on every network whose merchant_payout_wallets row has no address.
+  // It belongs to the team, never to the person who set it.
+  defaultPayoutWallet: text("default_payout_wallet"),
   notificationsEnabled: boolean("notifications_enabled")
     .notNull()
     .default(true),

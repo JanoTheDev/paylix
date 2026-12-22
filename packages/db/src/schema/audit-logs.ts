@@ -12,7 +12,7 @@ export const auditLogs = pgTable("audit_logs", {
   resourceId: text("resource_id"),
   details: jsonb("details").$type<Record<string, unknown>>().default({}),
   ipAddress: text("ip_address"),
-  livemode: boolean("livemode").notNull().default(false),
+  livemode: boolean("livemode").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   // The audit-log viewer always filters (organization_id, livemode) and pages

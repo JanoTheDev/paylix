@@ -527,6 +527,7 @@ export async function POST(
         and(
           eq(customers.organizationId, session.organizationId),
           eq(customers.customerId, customerIdentifier),
+          eq(customers.livemode, session.livemode),
         ),
       );
     if (!customer) {
@@ -548,7 +549,7 @@ export async function POST(
           phone: session.buyerPhone ?? null,
         })
         .onConflictDoUpdate({
-          target: [customers.organizationId, customers.customerId],
+          target: [customers.organizationId, customers.customerId, customers.livemode],
           set: { walletAddress: buyer },
         })
         .returning();

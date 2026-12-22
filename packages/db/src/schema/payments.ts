@@ -1,4 +1,5 @@
-import { pgTable, uuid, text, integer, boolean, timestamp, bigint, pgEnum, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, boolean, timestamp, bigint, pgEnum, uniqueIndex, index, jsonb, numeric } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organization } from "./auth";
 import { products } from "./products";
 import { customers } from "./customers";
@@ -16,6 +17,9 @@ export const payments = pgTable(
     fee: integer("fee").notNull().default(0),
     status: paymentStatusEnum("status").notNull().default("pending"),
     txHash: text("tx_hash"),
+    // Position of the event in the transaction. NULL for payments recorded
+    // before this column existed: such a row stands for the whole transaction.
+    logIndex: integer("log_index"),
     chain: text("chain").notNull().default("base"),
     token: text("token").notNull().default("USDC"),
     fromAddress: text("from_address"),
@@ -37,20 +41,24 @@ export const payments = pgTable(
     // snapshot (captured when the buyer is quoted, not when the tx confirms)
     // makes `amount` a real cents figure. NULL for chains whose native unit is
     // already representable in cents.
-    amountSats: bigint("amount_sats", { mode: "bigint" }),
+    amountSats: numeric("amount_sats", { precision: 78, scale: 0, mode: "bigint" }),
     fiatRateCents: integer("fiat_rate_cents"), // cents per 1 whole coin
     fiatRateCapturedAt: timestamp("fiat_rate_captured_at", { withTimezone: true }),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // Serves both the uniqueness guarantee and the indexer's dedup lookup:
-    // every tx_hash predicate in the codebase also constrains `chain`
-    // (packages/indexer/src/handlers.ts:203-204, :1141-1142,
-    // packages/utxo-indexer/src/db-callbacks.ts:395), so this composite is
-    // fully usable and a separate index on tx_hash alone would be pure write
-    // amplification.
-    uniqueIndex("payments_chain_tx_idx").on(table.chain, table.txHash),
+    // One row per payment event: a batched transaction can hold several. Also
+    // serves the dedup lookup by (chain, tx_hash). NULLs never collide here, so
+    // rows without a log index get their own index.
+    uniqueIndex("payments_chain_tx_log_idx").on(
+      table.chain,
+      table.txHash,
+      table.logIndex,
+    ),
+    uniqueIndex("payments_chain_tx_no_log_idx")
+      .on(table.chain, table.txHash)
+      .where(sql`log_index IS NULL`),
     // Every dashboard/API/export listing is org-scoped, newest first.
     index("payments_org_created_idx").on(table.organizationId, table.createdAt),
     // Customer detail page and portal list by customer, newest first.

@@ -5,7 +5,10 @@ import {
   timestamp,
   boolean,
   jsonb,
+  integer,
   index,
+  uniqueIndex,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
@@ -15,6 +18,12 @@ export const user = pgTable("user", {
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
   walletAddress: text("wallet_address"),
+  twoFactorEnabled: boolean("two_factor_enabled").default(false),
+  // Signing in again opens the team this person used last.
+  lastOrganizationId: text("last_organization_id").references(
+    (): AnyPgColumn => organization.id,
+    { onDelete: "set null" },
+  ),
   // Per-merchant defaults applied to NEW products created via the dashboard
   // form. Toggling these in /settings doesn't affect existing products.
   // Stored on the user row (rather than a separate table) because there are
@@ -94,6 +103,26 @@ export const verification = pgTable(
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
+// Shape required by better-auth's twoFactor plugin.
+export const twoFactor = pgTable(
+  "two_factor",
+  {
+    id: text("id").primaryKey(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    verified: boolean("verified").default(true),
+    failedVerificationCount: integer("failed_verification_count").default(0),
+    lockedUntil: timestamp("locked_until"),
+  },
+  (table) => [
+    index("two_factor_secret_idx").on(table.secret),
+    index("two_factor_user_idx").on(table.userId),
+  ],
+);
+
 export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),
   accounts: many(account),
@@ -136,7 +165,7 @@ export const member = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    index("member_org_idx").on(table.organizationId),
+    uniqueIndex("member_org_user_idx").on(table.organizationId, table.userId),
     index("member_user_idx").on(table.userId),
   ],
 );
@@ -152,6 +181,7 @@ export const invitation = pgTable(
     role: text("role"),
     status: text("status").notNull(),
     expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
     inviterId: text("inviter_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),

@@ -49,7 +49,7 @@ export const refundRequests = pgTable(
     refundId: uuid("refund_id").references(() => refunds.id, {
       onDelete: "set null",
     }),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -57,6 +57,7 @@ export const refundRequests = pgTable(
   (table) => [
     index("refund_requests_org_idx").on(table.organizationId),
     index("refund_requests_payment_idx").on(table.paymentId),
+    index("refund_requests_customer_idx").on(table.customerId, table.createdAt),
     // At most one open (pending) request per payment per customer —
     // filtered unique. Additional requests can exist after decline +
     // cool-down.

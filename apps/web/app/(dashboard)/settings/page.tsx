@@ -76,6 +76,30 @@ const NOTIFICATION_LABELS: Record<
     label: "Abandonment recovery",
     description: "Sent to buyers who left their checkout without paying, once their session was idle for over an hour.",
   },
+  renewalReminder: {
+    label: "Renewal reminder",
+    description: "Sent to subscribers a few days before the next charge.",
+  },
+  paymentRequest: {
+    label: "Payment requests",
+    description: "Sent to a customer when you bill them, and again around the due date.",
+  },
+  merchantPayment: {
+    label: "To your team: payment received",
+    description: "Sent to owners and admins after each confirmed payment.",
+  },
+  merchantRenewalFailed: {
+    label: "To your team: renewal failed",
+    description: "Sent to owners and admins when a subscriber's charge does not go through.",
+  },
+  merchantRefundRequested: {
+    label: "To your team: refund requested",
+    description: "Sent to owners and admins when a customer asks for a refund.",
+  },
+  merchantWebhookFailing: {
+    label: "To your team: webhook failing",
+    description: "Sent to owners and admins when one of your endpoints stops answering.",
+  },
 };
 
 interface UserSettings {

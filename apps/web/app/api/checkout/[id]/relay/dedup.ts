@@ -37,14 +37,9 @@ export async function checkExistingSubscription(args: {
       .from(customers)
       .where(
         and(
-          // NOT livemode-scoped on purpose: `customers_org_customer_idx` is
-          // unique on (organization_id, customer_id) with no livemode, so a
-          // customer row is shared across modes. Filtering by mode here
-          // would miss the row that actually exists. The mode separation
-          // API-17 asks for lives on the `subscriptions` query below, which
-          // is where the trial-dedup statuses are.
           eq(customers.organizationId, organizationId),
           eq(customers.customerId, customerIdentifier),
+          eq(customers.livemode, livemode),
         ),
       )
       .limit(1);

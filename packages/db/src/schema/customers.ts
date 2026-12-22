@@ -15,17 +15,17 @@ export const customers = pgTable("customers", {
   taxId: text("tax_id"),
   source: text("source").notNull().default("checkout"),
   metadata: jsonb("metadata").$type<Record<string, string>>().default({}),
-  livemode: boolean("livemode").notNull().default(false),
+  livemode: boolean("livemode").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
 }, (table) => [
-  // NOTE: `livemode` is deliberately NOT part of this key (see DB-10). It is
-  // the ON CONFLICT target at apps/web/app/api/checkout/[id]/route.ts:239 and
-  // apps/web/app/api/checkout/[id]/relay/route.ts:467; widening it without
-  // updating those targets breaks checkout with "no unique or exclusion
-  // constraint matching the ON CONFLICT specification".
-  uniqueIndex("customers_org_customer_idx").on(table.organizationId, table.customerId),
+  // The same external id can exist once in test and once in live mode.
+  uniqueIndex("customers_org_customer_idx").on(
+    table.organizationId,
+    table.customerId,
+    table.livemode,
+  ),
   // Trial anti-abuse dedup runs on every trial checkout and matches on
   // `lower(email)` (apps/web/app/api/checkout/[id]/relay/dedup.ts:61,70), so a
   // plain btree on `email` would never be used.

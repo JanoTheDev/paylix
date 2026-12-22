@@ -88,6 +88,7 @@ export async function dispatchWebhooks(
       console.warn(`[Webhook] Rate limited URL ${wh.url}, queueing ${event} for retry`);
       await db.insert(webhookDeliveries).values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "failed",
@@ -101,6 +102,7 @@ export async function dispatchWebhooks(
     if (urlError) {
       await db.insert(webhookDeliveries).values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "failed",
@@ -113,6 +115,7 @@ export async function dispatchWebhooks(
       .insert(webhookDeliveries)
       .values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "pending",
@@ -214,6 +217,7 @@ export async function dispatchSystemWebhook(
       console.warn(`[Webhook] Rate limited URL ${wh.url}, queueing ${event} for retry`);
       await db.insert(webhookDeliveries).values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "failed",
@@ -227,6 +231,7 @@ export async function dispatchSystemWebhook(
     if (urlError) {
       await db.insert(webhookDeliveries).values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "failed",
@@ -239,6 +244,7 @@ export async function dispatchSystemWebhook(
       .insert(webhookDeliveries)
       .values({
         webhookId: wh.id,
+        livemode: wh.livemode,
         event,
         payload: eventPayload,
         status: "pending",

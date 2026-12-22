@@ -32,7 +32,7 @@ import {
   isUtxoNetwork,
 } from "@/app/_lib/utxo-payments";
 
-type CheckoutStatus = "active" | "viewed" | "abandoned" | "completed" | "expired" | "awaiting_currency";
+type CheckoutStatus = "active" | "viewed" | "relaying" | "abandoned" | "completed" | "expired" | "awaiting_currency";
 
 interface CheckoutSession {
   id: string;

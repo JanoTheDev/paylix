@@ -2,12 +2,14 @@ import {
   pgTable,
   uuid,
   text,
-  bigint,
+  numeric,
   boolean,
   timestamp,
   unique,
   index,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { products } from "./products";
 
 /**
@@ -15,8 +17,8 @@ import { products } from "./products";
  * each for a different (networkKey, tokenSymbol) pair. Merchants manage
  * each entry independently via the product form.
  *
- * `amount` is in the token's native units (bigint, can't use int due to
- * 18-decimal tokens overflowing JS safe integer range). Use
+ * `amount` is in the token's native units. numeric(78,0) holds any uint256;
+ * a bigint column stops at 9.22 tokens for an 18-decimal token. Use
  * apps/web/lib/amounts.ts for conversion to/from human-readable strings.
  */
 export const productPrices = pgTable(
@@ -30,9 +32,9 @@ export const productPrices = pgTable(
     // Kept as text so adding a new network doesn't require a DB migration.
     networkKey: text("network_key").notNull(),
     tokenSymbol: text("token_symbol").notNull(),
-    amount: bigint("amount", { mode: "bigint" }).notNull(),
+    amount: numeric("amount", { precision: 78, scale: 0, mode: "bigint" }).notNull(),
     isActive: boolean("is_active").notNull().default(true),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -48,6 +50,7 @@ export const productPrices = pgTable(
       t.tokenSymbol,
     ),
     index("product_prices_product_idx").on(t.productId),
+    check("product_prices_amount_positive", sql`${t.amount} > 0`),
   ],
 );
 

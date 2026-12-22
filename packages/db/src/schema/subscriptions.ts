@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, boolean, timestamp, pgEnum, integer, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, boolean, timestamp, pgEnum, integer, jsonb, uniqueIndex, index, numeric, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { organization } from "./auth";
 import { products } from "./products";
@@ -33,6 +33,10 @@ export type PendingPermitSignature = {
     signature: `0x${string}`;
     productIdBytes: `0x${string}`;
     customerIdBytes: `0x${string}`;
+    // Part of the signed message. Missing on intents signed before the
+    // contracts had them; those cannot be replayed.
+    maxFeeBps?: string;
+    flow?: number;
   };
   priceSnapshot: {
     networkKey: string;
@@ -52,6 +56,14 @@ export const subscriptions = pgTable(
     contractAddress: text("contract_address").notNull(),
     networkKey: text("network_key").notNull(),
     tokenSymbol: text("token_symbol").notNull(),
+    // What the subscriber signed per period, in base units. NULL until it has
+    // been read from the chain for rows older than this column.
+    amount: numeric("amount", { precision: 78, scale: 0, mode: "bigint" }),
+    // Tax contained in each charge, so renewals invoice it like the first payment.
+    subtotalCents: integer("subtotal_cents"),
+    taxCents: integer("tax_cents").notNull().default(0),
+    taxRateBps: integer("tax_rate_bps"),
+    taxLabel: text("tax_label"),
     status: subscriptionStatusEnum("status").notNull().default("active"),
     currentPeriodStart: timestamp("current_period_start", { withTimezone: true }),
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
@@ -67,6 +79,10 @@ export const subscriptions = pgTable(
     chargeFailureCount: integer("charge_failure_count").notNull().default(0),
     lastChargeError: text("last_charge_error"),
     lastChargeAttemptAt: timestamp("last_charge_attempt_at", { withTimezone: true }),
+    // One keeper owns the charge until this passes; a crash frees it by itself.
+    chargeLeaseUntil: timestamp("charge_lease_until", { withTimezone: true }),
+    // Stored before waiting for the receipt, and checked before sending again.
+    lastChargeTxHash: text("last_charge_tx_hash"),
     pastDueSince: timestamp("past_due_since", { withTimezone: true }),
     pendingPermitSignature: jsonb("pending_permit_signature").$type<PendingPermitSignature>(),
     trialConversionAttempts: integer("trial_conversion_attempts").notNull().default(0),
@@ -82,17 +98,28 @@ export const subscriptions = pgTable(
     couponCyclesRemaining: integer("coupon_cycles_remaining"),
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     cancelScheduledAt: timestamp("cancel_scheduled_at", { withTimezone: true }),
+    // Cancel asked for; the row becomes `cancelled` once the chain confirms it.
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    // Set on a plan or wallet change: the subscription this one takes over from.
+    replacesSubscriptionId: uuid("replaces_subscription_id").references(
+      (): AnyPgColumn => subscriptions.id,
+      { onDelete: "set null" },
+    ),
+    renewalReminderSentAt: timestamp("renewal_reminder_sent_at", { withTimezone: true }),
     isGift: boolean("is_gift").notNull().default(false),
     giftExpiresAt: timestamp("gift_expires_at", { withTimezone: true }),
     quantity: integer("quantity").notNull().default(1),
     trialConvertedEmailSentAt: timestamp("trial_converted_email_sent_at", { withTimezone: true }),
     trialConversionSubmittedAt: timestamp("trial_conversion_submitted_at", { withTimezone: true }),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
   },
   (table) => [
-    uniqueIndex("subscriptions_contract_on_chain_id_idx").on(
+    // Two chains can hold a contract at the same address.
+    uniqueIndex("subscriptions_network_contract_on_chain_id_idx").on(
+      table.networkKey,
       table.contractAddress,
       table.onChainId,
     ),
@@ -111,6 +138,7 @@ export const subscriptions = pgTable(
       table.organizationId,
       table.createdAt,
     ),
+    index("subscriptions_replaces_idx").on(table.replacesSubscriptionId),
     // Customer detail page and the customer portal list by customer.
     index("subscriptions_customer_idx").on(table.customerId),
     // Trial dedup (apps/web/.../relay/dedup.ts) narrows by org + product

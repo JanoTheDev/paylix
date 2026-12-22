@@ -193,7 +193,7 @@ export async function handlePaymentReceived(log: Log, args: {
   }
 
   // Idempotency: skip if we already have a payment for this (chain, tx hash).
-  // The predicate mirrors the payments_chain_tx_idx unique index — checking
+  // The predicate mirrors the payments_chain_tx_no_log_idx unique index — checking
   // txHash alone would skip a legitimate same-hash payment on another chain.
   const [existingPayment] = await db
     .select()
@@ -264,7 +264,8 @@ export async function handlePaymentReceived(log: Log, args: {
       .where(
         and(
           eq(customers.organizationId, session.organizationId),
-          eq(customers.customerId, customerIdentifier)
+          eq(customers.customerId, customerIdentifier),
+          eq(customers.livemode, ctx.livemode),
         )
       );
 
@@ -311,7 +312,7 @@ export async function handlePaymentReceived(log: Log, args: {
     // Create payment record.
     // `chain` MUST be the value the idempotency pre-check above queried with,
     // otherwise a duplicate event slips past the pre-check and then violates
-    // payments_chain_tx_idx — which throws, retains the event, and burns the
+    // payments_chain_tx_no_log_idx — which throws, retains the event, and burns the
     // retry ceiling. The deployment that emitted the log is authoritative for
     // which chain the payment happened on.
     const sessionNetworkKey = ctx.networkKey;
@@ -827,7 +828,8 @@ export async function handleSubscriptionCreated(log: Log, args: {
       .where(
         and(
           eq(customers.organizationId, session.organizationId),
-          eq(customers.customerId, customerIdentifier)
+          eq(customers.customerId, customerIdentifier),
+          eq(customers.livemode, ctx.livemode),
         )
       );
 
@@ -1132,7 +1134,7 @@ export async function handleSubscriptionPaymentReceived(log: Log, args: {
   }
 
   // Idempotency: if we already have a payment for this (chain, txHash), skip.
-  // Predicate mirrors the payments_chain_tx_idx unique index.
+  // Predicate mirrors the payments_chain_tx_no_log_idx unique index.
   const [existingPayment] = await db
     .select()
     .from(payments)

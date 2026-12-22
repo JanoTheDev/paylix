@@ -19,7 +19,7 @@ export const invoiceLineItems = pgTable(
     quantity: integer("quantity").notNull().default(1),
     unitAmountCents: integer("unit_amount_cents").notNull(),
     amountCents: integer("amount_cents").notNull(),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
   },
   (table) => [index("invoice_line_items_invoice_idx").on(table.invoiceId)],
 );

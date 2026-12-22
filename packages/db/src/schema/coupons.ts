@@ -8,7 +8,10 @@ import {
   pgEnum,
   uniqueIndex,
   index,
+  numeric,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organization } from "./auth";
 import { checkoutSessions } from "./checkout-sessions";
 import { subscriptions } from "./subscriptions";
@@ -41,7 +44,7 @@ export const coupons = pgTable(
       .notNull()
       .default(false),
     isActive: boolean("is_active").notNull().default(true),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -63,6 +66,14 @@ export const coupons = pgTable(
     ),
     // Dashboard list: org-scoped, newest first.
     index("coupons_org_created_idx").on(table.organizationId, table.createdAt),
+    check(
+      "coupons_percent_off_range",
+      sql`${table.percentOff} IS NULL OR (${table.percentOff} >= 1 AND ${table.percentOff} <= 100)`,
+    ),
+    check(
+      "coupons_amount_off_positive",
+      sql`${table.amountOffCents} IS NULL OR ${table.amountOffCents} > 0`,
+    ),
   ],
 );
 
@@ -87,8 +98,11 @@ export const couponRedemptions = pgTable(
       onDelete: "set null",
     }),
     discountCents: integer("discount_cents").notNull(),
+    // Exact discount in the token's base units. NULL on rows whose token was
+    // not recorded.
+    discountAmount: numeric("discount_amount", { precision: 78, scale: 0, mode: "bigint" }),
     cycleNumber: integer("cycle_number"),
-    livemode: boolean("livemode").notNull().default(false),
+    livemode: boolean("livemode").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -96,6 +110,9 @@ export const couponRedemptions = pgTable(
   (table) => [
     index("coupon_redemptions_coupon_idx").on(table.couponId),
     index("coupon_redemptions_subscription_idx").on(table.subscriptionId),
+    // One checkout uses a coupon once. Later billing cycles leave
+    // checkout_session_id NULL.
+    uniqueIndex("coupon_redemptions_session_idx").on(table.checkoutSessionId),
   ],
 );
 
