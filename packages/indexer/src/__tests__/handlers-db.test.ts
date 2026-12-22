@@ -264,6 +264,16 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       });
     });
 
+    it("refuses a first charge below the price", async () => {
+      const session = await makeSession(team, { type: "subscription" });
+      const charge = { amount: 1n, fee: 0n, timestamp: at("2026-01-10T12:00:00Z"), logIndex: 2 };
+      expect(await handleEvent(creationFor(session, { charge }))).toMatchObject({
+        done: false,
+        final: true,
+      });
+      expect((await reloadSession(session.id)).status).toBe("viewed");
+    });
+
     it("ends the customer's old one that is past due", async () => {
       const old = await makeSubscription(team, { status: "past_due" });
       const session = await makeSession(team, {
@@ -303,6 +313,22 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect((await reloadSubscription(other.trial.id)).status).toBe("trialing");
       expect(await paymentsOf(team.id)).toHaveLength(1);
       expect(kinds().filter((kind) => kind === "trial-converted")).toHaveLength(1);
+    });
+
+    it("takes the discounted first charge that was signed, and no other", async () => {
+      const { session, trial, subscriber } = await makeTrial();
+      const signed = signedTrial(session, team.wallet);
+      Object.assign(signed.intent, { discountAmount: "4000000", discountCycles: 1 });
+      await db
+        .update(subscriptions)
+        .set({ pendingPermitSignature: signed })
+        .where(eq(subscriptions.id, trial.id));
+      const charge = { fee: 0n, timestamp: at("2026-01-10T12:00:00Z"), logIndex: 2 };
+      const first = (amount: bigint) =>
+        handleEvent(creationFor(session, { subscriber, charge: { ...charge, amount } }));
+      expect(await first(5_000_000n)).toMatchObject({ done: false, final: true });
+      expect(await first(6_000_000n)).toEqual({ done: true });
+      expect(await paymentsOf(team.id)).toMatchObject([{ amount: 600 }]);
     });
 
     it("brings back a trial whose conversion was believed to have failed", async () => {

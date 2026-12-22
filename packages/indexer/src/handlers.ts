@@ -183,6 +183,15 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
       livemode,
     });
     if (wrong) return wrong;
+    const short = firstChargeProblem(charge.amount, args.amount);
+    if (short) {
+      return {
+        done: false as const,
+        reason: short,
+        final: true,
+        organizationId: session.organizationId,
+      };
+    }
 
     const customer = await upsertSessionCustomer(tx, session, args.subscriber, livemode);
     const replaced = await retirePastDue(tx, session.productId, customer.id, livemode);
@@ -300,7 +309,11 @@ async function activateTrial(
       ? "The trial has no signed terms to compare with"
       : signed && trial.subscriberAddress.toLowerCase() !== args.subscriber.toLowerCase()
         ? `Started by ${args.subscriber}, the trial belongs to ${trial.subscriberAddress}`
-        : mismatch(expected, { ...args, networkKey, livemode });
+        : (mismatch(expected, { ...args, networkKey, livemode }) ??
+          firstChargeProblem(
+            charge.amount,
+            args.amount - BigInt(signed?.intent.discountAmount ?? 0),
+          ));
     if (reason) {
       return { done: false as const, reason, final: true, organizationId: trial.organizationId };
     }
@@ -714,6 +727,11 @@ function sessionProblem(
   return reason
     ? { done: false, reason, final: true, organizationId: session.organizationId }
     : null;
+}
+
+/** The agreed price says nothing about what the contract really took. */
+function firstChargeProblem(charged: bigint, due: bigint): string | null {
+  return charged === due ? null : `The first charge was ${charged} base units, ${due} were due`;
 }
 
 /**
