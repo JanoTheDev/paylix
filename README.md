@@ -74,8 +74,9 @@ this repository, but no server can take payments with it.
 
 ## How it stays safe
 
-The buyer signs two messages. One lets the contract take exactly the amount of this
-checkout. The other names the seller, the token, the amount and the order. The
+The buyer signs two messages. One lets the contract take the money: the amount of this
+checkout, or for a subscription enough for a thousand periods. The other names the
+seller, the token, the amount and the order, and the contract takes no more than that. The
 contract checks both before it moves anything, so a stolen relayer key cannot send
 the money elsewhere. Report a hole in private: see [SECURITY.md](SECURITY.md).
 

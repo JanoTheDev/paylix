@@ -12,7 +12,7 @@ export default function Page() {
       />
       <P>
         You create a checkout from your server, or share a link. The buyer connects a wallet and signs. Paylix
-        sends the payment to the network and pays the gas, so the buyer needs only the token itself. When the
+        sends the payment to the network and pays the gas, so with USDC the buyer needs only the token itself. When the
         payment is confirmed, Paylix makes an invoice and calls your server.
       </P>
       <List
