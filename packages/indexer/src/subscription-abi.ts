@@ -9,6 +9,7 @@ import {
 
 /** Everything the billing side calls. A test compares it with the exported ABI. */
 export const SUBSCRIPTION_MANAGER_ABI = parseAbi([
+  "function FLOW_EIP2612() view returns (uint8)",
   "struct PermitParams { address token; address buyer; address merchant; uint256 amount; uint256 interval; bytes32 productId; bytes32 customerId; uint256 permitValue; uint256 maxFeeBps; uint256 deadline; uint8 v; bytes32 r; bytes32 s; }",
   "struct DiscountParams { address token; address buyer; address merchant; uint256 amount; uint256 interval; bytes32 productId; bytes32 customerId; uint256 permitValue; uint256 discountAmount; uint256 discountCycles; uint256 maxFeeBps; uint256 deadline; uint8 v; bytes32 r; bytes32 s; }",
   "function createSubscriptionWithPermit(PermitParams p, bytes intentSignature) returns (uint256)",

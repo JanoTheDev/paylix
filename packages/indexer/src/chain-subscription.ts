@@ -56,6 +56,27 @@ export function findRoute(networkKey: string, manager: string): Route | undefine
 }
 
 const STATUS = ["none", "active", "past_due", "cancelled"] as const;
+/** The first contracts counted without "none": what is 1 there is 2 later. */
+const FIRST_STATUS = ["active", "past_due", "cancelled"] as const;
+
+const firstContracts = new Map<string, boolean>();
+/** Contracts from before the payment flow was signed. Kept, because it never changes. */
+async function isFirstContract(route: Route): Promise<boolean> {
+  const key = `${route.deployment.networkKey} ${route.manager.toLowerCase()}`;
+  let first = firstContracts.get(key);
+  if (first === undefined) {
+    const flow = await orNull(
+      route.client.readContract({
+        address: route.manager,
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "FLOW_EIP2612",
+      }),
+    );
+    first = flow === null;
+    firstContracts.set(key, first);
+  }
+  return first;
+}
 
 export interface ChainSubscription {
   subscriber: `0x${string}`;
@@ -79,13 +100,16 @@ export async function readChainSubscription(
 }
 
 export async function readSubscription(route: Route, id: bigint): Promise<ChainSubscription> {
-  const [subscriber, merchant, token, amount, interval, next, , , , status] =
-    await route.client.readContract({
-      address: route.manager,
-      abi: SUBSCRIPTION_MANAGER_ABI,
-      functionName: "subscriptions",
-      args: [id],
-    });
+  const [first, [subscriber, merchant, token, amount, interval, next, , , , status]] =
+    await Promise.all([
+      isFirstContract(route),
+      route.client.readContract({
+        address: route.manager,
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "subscriptions",
+        args: [id],
+      }),
+    ]);
   return {
     subscriber,
     merchant,
@@ -93,29 +117,33 @@ export async function readSubscription(route: Route, id: bigint): Promise<ChainS
     amount,
     interval,
     nextChargeDate: new Date(Number(next) * 1000),
-    status: STATUS[status] ?? "none",
+    status:
+      BigInt(subscriber) === 0n ? "none" : ((first ? FIRST_STATUS : STATUS)[status] ?? "none"),
   };
 }
 
 /** Who may do what on this contract. */
 export async function readRoles(route: Route) {
-  const ask = <T>(read: Promise<T>) =>
-    read.catch((err) => {
-      // Not there on version 1. A dead RPC must not look like that.
-      if (isContractAnswer(err)) return null;
-      throw err;
-    });
   const at = { address: route.manager, abi: VERSION_2_ABI } as const;
-  const [relayer, keeper, version] = await Promise.all([
+  const [relayer, keeper, version, first] = await Promise.all([
     route.client.readContract({
       address: route.manager,
       abi: SUBSCRIPTION_MANAGER_ABI,
       functionName: "relayer",
     }),
-    ask(route.client.readContract({ ...at, functionName: "keeper" })),
-    ask(route.client.readContract({ ...at, functionName: "version" })),
+    orNull(route.client.readContract({ ...at, functionName: "keeper" })),
+    orNull(route.client.readContract({ ...at, functionName: "version" })),
+    isFirstContract(route),
   ]);
-  return { relayer, keeper, version: version ?? "1" };
+  return { relayer, keeper, version: version ?? (first ? "0" : "1") };
+}
+
+/** Null when the contract does not have the function. A dead RPC must not look like that. */
+function orNull<T>(read: Promise<T>): Promise<T | null> {
+  return read.catch((err) => {
+    if (isContractAnswer(err)) return null;
+    throw err;
+  });
 }
 
 function isContractAnswer(err: unknown): boolean {
@@ -202,13 +230,16 @@ export async function whyCannotPay(
     functionName: "getSubscriptionBackups",
   });
   for (const backup of backups) {
-    const max = await route.client.readContract({
-      address: route.manager,
-      abi: SUBSCRIPTION_MANAGER_ABI,
-      functionName: "backupPayerMaxAmount",
-      args: [id, backup],
-    });
-    if (max >= amount && !(await whyNot(route, sub.token, backup, route.manager, amount))) {
+    // The first contracts know no limit.
+    const max = await orNull(
+      route.client.readContract({
+        address: route.manager,
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "backupPayerMaxAmount",
+        args: [id, backup],
+      }),
+    );
+    if ((max === null || max >= amount) && !(await whyNot(route, sub.token, backup, route.manager, amount))) {
       return null;
     }
   }

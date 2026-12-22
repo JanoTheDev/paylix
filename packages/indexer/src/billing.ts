@@ -15,6 +15,8 @@ export interface Access {
   /** Null when this server does not hold the contract's relayer key. */
   relayer: PrivateKeyAccount | null;
   version: string;
+  /** Never leaves past due, and can lag whole periods behind and then charge twice in a row. */
+  isOld: boolean;
 }
 
 const ACCESS_TTL_MS = 10 * 60 * 1000;
@@ -26,7 +28,7 @@ export function getKeeperProblems(): Record<string, string> {
   return Object.fromEntries(problems);
 }
 
-function report(key: string, problem: string | null) {
+export function report(key: string, problem: string | null) {
   if (problem === null) {
     if (problems.delete(key)) console.log(`[Keeper] ${key}: running again`);
   } else if (problems.get(key) !== problem) {
@@ -57,6 +59,7 @@ export async function getAccess(route: Route): Promise<Access | null> {
     charger: same(roles.relayer, keeper.address) || same(roles.keeper, keeper.address) ? keeper : null,
     relayer: same(roles.relayer, relayer.address) ? relayer : null,
     version: roles.version,
+    isOld: Number(roles.version) < 2,
   };
 
   if (!access.charger) {

@@ -10,6 +10,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import {
   createTestClient,
@@ -61,7 +63,43 @@ type LabChain = TestClient<"anvil", Transport, Chain, Account> &
   PublicActions<Transport, Chain, Account> &
   WalletActions<Chain, Account>;
 
+/**
+ * The RPC address the billing code uses. A gateway can pass a transaction on
+ * and still answer with an error of its own: `lies` makes it do so.
+ */
+async function startGateway() {
+  const gateway = { url: "", lies: false, stop: () => {} };
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    const answer = await fetch(rpcUrl as string, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    const text = await answer.text();
+    res.setHeader("content-type", "application/json");
+    res.end(
+      gateway.lies && body.includes("eth_sendRawTransaction")
+        ? JSON.stringify({
+            jsonrpc: "2.0",
+            id: JSON.parse(body).id,
+            error: { code: -32603, message: "upstream request timeout" },
+          })
+        : text,
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  gateway.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  gateway.stop = () => {
+    server.closeAllConnections();
+    server.close();
+  };
+  return gateway;
+}
+
 export async function startLab() {
+  const gateway = await startGateway();
   const deployer = mnemonicToAccount("test test test test test test test test test test test junk");
   const chain: LabChain = createTestClient({
     account: deployer,
@@ -110,6 +148,8 @@ export async function startLab() {
     chain.readContract({ address: usdcAddress, abi: usdc.abi, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
 
   const isV2 = manager.abi.some((item) => item.type === "function" && item.name === "setKeeper");
+  /** From before the payment flow was signed: counts its status from zero, cannot take our trials. */
+  const isFirst = !manager.abi.some((item) => item.type === "function" && item.name === "FLOW_EIP2612");
   const relayerKey = generatePrivateKey();
   // Version 1 knows only one key.
   const keeperKey = isV2 ? generatePrivateKey() : relayerKey;
@@ -126,7 +166,7 @@ export async function startLab() {
     KEEPER_PRIVATE_KEY: keeperKey,
     RELAYER_PRIVATE_KEY: relayerKey,
     KEEPER_RECEIPT_TIMEOUT_MS: "1500",
-    BASE_SEPOLIA_RPC_URL: rpcUrl,
+    BASE_SEPOLIA_RPC_URL: gateway.url,
     BASE_SEPOLIA_PAYMENT_VAULT: platform,
     BASE_SEPOLIA_SUBSCRIPTION_MANAGER: managerAddress,
     NEXT_PUBLIC_MOCK_USDC_ADDRESS: usdcAddress,
@@ -231,7 +271,7 @@ export async function startLab() {
   const onChain = async (id: string | bigint) => {
     const sub = (await read<unknown[]>("subscriptions", [BigInt(id)])) as [Hex, Hex, Hex, bigint, bigint, bigint, Hex, Hex, bigint, number, bigint];
     return {
-      status: ["none", "active", "past_due", "cancelled"][sub[9]],
+      status: ["none", "active", "past_due", "cancelled"][sub[9] + (isFirst ? 1 : 0)],
       next: new Date(Number(sub[5]) * 1000),
       charged: Number(sub[10] / PRICE),
       total: sub[10],
@@ -376,6 +416,8 @@ export async function startLab() {
     schema,
     eq,
     isV2,
+    isFirst,
+    gateway,
     managerAddress,
     usdcAddress,
     relayer,
@@ -400,6 +442,7 @@ export async function startLab() {
     randomHash: () => toHex(crypto.getRandomValues(new Uint8Array(32))),
     async stop() {
       vi.useRealTimers();
+      gateway.stop();
       await database.drop();
     },
   };

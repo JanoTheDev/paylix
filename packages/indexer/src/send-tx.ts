@@ -4,7 +4,6 @@ import {
   http,
   keccak256,
   BaseError,
-  HttpRequestError,
   RpcRequestError,
   TransactionNotFoundError,
   TransactionReceiptNotFoundError,
@@ -21,8 +20,14 @@ export const RECEIPT_TIMEOUT_MS = parsePositiveIntEnv("KEEPER_RECEIPT_TIMEOUT_MS
 /** The node refused the transaction: it is certain that it will not land. */
 export class NotSentError extends Error {}
 
-/** Thrown inside the queue, so that it counts the nonce as unused. */
+/** Both are thrown inside the queue, so that it counts the nonce as unused. */
 class CalledOffError extends Error {}
+/** Nobody can tell whether it went out. The node's own count decides about the nonce. */
+class UnclearError extends Error {
+  constructor(readonly hash: `0x${string}`) {
+    super();
+  }
+}
 
 /**
  * Signs, reports the hash, then broadcasts. `store` runs before anybody else
@@ -48,31 +53,35 @@ export async function sendTx(input: {
   // "nonce taken" and we would sign another transaction.
   const once = createPublicClient({ chain, transport: http(rpcUrl, { retryCount: 0 }) });
 
+  const isSameCall = replace?.input.toLowerCase() === data.toLowerCase();
+
   const send = async (nonce: number) => {
     // The stuck transaction may count in an estimate, which then says "not due".
     const prepared = await wallet.prepareTransactionRequest({
       to: route.manager,
       data,
       nonce,
-      gas: replace?.gas,
+      gas: isSameCall ? replace?.gas : undefined,
     });
-    const request = replace
-      ? { ...prepared, ...higherFees(prepared, replace) }
-      : { ...prepared, gas: (prepared.gas * 5n) / 4n };
+    // Only an upper bound: it must not get stuck when the base fee rises.
+    if (prepared.maxFeePerGas !== undefined) prepared.maxFeePerGas *= 2n;
+    const request = {
+      ...prepared,
+      ...(isSameCall ? {} : { gas: (prepared.gas * 5n) / 4n }),
+      ...(replace ? higherFees(prepared, replace) : {}),
+    };
     const raw = await wallet.signTransaction(request as never);
     const hash = keccak256(raw);
     if (!(await store(hash))) throw new CalledOffError();
     try {
       await once.sendRawTransaction({ serializedTransaction: raw });
     } catch (err) {
-      const answer = nodeRefusal(err);
-      if (answer === null) {
-        console.warn(`[Tx] Unclear answer while sending ${hash}, waiting for its receipt`);
-      } else if (!replace && /nonce too low|replacement transaction underpriced/i.test(answer)) {
-        throw new NonceTakenError(answer);
-      } else if (!/already known|known transaction|already imported/i.test(answer)) {
-        throw new NotSentError(answer);
+      const answer = nodeAnswer(err);
+      if (NONCE_TAKEN.test(answer)) {
+        throw replace ? new NotSentError(answer) : new NonceTakenError(answer);
       }
+      if (REFUSED.test(answer)) throw new NotSentError(answer);
+      if (!ALREADY_THERE.test(answer)) throw new UnclearError(hash);
     }
     return hash;
   };
@@ -88,6 +97,10 @@ export async function sendTx(input: {
     );
   } catch (err) {
     if (err instanceof CalledOffError) return null;
+    if (err instanceof UnclearError) {
+      console.warn(`[Tx] Unclear answer while sending ${err.hash}, waiting for its receipt`);
+      return err.hash;
+    }
     if (err instanceof NonceTakenError) throw new NotSentError((err as Error).message);
     throw err;
   }
@@ -112,14 +125,16 @@ function higherFees(now: Fees, stuck: Fees): Fees {
   };
 }
 
-/** What the node said when it turned the transaction down; null when that is not certain. */
-function nodeRefusal(err: unknown): string | null {
-  if (!(err instanceof BaseError)) return null;
-  const answer = err.walk((e) => e instanceof RpcRequestError);
-  if (answer instanceof RpcRequestError) return answer.details;
-  const status = err.walk((e) => e instanceof HttpRequestError) as HttpRequestError | null;
-  if (status?.status && status.status >= 400 && status.status < 500) return `HTTP ${status.status}`;
-  return null;
+// Only these are certain. A gateway can pass a transaction on and still answer
+// with an error of its own. The web app's relayer reads answers the same way.
+const REFUSED =
+  /insufficient funds|intrinsic gas|underpriced|gas limit|less than block base fee|fee cap|invalid sender|invalid chain/i;
+const NONCE_TAKEN = /nonce (is )?too low|replacement transaction underpriced|nonce has already been used/i;
+const ALREADY_THERE = /already known|already imported|known transaction/i;
+
+function nodeAnswer(err: unknown): string {
+  const answer = err instanceof BaseError ? err.walk((e) => e instanceof RpcRequestError) : null;
+  return answer instanceof RpcRequestError ? answer.details : "";
 }
 
 export type SentTx =
@@ -127,6 +142,12 @@ export type SentTx =
   | { state: "pending"; tx: Transaction }
   /** The node has never heard of it, or forgot it. */
   | { state: "unknown" };
+
+/** The transaction to replace: still waiting, and sent by this wallet, so the nonce is its own. */
+export function stuckTx(sent: SentTx | null, account: PrivateKeyAccount): Transaction | undefined {
+  if (sent?.state !== "pending") return undefined;
+  return sent.tx.from.toLowerCase() === account.address.toLowerCase() ? sent.tx : undefined;
+}
 
 /** Throws when the RPC fails, so "unknown" really is the node's answer. */
 export async function lookUpTx(route: Route, hash: `0x${string}`): Promise<SentTx> {
