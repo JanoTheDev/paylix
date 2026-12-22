@@ -256,10 +256,10 @@ export function parseRelayBody(
   // Permit2 AllowanceTransfer (subscriptions)
   let permit2AllowanceVal: Permit2AllowanceInput | null = null;
   if (hasPermit2Allowance) {
-    if (typeof permit2AllowanceSignature !== "string" || !/^0x[0-9a-fA-F]+$/.test(permit2AllowanceSignature)) {
+    if (typeof permit2AllowanceSignature !== "string" || !HEX_SIG65_RE.test(permit2AllowanceSignature)) {
       return {
         ok: false,
-        error: { code: "invalid_body", message: "permit2AllowanceSignature must be a 0x-prefixed hex string" },
+        error: { code: "invalid_body", message: "permit2AllowanceSignature must be a 0x-prefixed 65-byte hex string" },
       };
     }
     if (!permit2Allowance || typeof permit2Allowance !== "object") {
@@ -318,12 +318,12 @@ export function parseRelayBody(
     if (permit2NonceBig < BigInt(0)) {
       return { ok: false, error: { code: "invalid_body", message: "permit2Nonce must be non-negative" } };
     }
-    if (typeof permit2Signature !== "string" || !/^0x[0-9a-fA-F]+$/.test(permit2Signature)) {
+    if (typeof permit2Signature !== "string" || !HEX_SIG65_RE.test(permit2Signature)) {
       return {
         ok: false,
         error: {
           code: "invalid_body",
-          message: "permit2Signature must be a 0x-prefixed hex string",
+          message: "permit2Signature must be a 0x-prefixed 65-byte hex string",
         },
       };
     }

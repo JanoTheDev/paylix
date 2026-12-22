@@ -34,6 +34,7 @@ export async function startNode() {
     down: false,
     version: "2",
     fee: 50n,
+    gas: 200_000,
     balance: 10n ** 24n,
     allowance: 0n,
     /** Set to refuse the trial run of a payment with this reason. */
@@ -59,6 +60,7 @@ export async function startNode() {
         down: false,
         version: "2",
         fee: 50n,
+        gas: 200_000,
         balance: 10n ** 24n,
         allowance: 0n,
         refuse: null,
@@ -116,7 +118,7 @@ export async function startNode() {
       case "eth_estimateGas":
         return node.refuse
           ? refusal(`execution reverted: ${node.refuse}`)
-          : { result: "0x30d40" };
+          : { result: `0x${node.gas.toString(16)}` };
       case "eth_getTransactionCount":
         return { result: `0x${(second === "pending" ? pending() : node.mined).toString(16)}` };
       case "eth_maxPriorityFeePerGas":

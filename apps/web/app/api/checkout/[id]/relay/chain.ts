@@ -170,6 +170,13 @@ export const permitCall = (terms: Terms, input: ValidatedRelayInput): Hex =>
     ],
   });
 
+/**
+ * The operator pays for the gas, and a wallet with code of its own runs it when
+ * the token checks the approval. Arbitrum counts the cost of its data as gas.
+ */
+const maxGas = (chainId: number) =>
+  chainId === 42161 || chainId === 421614 ? 50_000_000n : 2_000_000n;
+
 /** Runs the payment without sending it. Answers the gas it needs. */
 export function checkPaymentOnChain(
   terms: Terms,
@@ -211,7 +218,11 @@ export function checkPaymentOnChain(
         409,
       );
     }
-    if ("value" in gas) return gas.value;
+    if ("value" in gas) {
+      if (gas.value <= maxGas(deployment.chainId)) return gas.value;
+      console.error(`[relay] refused a payment that needs ${gas.value} gas`);
+      throw explainRevert("");
+    }
 
     const reason = await refusalOf(client, account, terms, data, gas.error);
     console.error("[relay] refused by the contract:", reason ?? safeMessage(gas.error));

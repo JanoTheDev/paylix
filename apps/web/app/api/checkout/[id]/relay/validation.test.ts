@@ -175,6 +175,16 @@ describe("parseRelayBody — Permit2 AllowanceTransfer (subscription)", () => {
     }
   });
 
+  // The operator pays for every byte.
+  it("rejects a signature that is longer than one", () => {
+    const long = "0x" + "5".repeat(100_000);
+    expect(parseRelayBody({ ...base, permit2AllowanceSignature: long }).ok).toBe(false);
+    const { permit2Allowance: _, permit2AllowanceSignature: __, ...rest } = base;
+    expect(parseRelayBody({ ...rest, permit2Nonce: "1", permit2Signature: long }).ok).toBe(false);
+    const good = { ...rest, permit2Nonce: "1", permit2Signature: base.permit2AllowanceSignature };
+    expect(parseRelayBody(good).ok).toBe(true);
+  });
+
   it("rejects when expiration is negative", () => {
     const bad = { ...base, permit2Allowance: { ...base.permit2Allowance, expiration: -1 } };
     const result = parseRelayBody(bad);
@@ -182,7 +192,7 @@ describe("parseRelayBody — Permit2 AllowanceTransfer (subscription)", () => {
   });
 
   it("rejects mixing with SignatureTransfer", () => {
-    const result = parseRelayBody({ ...base, permit2Nonce: "1", permit2Signature: "0x00" });
+    const result = parseRelayBody({ ...base, permit2Nonce: "1", permit2Signature: `0x${"4".repeat(130)}` });
     expect(result.ok).toBe(false);
   });
 });

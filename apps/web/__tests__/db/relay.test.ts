@@ -403,6 +403,15 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       }
     });
 
+    it("does not pay for a transaction of any size", async () => {
+      node.gas = 2_000_001;
+      const session = await makeSession();
+      expect((await pay(session)).code).toBe("relay_failed");
+      expect(node.attempts).toBe(0);
+      node.gas = 2_000_000;
+      expect((await pay(session)).status).toBe(200);
+    });
+
     it("refuses checkouts that cannot be paid", async () => {
       const cases: [string, Parameters<typeof makeSession>[0]][] = [
         ["session_expired", { expiresAt: new Date(Date.now() - 1000) }],
