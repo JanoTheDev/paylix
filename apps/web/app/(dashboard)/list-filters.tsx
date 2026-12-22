@@ -1,35 +1,40 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useId, useTransition } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { type MouseEvent, type ReactNode, useId, useState } from "react";
+import { LIST_RESETS, setTo, useListChange } from "@/components/paykit/use-list-change";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-/** A list starts at its newest rows again when a filter changes. */
-export const LIST_RESETS = ["starting_after"] as const;
+export { LIST_RESETS };
 
 function useFilter(name: string) {
-  const router = useRouter();
-  const pathname = usePathname();
   const params = useSearchParams();
-  const [pending, startTransition] = useTransition();
+  const { pending, change } = useListChange();
+  const value = params.get(name) ?? "";
+  // Shown until the address follows.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setPicked(null);
+  }
   return {
-    value: params.get(name) ?? "",
+    value: picked ?? value,
     pending,
-    set(value: string) {
-      const next = new URLSearchParams(params);
-      for (const reset of LIST_RESETS) next.delete(reset);
-      if (value) next.set(name, value);
-      else next.delete(name);
-      startTransition(() =>
-        router.replace(next.size > 0 ? `${pathname}?${next}` : pathname, { scroll: false }),
-      );
+    set(next: string) {
+      setPicked(next);
+      change(setTo(name, next));
     },
   };
 }
+
+/** A plain click. Others open the link in a new tab, as every link does. */
+const isPlain = (e: MouseEvent) =>
+  e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
 
 export function FilterSelect({
   name,
@@ -105,13 +110,25 @@ export function FilterDays() {
 export function FilterBar({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
+  const { change } = useListChange();
   const filtered = [...params.keys()].some((name) => !LIST_RESETS.includes(name as never));
   return (
     <div className="flex flex-wrap items-end gap-3">
       {children}
       {filtered && (
         <Button variant="ghost" size="sm" asChild>
-          <Link href={pathname}>Clear filters</Link>
+          <Link
+            href={pathname}
+            onClick={(e) => {
+              if (!isPlain(e)) return;
+              e.preventDefault();
+              change((all) => {
+                for (const name of [...all.keys()]) all.delete(name);
+              }, "push");
+            }}
+          >
+            Clear filters
+          </Link>
         </Button>
       )}
     </div>
@@ -132,9 +149,10 @@ export function FilterChips({
 }) {
   const pathname = usePathname();
   const params = useSearchParams();
+  const { pending, change } = useListChange();
   const current = params.get(name) ?? "";
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center gap-1.5">
+    <nav aria-label={label} aria-busy={pending} className="flex flex-wrap items-center gap-1.5">
       {options.map((option) => {
         const active = current === option.value;
         const next = new URLSearchParams(params);
@@ -146,6 +164,11 @@ export function FilterChips({
             key={option.value}
             href={next.size > 0 ? `${pathname}?${next}` : pathname}
             scroll={false}
+            onClick={(e) => {
+              if (!isPlain(e)) return;
+              e.preventDefault();
+              change(setTo(name, option.value), "push");
+            }}
             aria-current={active ? "true" : undefined}
             className={cn(
               "flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
