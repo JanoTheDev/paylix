@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/error-message";
 import { useState } from "react";
 
 interface ConfirmDialogProps {
@@ -19,6 +20,7 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: "default" | "destructive";
+  /** Throw when it fails: the dialog then stays open and shows the message. */
   onConfirm: () => Promise<void> | void;
 }
 
@@ -33,30 +35,42 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  function close() {
+    // Closing while the request runs would hide whether it worked.
+    if (busy) return;
+    setError("");
+    onOpenChange(false);
+  }
 
   async function handleConfirm() {
     setBusy(true);
+    setError("");
     try {
       await onConfirm();
       onOpenChange(false);
+    } catch (err) {
+      setError(errorMessage(err, "That did not work. Please try again."));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="border-border bg-surface-1 sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <DialogFooter>
-          <Button
-            variant="ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={busy}
-          >
+          <Button variant="ghost" onClick={close} disabled={busy}>
             {cancelLabel}
           </Button>
           <Button
