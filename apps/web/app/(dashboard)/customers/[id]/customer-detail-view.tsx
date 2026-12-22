@@ -50,6 +50,7 @@ type SubscriptionRow = {
   productName: string;
   pausedBy: string | null;
   cancelAtPeriodEnd: boolean;
+  cancelScheduledBy: string | null;
 };
 
 const paymentColumns: ColumnDef<PaymentRow, unknown>[] = [
@@ -106,6 +107,7 @@ const subscriptionColumns = (canManage: boolean): ColumnDef<SubscriptionRow, unk
           isGift={row.isGift}
           nextChargeDate={row.nextChargeDate}
           cancelAtPeriodEnd={row.cancelAtPeriodEnd}
+          cancelScheduledBy={row.cancelScheduledBy}
           canManage={canManage}
         />
       );

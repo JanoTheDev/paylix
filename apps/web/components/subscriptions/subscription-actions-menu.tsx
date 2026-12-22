@@ -29,6 +29,8 @@ interface Props {
   isGift?: boolean;
   nextChargeDate: Date | null;
   cancelAtPeriodEnd: boolean;
+  /** Only who scheduled the end can take it back. */
+  cancelScheduledBy: string | null;
   /** Owners and admins may give a free period and move a charge. */
   canManage: boolean;
 }
@@ -41,6 +43,7 @@ export function SubscriptionActionsMenu({
   isGift,
   nextChargeDate,
   cancelAtPeriodEnd,
+  cancelScheduledBy,
   canManage,
 }: Props) {
   const router = useRouter();
@@ -118,10 +121,11 @@ export function SubscriptionActionsMenu({
     ...(cancelAtPeriodEnd
       ? [
           {
-            label: "Keep after this period",
+            label:
+              cancelScheduledBy === "merchant" ? "Keep after this period" : "Ended by the customer",
             icon: <Undo2 className="h-3.5 w-3.5" />,
             onSelect: () => void change("resume-schedule", "The subscription goes on"),
-            disabled: busy,
+            disabled: busy || cancelScheduledBy !== "merchant",
           },
         ]
       : goesOn && status === "active"

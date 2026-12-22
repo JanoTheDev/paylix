@@ -63,6 +63,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
           productName: products.name,
           pausedBy: subscriptions.pausedBy,
           cancelAtPeriodEnd: subscriptions.cancelAtPeriodEnd,
+          cancelScheduledBy: subscriptions.cancelScheduledBy,
         })
         .from(subscriptions)
         .innerJoin(products, eq(subscriptions.productId, products.id))
