@@ -1,4 +1,4 @@
-import { maxUint256, recoverTypedDataAddress } from "viem";
+import { type Hex, maxUint256, recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 import { PERMIT2_ADDRESS, TRIAL_RETRY_SECONDS } from "@/lib/typed-data";
@@ -88,9 +88,14 @@ const READS: WalletReads = {
   permit2Nonce: 0,
 };
 
+type TypedData = Parameters<typeof recoverTypedDataAddress>[0];
+type Request = Omit<TypedData, "message" | "signature"> & {
+  message: Record<string, unknown> & { permitted: { amount: bigint } };
+};
+type Body = Record<string, unknown> & { intentSignature: Hex; daiPermit: { nonce: string } };
+
 async function signed(order: PayableCheckout, reads: Partial<WalletReads> = {}, firstCharge: Date | null = null) {
-  // biome-ignore lint/suspicious/noExplicitAny: any of the messages, read field by field
-  const requests: any[] = [];
+  const requests: Request[] = [];
   const body = await signCheckout({
     checkout: order,
     buyer: account.address,
@@ -98,12 +103,11 @@ async function signed(order: PayableCheckout, reads: Partial<WalletReads> = {}, 
     firstCharge,
     now: NOW,
     sign: (request) => {
-      requests.push(request);
+      requests.push(request as unknown as Request);
       return account.signTypedData(request as Parameters<typeof account.signTypedData>[0]);
     },
   });
-  // biome-ignore lint/suspicious/noExplicitAny: see above
-  return { body: body as any, approval: requests[0], intent: requests[1], requests };
+  return { body: body as Body, approval: requests[0], intent: requests[1], requests };
 }
 
 describe("signCheckout", () => {
@@ -114,7 +118,7 @@ describe("signCheckout", () => {
     expect(intent.message).toMatchObject({ amount: 10_000_000n, maxFeeBps: 50n, flow: 1 });
     expect(body).toMatchObject({ permitValue: "10000000", networkKey: "base", acceptPaid: true });
     expect(body.v === 27 || body.v === 28).toBe(true);
-    expect(await recoverTypedDataAddress({ ...intent, signature: body.intentSignature })).toBe(
+    expect(await recoverTypedDataAddress({ ...intent, signature: body.intentSignature } as TypedData)).toBe(
       account.address,
     );
   });
@@ -244,8 +248,7 @@ describe("readWallet", () => {
     }),
   });
   const read = (order: PayableCheckout, answers: Record<string, unknown>) =>
-    // biome-ignore lint/suspicious/noExplicitAny: only readContract is used
-    readWallet(reader(answers) as any, order, account.address, NOW);
+    readWallet(reader(answers) as unknown as Parameters<typeof readWallet>[0], order, account.address, NOW);
 
   it("does not ask a coin without a permit for its counter", async () => {
     const reads = await read(checkout({ scheme: "permit2" }), { balanceOf: 7n, allowance: 0n });
