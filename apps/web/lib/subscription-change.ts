@@ -37,6 +37,8 @@ const RENEWAL_GUARD_MS = 10 * 60 * 1000;
 /** After its signature has ended, a payment that was sent can still be in a block. */
 const SIGNATURE_MARGIN_MS = 60 * 1000;
 
+type Reader = Pick<typeof db, "select">;
+
 export interface PlannedChange {
   old: Subscription;
   /** When the new subscription is charged first; null for right away. */
@@ -305,8 +307,7 @@ export async function holdOldCharge(
   change: PlannedChange,
   signedUntil: bigint,
 ): Promise<Date | null> {
-  // For as long as the payment can land. `releaseRelay` ends it when it cannot any more.
-  const until = new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS);
+  const until = heldUntil(signedUntil);
   const held = await db
     .update(subscriptions)
     .set({ chargeLeaseUntil: until })
@@ -323,6 +324,79 @@ export async function holdOldCharge(
     )
     .returning({ id: subscriptions.id });
   return held.length > 0 ? until : null;
+}
+
+/** For as long as the payment can land. `releaseRelay` ends it when it cannot any more. */
+const heldUntil = (signedUntil: bigint) =>
+  new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS);
+
+/**
+ * Whether the hold of `holdOldCharge` still stands: a normal purchase takes it
+ * over. Locks the row, so that such a purchase sees this change once it is stored.
+ */
+export async function stillHeld(tx: Tx, oldId: string, signedUntil: bigint): Promise<boolean> {
+  const [row] = await tx
+    .select({ until: subscriptions.chargeLeaseUntil })
+    .from(subscriptions)
+    .where(eq(subscriptions.id, oldId))
+    .for("update");
+  return row?.until?.getTime() === heldUntil(signedUntil).getTime();
+}
+
+/** The unpaid subscriptions that end once this buyer has paid for the plan again. */
+function unpaidOf(reader: Reader, session: CheckoutSession, wallet: string) {
+  const isPublic = isPublicCheckout(session);
+  const theirs = reader
+    .select({ id: customers.id })
+    .from(customers)
+    .where(
+      and(
+        eq(customers.organizationId, session.organizationId),
+        eq(customers.livemode, session.livemode),
+        eq(customers.customerId, session.customerId ?? `anon_${wallet}`),
+        isPublic ? sql`lower(${customers.walletAddress}) = lower(${wallet})` : undefined,
+      ),
+    );
+  return and(
+    eq(subscriptions.organizationId, session.organizationId),
+    eq(subscriptions.livemode, session.livemode),
+    eq(subscriptions.productId, session.productId),
+    inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
+    isNull(subscriptions.cancelRequestedAt),
+    or(
+      inArray(subscriptions.customerId, theirs),
+      isPublic ? sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})` : undefined,
+    ),
+  );
+}
+
+/** The checkouts with a change on its way of what this one replaces or ends. */
+export async function findChangesBeingPaid(
+  reader: Reader,
+  session: CheckoutSession,
+  wallet: string,
+): Promise<string[]> {
+  const old = session.replacesSubscriptionId
+    ? eq(checkoutSessions.replacesSubscriptionId, session.replacesSubscriptionId)
+    : inArray(
+        checkoutSessions.replacesSubscriptionId,
+        reader
+          .select({ id: subscriptions.id })
+          .from(subscriptions)
+          .where(unpaidOf(reader, session, wallet)),
+      );
+  const rows = await reader
+    .select({ id: checkoutSessions.id })
+    .from(checkoutSessions)
+    .where(
+      and(
+        eq(checkoutSessions.organizationId, session.organizationId),
+        eq(checkoutSessions.livemode, session.livemode),
+        eq(checkoutSessions.status, "relaying"),
+        old,
+      ),
+    );
+  return rows.map(({ id }) => id);
 }
 
 /**
@@ -342,27 +416,7 @@ export async function holdUnpaid(
   wallet: string,
   signedUntil: bigint,
 ): Promise<boolean> {
-  const isPublic = isPublicCheckout(session);
-  const sameWallet = sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})`;
-  const theirs = tx
-    .select({ id: customers.id })
-    .from(customers)
-    .where(
-      and(
-        eq(customers.organizationId, session.organizationId),
-        eq(customers.livemode, session.livemode),
-        eq(customers.customerId, session.customerId ?? `anon_${wallet}`),
-        isPublic ? sql`lower(${customers.walletAddress}) = lower(${wallet})` : undefined,
-      ),
-    );
-  const unpaid = and(
-    eq(subscriptions.organizationId, session.organizationId),
-    eq(subscriptions.livemode, session.livemode),
-    eq(subscriptions.productId, session.productId),
-    inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
-    isNull(subscriptions.cancelRequestedAt),
-    or(inArray(subscriptions.customerId, theirs), isPublic ? sameWallet : undefined),
-  );
+  const unpaid = unpaidOf(tx, session, wallet);
   const nothingSent = and(
     isNull(subscriptions.lastChargeTxHash),
     or(isNotNull(subscriptions.onChainId), isNull(subscriptions.trialConversionSubmittedAt)),
@@ -370,7 +424,8 @@ export async function holdUnpaid(
   // First the hold, then the look: what was sent before it is seen after it.
   await tx
     .update(subscriptions)
-    .set({ chargeLeaseUntil: new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS) })
+    // Never the same moment as the hold of a change, which is in whole seconds.
+    .set({ chargeLeaseUntil: new Date(heldUntil(signedUntil).getTime() + 1) })
     .where(and(unpaid, nothingSent));
   const sent = await tx
     .select({ id: subscriptions.id })

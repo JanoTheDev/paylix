@@ -1,13 +1,18 @@
 import { and, eq, inArray, isNull, ne, not, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { isPublicCheckout } from "@paylix/db/public-checkout";
-import { checkoutSessions, customers, subscriptions } from "@paylix/db/schema";
+import {
+  type CheckoutSession,
+  checkoutSessions,
+  customers,
+  subscriptions,
+} from "@paylix/db/schema";
 import { decodeFunctionData, type Hex, parseTransaction } from "viem";
 import { SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { orgScope } from "@/lib/org-scope";
 import { settleRelay } from "@/lib/relayer";
-import { startedByAnybody } from "@/lib/subscription-change";
+import { findChangesBeingPaid, startedByAnybody } from "@/lib/subscription-change";
 
 interface PlanBuyer {
   organizationId: string;
@@ -68,26 +73,15 @@ async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]
  * network, so never call it inside a transaction.
  */
 export async function settleEarlierPayments(
-  buyer: PlanBuyer & { replacesSubscriptionId?: string | null },
+  buyer: PlanBuyer,
+  /** The checkout being paid: a change that failed still holds what it was to replace. */
+  session?: CheckoutSession,
 ): Promise<void> {
-  const [samePlan, sameChange] = await Promise.all([
+  const [samePlan, changes] = await Promise.all([
     findBeingPaid(db, buyer),
-    // A change that failed still holds the subscription it was to replace.
-    buyer.replacesSubscriptionId
-      ? db
-          .select({ id: checkoutSessions.id })
-          .from(checkoutSessions)
-          .where(
-            and(
-              orgScope(checkoutSessions, buyer),
-              eq(checkoutSessions.replacesSubscriptionId, buyer.replacesSubscriptionId),
-              eq(checkoutSessions.status, "relaying"),
-            ),
-          )
-      : [],
+    session ? findChangesBeingPaid(db, session, buyer.buyerWallet) : [],
   ]);
-  const ids = new Set([...samePlan, ...sameChange.map(({ id }) => id)]);
-  await Promise.all([...ids].map((id) => settleRelay(id)));
+  await Promise.all([...new Set([...samePlan, ...changes])].map((id) => settleRelay(id)));
 }
 
 /** Whether this buyer has the plan, or a payment for it on its way. */

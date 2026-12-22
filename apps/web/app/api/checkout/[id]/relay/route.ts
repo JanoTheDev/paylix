@@ -135,11 +135,10 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
   if (!deadline.ok) throw refused(deadline.error, 400);
   const intentSignature = await verifyIntent(terms, input, deployment.chainId);
   if (terms.isSubscription) {
-    await settleEarlierPayments({
-      ...session,
-      buyerWallet: input.buyer,
-      customerIdentifier: session.customerId,
-    });
+    await settleEarlierPayments(
+      { ...session, buyerWallet: input.buyer, customerIdentifier: session.customerId },
+      session,
+    );
   }
 
   if (trialEndsAt) {

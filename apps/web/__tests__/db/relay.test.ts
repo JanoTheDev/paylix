@@ -1186,6 +1186,41 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       expect((await change()).status).toBe(200);
     });
 
+    it("waits for a change of the old one, and is not harmed by one that failed", async () => {
+      const { buyer, customer, productId, old } = await unpaid();
+      const { customerId } = customer;
+      const { id: other } = await makeProduct(team, PLAN);
+      const change = await makePlan({ productId: other, customerId, replacesSubscriptionId: old.id });
+      const first = await pay(change, buyer);
+      const buy = async () => pay(await makePlan({ productId, customerId }), buyer);
+      expect((await buy()).code).toBe("duplicate_subscription");
+      node.mine(first.txHash!, false);
+      expect((await buy()).status).toBe(200);
+      // The tab of the change asks what became of it.
+      await settleRelay(change.id);
+      expect(await leaseOf(old)).not.toBeNull();
+    });
+
+    it("stops a change that was about to be sent", async () => {
+      const { storeRelay } = await import("@/app/api/checkout/[id]/relay/store");
+      const { holdOldCharge } = await import("@/lib/subscription-change");
+      const { buyer, customer, productId, old } = await unpaid();
+      const { customerId } = customer;
+      const { id: other } = await makeProduct(team, PLAN);
+      const change = await makePlan({ productId: other, customerId, replacesSubscriptionId: old.id });
+      const session = await makePlan({ productId, customerId });
+      const body = await sign(session, buyer);
+      // Signed in the same second, so both hold it for equally long.
+      const until = BigInt(body.deadline);
+      const planned = { old } as Parameters<typeof holdOldCharge>[0];
+      expect(await holdOldCharge(planned, until)).not.toBeNull();
+      expect((await relay(session, body)).status).toBe(200);
+      const signed = { hash: `0x${"cd".repeat(32)}`, raw: "0x" } as Parameters<typeof storeRelay>[4];
+      await expect(
+        db.transaction((tx) => storeRelay(tx, change, new Date(), buyer.address, signed, until)),
+      ).rejects.toMatchObject({ code: "invalid_state" });
+    });
+
     it("takes over only from one that has not ended meanwhile", async () => {
       const { requireNoSubscription } = await import("@/app/api/checkout/[id]/relay/store");
       const { buyer, customer, productId, old } = await unpaid();
