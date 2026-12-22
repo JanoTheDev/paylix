@@ -12,108 +12,98 @@ import {
   EmptyState,
   col,
 } from "@/components/paykit";
-import { RevenueChart } from "@/components/charts/revenue-chart";
-import { SubscriptionsChart } from "@/components/charts/subscriptions-chart";
+import { RevenueChart, SubscriptionsChart } from "@/components/charts";
+import type { Churn, RevenueDay, SubscriptionDay, Totals } from "@/lib/analytics";
 
 type RecentPayment = {
   id: string;
   amount: number;
   status: string;
   txHash: string | null;
-  createdAt: string | Date;
+  token: string;
+  networkKey: string;
+  createdAt: Date;
 };
 
 const recentColumns = [
-  col.amount<RecentPayment>("amount", "Amount", { withBadge: true }),
+  col.amount<RecentPayment>("amount", "Amount", { withBadge: true, symbolKey: "token" }),
   col.status<RecentPayment>("status", "Status", "payment"),
-  col.hash<RecentPayment>("txHash", "Tx Hash"),
+  col.hash<RecentPayment>("txHash", "Transaction", { networkKeyField: "networkKey" }),
   col.date<RecentPayment>("createdAt", "Date"),
 ];
 
+const count = (n: number) => n.toLocaleString("en-US");
+const percent = (share: number | null) =>
+  share === null ? "—" : `${(share * 100).toFixed(1)}%`;
+
 interface OverviewViewProps {
-  totalRevenue: number;
-  revenue30d: number;
-  paymentCount: number;
-  activeSubs: number;
-  activeTrials: number;
-  convertingSoon: number;
-  trialConversionRate: number | null;
-  churnRate: number | null;
-  pastDueCount: number;
-  pausedSubs: number;
+  totals: Totals;
+  churn: Churn;
   recentPayments: RecentPayment[];
-  revenueByDay: Array<{ date: string; total: number }>;
-  subsGrowth: Array<{ date: string; cumulative: number }>;
+  revenue: RevenueDay[];
+  subscriptions: SubscriptionDay[];
 }
 
 export default function OverviewView({
-  totalRevenue,
-  revenue30d,
-  paymentCount,
-  activeSubs,
-  activeTrials,
-  convertingSoon,
-  trialConversionRate,
-  churnRate,
-  pastDueCount,
-  pausedSubs,
+  totals,
+  churn,
   recentPayments,
-  revenueByDay,
-  subsGrowth,
+  revenue,
+  subscriptions,
 }: OverviewViewProps) {
   return (
     <PageShell>
       <PageHeader title="Overview" />
 
       <MetricGrid>
-        <MetricCard label="Total Revenue" value={formatAmount(totalRevenue)} />
-        <MetricCard label="Revenue (30d)" value={formatAmount(revenue30d)} />
         <MetricCard
-          label="Total Payments"
-          value={paymentCount.toLocaleString()}
+          label="Revenue (30 days)"
+          value={formatAmount(revenue.reduce((sum, d) => sum + d.cents, 0))}
+          hint="after refunds"
         />
         <MetricCard
-          label="Active Subscribers"
-          value={activeSubs.toLocaleString()}
+          label="Total revenue"
+          value={formatAmount(totals.revenueCents)}
+          hint="after refunds"
         />
         <MetricCard
-          label="Active Trials"
-          value={activeTrials.toLocaleString()}
-          hint={`${convertingSoon.toLocaleString()} converting in next 7 days`}
+          label="MRR"
+          value={formatAmount(subscriptions.at(-1)?.mrrCents ?? 0)}
+          hint="per 30 days, without tax"
         />
-        <MetricCard
-          label="Paused"
-          value={pausedSubs.toLocaleString()}
-        />
+        <MetricCard label="Payments" value={count(totals.payments)} />
       </MetricGrid>
 
-      <div className="mt-6">
-        <h2 className="mb-3 text-sm font-medium text-foreground-muted">Subscription Health</h2>
+      <Section title="Subscriptions">
         <MetricGrid>
           <MetricCard
-            label="Trial conversion"
-            value={
-              trialConversionRate !== null ? `${trialConversionRate}%` : "—"
-            }
+            label="Active"
+            value={count(totals.active)}
+            hint={totals.gifts > 0 ? `and ${count(totals.gifts)} gifts` : undefined}
           />
           <MetricCard
-            label="30-day churn"
-            value={churnRate !== null ? `${churnRate}%` : "—"}
+            label="In trial"
+            value={count(totals.trialing)}
+            hint={`${count(totals.convertingSoon)} end in the next 7 days`}
           />
+          <MetricCard label="Past due" value={count(totals.pastDue)} />
+          <MetricCard label="Paused" value={count(totals.paused)} />
+          <MetricCard label="Trial conversion" value={percent(totals.trialConversion)} />
           <MetricCard
-            label="Past due"
-            value={pastDueCount.toLocaleString()}
+            label="Customer churn (30 days)"
+            value={percent(churn.customers)}
+            hint="paid 30 days ago, pay nothing now"
           />
         </MetricGrid>
-      </div>
+      </Section>
 
-      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <RevenueChart data={revenueByDay} />
-        <SubscriptionsChart data={subsGrowth} />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <RevenueChart data={revenue} />
+        <SubscriptionsChart data={subscriptions} />
       </div>
 
       <Section
-        title="Recent Payments"
+        title="Recent payments"
         action={
           <Link
             href="/payments"

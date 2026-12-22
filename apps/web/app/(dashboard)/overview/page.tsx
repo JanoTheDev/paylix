@@ -1,308 +1,66 @@
-import { and, count, eq, gte, lt, lte, sum, sql } from "drizzle-orm";
-import { payments, subscriptions, merchantProfiles, merchantPayoutWallets, products } from "@paylix/db/schema";
-import { db } from "@/lib/db";
-import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
+import { payments } from "@paylix/db/schema";
+import { desc, sql } from "drizzle-orm";
 import { FinishSetupBanner } from "@/components/finish-setup-banner";
 import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
+import { churn, revenueByDay, subscriptionsByDay, totals } from "@/lib/analytics";
+import { db } from "@/lib/db";
+import { orgScope } from "@/lib/org-scope";
+import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
 import OverviewView from "./overview-view";
 
 export default async function OverviewPage() {
   const { organizationId, livemode } = await getActiveOrgOrRedirect();
+  const ctx = { organizationId, livemode };
 
-  const [productCountResult] = await db
-    .select({ total: count() })
-    .from(products)
-    .where(orgScope(products, { organizationId, livemode }));
+  const [setup] = await db.execute<Record<"product" | "wallet" | "profile", boolean>>(sql`
+    select
+      exists (select 1 from products
+        where organization_id = ${organizationId} and livemode = ${livemode} and not is_internal) as product,
+      exists (select 1 from merchant_payout_wallets where organization_id = ${organizationId}) as wallet,
+      exists (select 1 from merchant_profiles
+        where organization_id = ${organizationId} and legal_name <> '') as profile`);
+  if (!setup.product) return <OnboardingWizard hasWallet={setup.wallet} />;
 
-  const hasProducts = (productCountResult?.total ?? 0) > 0;
-
-  if (!hasProducts) {
-    const [wallet] = await db
-      .select()
-      .from(merchantPayoutWallets)
-      .where(eq(merchantPayoutWallets.organizationId, organizationId));
-
-    return <OnboardingWizard hasWallet={!!wallet} />;
-  }
-
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-  const sevenDaysFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
-  const [
-    totalRevenueResult,
-    revenue30dResult,
-    paymentCountResult,
-    activeSubsResult,
-    activeTrialsResult,
-    convertingSoonResult,
-    recentPayments,
-    [profile],
-    [wallet],
-    revenueByDayRaw,
-    subsGrowthRaw,
-    subsBeforeWindowResult,
-    totalCompletedTrialsResult,
-    totalConvertedTrialsResult,
-    cancelledLast30dResult,
-    pastDueResult,
-    pausedSubsResult,
-  ] = await Promise.all([
-    db
-      .select({ total: sum(payments.amount) })
-      .from(payments)
-      .where(
-        and(orgScope(payments, { organizationId, livemode }), eq(payments.status, "confirmed")),
-      ),
-    db
-      .select({ total: sum(payments.amount) })
-      .from(payments)
-      .where(
-        and(
-          orgScope(payments, { organizationId, livemode }),
-          eq(payments.status, "confirmed"),
-          gte(payments.createdAt, thirtyDaysAgo),
-        ),
-      ),
-    db
-      .select({ count: count() })
-      .from(payments)
-      .where(orgScope(payments, { organizationId, livemode })),
-    db
-      .select({ count: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "active"),
-        ),
-      ),
-    db
-      .select({ count: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "trialing"),
-        ),
-      ),
-    db
-      .select({ count: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "trialing"),
-          lte(subscriptions.trialEndsAt, sevenDaysFromNow),
-        ),
-      ),
+  const [sums, lost, revenue, subscriptions, recentPayments] = await Promise.all([
+    totals(ctx),
+    churn(ctx, 30),
+    revenueByDay(ctx, 30),
+    subscriptionsByDay(ctx, 30),
     db
       .select({
         id: payments.id,
         amount: payments.amount,
         status: payments.status,
         txHash: payments.txHash,
+        token: payments.token,
+        networkKey: payments.chain,
         createdAt: payments.createdAt,
       })
       .from(payments)
-      .where(orgScope(payments, { organizationId, livemode }))
-      .orderBy(sql`${payments.createdAt} desc`)
+      .where(orgScope(payments, ctx))
+      .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit(10),
-    db
-      .select()
-      .from(merchantProfiles)
-      .where(eq(merchantProfiles.organizationId, organizationId)),
-    db
-      .select()
-      .from(merchantPayoutWallets)
-      .where(eq(merchantPayoutWallets.organizationId, organizationId)),
-    db
-      .select({
-        date: sql<string>`to_char(${payments.createdAt}, 'YYYY-MM-DD')`,
-        total: sql<number>`coalesce(sum(${payments.amount}), 0)`,
-      })
-      .from(payments)
-      .where(
-        and(
-          orgScope(payments, { organizationId, livemode }),
-          eq(payments.status, "confirmed"),
-          gte(payments.createdAt, thirtyDaysAgo),
-        ),
-      )
-      .groupBy(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD')`)
-      .orderBy(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD')`),
-    db
-      .select({
-        date: sql<string>`to_char(${subscriptions.createdAt}, 'YYYY-MM-DD')`,
-        count: sql<number>`count(*)`,
-      })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          gte(subscriptions.createdAt, thirtyDaysAgo),
-        ),
-      )
-      .groupBy(sql`to_char(${subscriptions.createdAt}, 'YYYY-MM-DD')`)
-      .orderBy(sql`to_char(${subscriptions.createdAt}, 'YYYY-MM-DD')`),
-    db
-      .select({ count: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "active"),
-          lt(subscriptions.createdAt, thirtyDaysAgo),
-        ),
-      ),
-    // Trial conversion rate: total completed trials
-    db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          sql`${subscriptions.trialEndsAt} IS NOT NULL`,
-          sql`${subscriptions.status} IN ('active', 'cancelled', 'expired')`,
-        ),
-      ),
-    // Trial conversion rate: converted to active
-    db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          sql`${subscriptions.trialEndsAt} IS NOT NULL`,
-          eq(subscriptions.status, "active"),
-        ),
-      ),
-    // Churn rate (30d): cancelled in last 30 days
-    db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "cancelled"),
-          gte(subscriptions.updatedAt, thirtyDaysAgo),
-        ),
-      ),
-    // Past-due count
-    db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "past_due"),
-        ),
-      ),
-    // Paused count
-    db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(
-          orgScope(subscriptions, { organizationId, livemode }),
-          eq(subscriptions.status, "paused"),
-        ),
-      ),
   ]);
-
-  const totalRevenue = Number(totalRevenueResult[0]?.total ?? 0);
-  const revenue30d = Number(revenue30dResult[0]?.total ?? 0);
-  const paymentCount = paymentCountResult[0]?.count ?? 0;
-  const activeSubs = activeSubsResult[0]?.count ?? 0;
-  const activeTrials = activeTrialsResult[0]?.count ?? 0;
-  const convertingSoon = convertingSoonResult[0]?.count ?? 0;
-
-  // Health metrics
-  const totalCompletedTrials = totalCompletedTrialsResult[0]?.total ?? 0;
-  const totalConvertedTrials = totalConvertedTrialsResult[0]?.total ?? 0;
-  const trialConversionRate = totalCompletedTrials > 0
-    ? Math.round((totalConvertedTrials / totalCompletedTrials) * 100)
-    : null;
-
-  const cancelledLast30d = cancelledLast30dResult[0]?.total ?? 0;
-  const churnRate = activeSubs > 0
-    ? Math.round((cancelledLast30d / (activeSubs + cancelledLast30d)) * 100)
-    : null;
-
-  const pastDueCount = pastDueResult[0]?.total ?? 0;
-  const pausedSubs = pausedSubsResult[0]?.total ?? 0;
-
-  const revenueByDay = fillDateRange(revenueByDayRaw, "total");
-  const subsBeforeWindow = subsBeforeWindowResult[0]?.count ?? 0;
-  const subsGrowth = buildCumulativeSubs(subsGrowthRaw, subsBeforeWindow);
-
-  const needsProfile = !profile || !profile.legalName;
-  const needsWallet = !wallet;
 
   return (
     <>
-      {(needsProfile || needsWallet) && (
+      {!(setup.profile && setup.wallet) && (
         <FinishSetupBanner
-          nextHref={needsProfile ? "/onboarding/profile" : "/onboarding/wallet"}
+          nextHref={setup.profile ? "/onboarding/wallet" : "/onboarding/profile"}
           nextLabel={
-            needsProfile
-              ? "Add your company profile to enable invoicing."
-              : "Add a payout wallet to receive USDC."
+            setup.profile
+              ? "Add a payout wallet to get paid."
+              : "Add your company profile to enable invoicing."
           }
         />
       )}
       <OverviewView
-        totalRevenue={totalRevenue}
-        revenue30d={revenue30d}
-        paymentCount={paymentCount}
-        activeSubs={activeSubs}
-        activeTrials={activeTrials}
-        convertingSoon={convertingSoon}
-        trialConversionRate={trialConversionRate}
-        churnRate={churnRate}
-        pastDueCount={pastDueCount}
-        pausedSubs={pausedSubs}
-        recentPayments={recentPayments.map((p) => ({
-          ...p,
-          createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt,
-        }))}
-        revenueByDay={revenueByDay}
-        subsGrowth={subsGrowth}
+        totals={sums}
+        churn={lost}
+        revenue={revenue}
+        subscriptions={subscriptions}
+        recentPayments={recentPayments}
       />
     </>
   );
-}
-
-function fillDateRange(
-  data: Array<{ date: string; total: number }>,
-  valueKey: string,
-  days = 30,
-) {
-  const map = new Map(
-    data.map((d) => [d.date, Number(d[valueKey as keyof typeof d] ?? 0) / 100]),
-  );
-  const result: Array<{ date: string; total: number }> = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-    const key = d.toISOString().slice(0, 10);
-    result.push({ date: key, total: map.get(key) ?? 0 });
-  }
-  return result;
-}
-
-function buildCumulativeSubs(
-  data: Array<{ date: string; count: number }>,
-  startingCount: number,
-) {
-  const map = new Map(data.map((d) => [d.date, Number(d.count)]));
-  const result: Array<{ date: string; cumulative: number }> = [];
-  let cumulative = startingCount;
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-    const key = d.toISOString().slice(0, 10);
-    cumulative += map.get(key) ?? 0;
-    result.push({ date: key, cumulative });
-  }
-  return result;
 }
