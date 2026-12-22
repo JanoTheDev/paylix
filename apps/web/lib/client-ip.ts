@@ -13,6 +13,9 @@
  * balancer / CDN, and so on).
  */
 
+/** Carries the resolved address from the auth route to better-auth. */
+export const CLIENT_IP_HEADER = "x-paylix-client-ip";
+
 const MAX_HEADER_LENGTH = 1024;
 
 function trustedHops(): number {

@@ -3,6 +3,7 @@ import { organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { CLIENT_IP_HEADER } from "./client-ip";
 import { db } from "./db";
 import * as schema from "@paylix/db/schema";
 import { sendMail, renderString } from "@paylix/mailer";
@@ -40,6 +41,8 @@ export const auth = betterAuth({
     updateAge: 60 * 60 * 24,
   },
   advanced: {
+    // Set by the auth route, which drops any value the client sent.
+    ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     // Explicit, not inherited from a framework default: the middleware CSRF
     // check and SameSite are the two layers protecting cookie-authenticated
     // dashboard writes. "lax" keeps top-level GET navigations working while
