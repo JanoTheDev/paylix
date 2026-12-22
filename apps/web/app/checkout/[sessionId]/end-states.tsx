@@ -1,3 +1,6 @@
+"use client";
+
+// Used by the server page: without the line above, Button takes all of radix-ui into the browser.
 import type { ReactNode } from "react";
 import { CheckCircle2, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
