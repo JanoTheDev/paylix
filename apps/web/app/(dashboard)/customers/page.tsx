@@ -1,78 +1,97 @@
-import { and, count, desc, eq, isNull, max, sql, sum } from "drizzle-orm";
 import { customers, payments, subscriptions } from "@paylix/db/schema";
+import { and, eq, exists, ilike, isNotNull, isNull, notExists, or, type SQL, sql } from "drizzle-orm";
+import { isUuid } from "@/app/api/_shared/pagination";
 import { db } from "@/lib/db";
+import { contains, readListPage, type SearchParams } from "@/lib/list-page";
+import { type Ctx, orgScope } from "@/lib/org-scope";
 import { getActiveOrgOrRedirect } from "@/lib/require-active-org";
-import { orgScope } from "@/lib/org-scope";
-import CustomersView, { type CustomerRow } from "./customers-view";
+import CustomersView from "./customers-view";
 
-export default async function CustomersPage() {
-  const { organizationId, livemode } = await getActiveOrgOrRedirect();
+type Status = (typeof subscriptions.$inferSelect)["status"];
 
-  const raw = await db
+/** The groups above the list. */
+function groupFilter(ctx: Ctx, group: string | null): SQL | undefined {
+  const has = (status: Status) =>
+    db
+      .select({ one: sql`1` })
+      .from(subscriptions)
+      .where(
+        and(
+          orgScope(subscriptions, ctx),
+          eq(subscriptions.customerId, customers.id),
+          eq(subscriptions.status, status),
+        ),
+      );
+  if (group === "deleted") return isNotNull(customers.deletedAt);
+  const present = isNull(customers.deletedAt);
+  if (group === "subscribers") return and(present, exists(has("active")));
+  if (group === "past-due") return and(present, exists(has("past_due")));
+  if (group === "one-time") {
+    return and(
+      present,
+      notExists(has("active")),
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(payments)
+          .where(eq(payments.customerId, customers.id)),
+      ),
+    );
+  }
+  return present;
+}
+
+export default async function CustomersPage({ searchParams }: { searchParams: SearchParams }) {
+  const ctx = await getActiveOrgOrRedirect();
+  const scope = orgScope(customers, ctx);
+  const list = await readListPage("/customers", searchParams, customers, scope);
+  const like = contains(list.q);
+
+  // Named in full: a subquery would otherwise read `id` as its own.
+  const mine = sql`"customers"."id"`;
+  const found = await db
     .select({
       id: customers.id,
+      customerId: customers.customerId,
       firstName: customers.firstName,
       lastName: customers.lastName,
       email: customers.email,
       walletAddress: customers.walletAddress,
       source: customers.source,
-      totalSpent: sum(
-        sql`CASE WHEN ${payments.status} = 'confirmed' THEN ${payments.amount} ELSE 0 END`,
-      ),
-      paymentCount: count(payments.id),
-      lastPayment: max(payments.createdAt),
+      createdAt: customers.createdAt,
+      spentCents: sql<number>`(select coalesce(sum(amount - refunded_cents), 0) from payments where customer_id = ${mine} and status = 'confirmed')`.mapWith(Number),
+      paymentCount: sql<number>`(select count(*) from payments where customer_id = ${mine})`.mapWith(Number),
+      lastPayment: sql<Date | null>`(select max(created_at) from payments where customer_id = ${mine})`.mapWith(payments.createdAt),
+      states: sql<string[]>`array(select distinct status::text from subscriptions where customer_id = ${mine})`,
     })
     .from(customers)
-    .leftJoin(payments, eq(customers.id, payments.customerId))
-    .where(and(orgScope(customers, { organizationId, livemode }), isNull(customers.deletedAt)))
-    .groupBy(customers.id)
-    .orderBy(desc(customers.createdAt));
-
-  const subRows = await db
-    .select({
-      customerId: subscriptions.customerId,
-      status: subscriptions.status,
-    })
-    .from(subscriptions)
-    .where(orgScope(subscriptions, { organizationId, livemode }));
-
-  const subByCustomer = new Map<
-    string,
-    { active: number; pastDue: number; trialing: number }
-  >();
-  for (const s of subRows) {
-    const agg =
-      subByCustomer.get(s.customerId) ?? {
-        active: 0,
-        pastDue: 0,
-        trialing: 0,
-      };
-    if (s.status === "active") agg.active += 1;
-    if (s.status === "past_due") agg.pastDue += 1;
-    if (s.status === "trialing") agg.trialing += 1;
-    subByCustomer.set(s.customerId, agg);
-  }
-
-  const rows: CustomerRow[] = raw.map((r) => {
-    const agg =
-      subByCustomer.get(r.id) ?? { active: 0, pastDue: 0, trialing: 0 };
-    return {
-      id: r.id,
-      name:
-        r.firstName || r.lastName
-          ? [r.firstName, r.lastName].filter(Boolean).join(" ")
-          : "—",
-      email: r.email,
-      walletAddress: r.walletAddress,
-      source: r.source,
-      totalSpent: Number(r.totalSpent ?? 0),
-      paymentCount: Number(r.paymentCount ?? 0),
-      lastPayment: r.lastPayment ? new Date(r.lastPayment) : null,
-      activeSubscriptionCount: agg.active,
-      hasPastDue: agg.pastDue > 0,
-      hasActiveTrial: agg.trialing > 0,
-    };
-  });
-
-  return <CustomersView rows={rows} />;
+    .where(
+      and(
+        scope,
+        list.page.where,
+        groupFilter(ctx, list.params.get("group")),
+        list.q
+          ? or(
+              ilike(customers.email, like),
+              ilike(customers.customerId, like),
+              ilike(customers.walletAddress, like),
+              ilike(sql`concat_ws(' ', ${customers.firstName}, ${customers.lastName})`, like),
+              isUuid(list.q) ? eq(customers.id, list.q) : undefined,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(...list.page.orderBy)
+    .limit(list.page.limit + 1);
+  const { rows, paging } = list.finish(found);
+  return (
+    <CustomersView
+      rows={rows.map(({ firstName, lastName, ...row }) => ({
+        ...row,
+        name: [firstName, lastName].filter(Boolean).join(" ") || row.email || row.customerId,
+      }))}
+      paging={paging}
+      filtered={list.q !== "" || list.params.has("group")}
+    />
+  );
 }

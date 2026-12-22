@@ -1,164 +1,110 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useState } from "react";
+import { CreateCustomerSheet } from "@/components/customers/create-customer-sheet";
 import {
-  PageShell,
-  PageHeader,
+  col,
   DataTable,
   EmptyState,
   ExportButton,
-  col,
+  PageHeader,
+  PageShell,
+  SearchField,
 } from "@/components/paykit";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import PortalLinkButton from "./portal-link-button";
-import { CreateCustomerSheet } from "@/components/customers/create-customer-sheet";
-import { CustomerDetailDrawer } from "@/components/customers/customer-detail-drawer";
+import { Button } from "@/components/ui/button";
+import { FilterChips, LIST_RESETS } from "../list-filters";
 
-export type CustomerRow = {
+type Row = {
   id: string;
   name: string;
   email: string | null;
   walletAddress: string | null;
   source: string;
-  totalSpent: number;
+  spentCents: number;
   paymentCount: number;
   lastPayment: Date | null;
-  activeSubscriptionCount: number;
-  hasPastDue: boolean;
-  hasActiveTrial: boolean;
+  createdAt: Date;
+  states: string[];
 };
 
-type Segment = "all" | "subscribers" | "one-time" | "past-due";
-
-const SEGMENTS: { key: Segment; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "subscribers", label: "Active subscribers" },
-  { key: "one-time", label: "One-time" },
-  { key: "past-due", label: "Past due" },
+const GROUPS = [
+  { value: "", label: "All" },
+  { value: "subscribers", label: "Active subscribers" },
+  { value: "one-time", label: "Paid, no subscription" },
+  { value: "past-due", label: "Past due" },
+  { value: "deleted", label: "Deleted" },
 ];
 
-const columns = [
-  col.text<CustomerRow>("name", "Name"),
-  col.text<CustomerRow>("email", "Email"),
-  col.address<CustomerRow>("walletAddress", "Wallet"),
-  col.amount<CustomerRow>("totalSpent", "Total Spent"),
-  col.text<CustomerRow>("paymentCount", "Payments", { align: "right" }),
-  col.date<CustomerRow>("lastPayment", "Last Payment"),
-  col.actions<CustomerRow>((row) => (
-    <div className="flex items-center gap-2">
-      {row.activeSubscriptionCount > 0 && (
-        <Badge variant="success">Subscriber</Badge>
-      )}
-      {row.hasActiveTrial && <Badge variant="info">Trial</Badge>}
-      {row.hasPastDue && <Badge variant="warning">Past due</Badge>}
-      {row.source === "manual" && <Badge variant="info">Manual</Badge>}
-      <PortalLinkButton customerUuid={row.id} />
-    </div>
-  )),
+const columns: ColumnDef<Row, unknown>[] = [
+  col.text<Row>("name", "Name"),
+  col.text<Row>("email", "Email"),
+  col.address<Row>("walletAddress", "Wallet"),
+  col.amount<Row>("spentCents", "Paid"),
+  col.text<Row>("paymentCount", "Payments", { align: "right" }),
+  col.date<Row>("lastPayment", "Last payment"),
+  {
+    id: "marks",
+    header: "Status",
+    cell: ({ row: { original: r } }) => (
+      <div className="flex gap-1">
+        {r.states.includes("active") && <Badge variant="success">Subscriber</Badge>}
+        {r.states.includes("trialing") && <Badge variant="info">Trial</Badge>}
+        {r.states.includes("past_due") && <Badge variant="warning">Past due</Badge>}
+        {r.source === "manual" && <Badge>Added by you</Badge>}
+      </div>
+    ),
+  },
 ];
 
-interface CustomersViewProps {
-  rows: CustomerRow[];
-}
-
-export default function CustomersView({ rows }: CustomersViewProps) {
-  const [segment, setSegment] = useState<Segment>("all");
+export default function CustomersView({
+  rows,
+  paging,
+  filtered,
+}: {
+  rows: Row[];
+  paging: { olderHref: string | null; newestHref: string | null };
+  filtered: boolean;
+}) {
   const [createOpen, setCreateOpen] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
-
-  const filtered = useMemo(() => {
-    switch (segment) {
-      case "subscribers":
-        return rows.filter((r) => r.activeSubscriptionCount > 0);
-      case "one-time":
-        return rows.filter(
-          (r) => r.activeSubscriptionCount === 0 && r.paymentCount > 0,
-        );
-      case "past-due":
-        return rows.filter((r) => r.hasPastDue);
-      default:
-        return rows;
-    }
-  }, [rows, segment]);
-
-  const counts = useMemo(
-    () => ({
-      all: rows.length,
-      subscribers: rows.filter((r) => r.activeSubscriptionCount > 0).length,
-      "one-time": rows.filter(
-        (r) => r.activeSubscriptionCount === 0 && r.paymentCount > 0,
-      ).length,
-      "past-due": rows.filter((r) => r.hasPastDue).length,
-    }),
-    [rows],
-  );
-
   return (
     <PageShell>
       <PageHeader
         title="Customers"
-        description="Everyone who has paid you or been added manually."
+        description="Everyone who paid you or was added by hand. Paid is after refunds."
         action={
-          <div className="flex gap-2">
-            <ExportButton href="/api/customers/export" />
-            <Button onClick={() => setCreateOpen(true)}>+ New customer</Button>
+          <div className="flex flex-wrap gap-2">
+            <ExportButton href="/api/customers/export" label="Export all" />
+            <ExportButton href="/api/subscriptions/export" label="Export subscriptions" />
+            <Button onClick={() => setCreateOpen(true)}>New customer</Button>
           </div>
         }
       />
-      <div className="flex flex-wrap items-center gap-1.5">
-        {SEGMENTS.map((s) => {
-          const active = segment === s.key;
-          return (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setSegment(s.key)}
-              className={cn(
-                "flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                active
-                  ? "border-accent bg-accent/10 text-foreground"
-                  : "border-border bg-transparent text-foreground-muted hover:border-border-strong hover:text-foreground",
-              )}
-            >
-              {s.label}
-              <span
-                className={cn(
-                  "rounded-full px-1.5 py-0 font-mono text-[10px] tabular-nums",
-                  active
-                    ? "bg-accent/20 text-foreground"
-                    : "bg-surface-2 text-foreground-muted",
-                )}
-              >
-                {counts[s.key]}
-              </span>
-            </button>
-          );
-        })}
+      <div className="flex flex-col gap-4">
+        <SearchField label="Search name, email, wallet or ID" resets={LIST_RESETS} />
+        <FilterChips name="group" label="Customers to show" options={GROUPS} />
+        <DataTable
+          columns={columns}
+          data={rows}
+          paging={paging}
+          getRowHref={(row) => `/customers/${row.id}`}
+          emptyState={
+            filtered ? (
+              <EmptyState
+                title="No customers found"
+                description="Nobody matches this search. Change or clear it."
+              />
+            ) : (
+              <EmptyState
+                title="No customers yet"
+                description="Once someone pays you, they appear here. You can also add one by hand."
+              />
+            )
+          }
+        />
       </div>
-      <DataTable
-        columns={columns}
-        data={filtered}
-        onRowClick={(row) => setDetailId(row.id)}
-        emptyState={
-          <EmptyState
-            title={segment === "all" ? "No customers yet" : "No matches"}
-            description={
-              segment === "all"
-                ? "Once someone pays you, they'll appear here. You can also add one manually."
-                : "No customers match this filter."
-            }
-          />
-        }
-      />
       <CreateCustomerSheet open={createOpen} onOpenChange={setCreateOpen} />
-      <CustomerDetailDrawer
-        customerId={detailId}
-        onOpenChange={(open) => {
-          if (!open) setDetailId(null);
-        }}
-      />
     </PageShell>
   );
 }

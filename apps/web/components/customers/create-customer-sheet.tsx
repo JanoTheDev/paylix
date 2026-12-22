@@ -15,6 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MetadataEditor } from "@/components/metadata-editor";
+import { errorMessage } from "@/lib/error-message";
+import { send } from "@/lib/send";
 
 interface Props {
   open: boolean;
@@ -67,30 +69,20 @@ export function CreateCustomerSheet({ open, onOpenChange }: Props) {
     setSaving(true);
     setError("");
     try {
-      const res = await fetch("/api/customers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          firstName: form.firstName.trim() || null,
-          lastName: form.lastName.trim() || null,
-          email: form.email.trim() || null,
-          walletAddress: form.walletAddress.trim() || null,
-          country: form.country.trim() || null,
-          taxId: form.taxId.trim() || null,
-          metadata: form.metadata,
-        }),
+      await send("POST", "/api/customers", {
+        firstName: form.firstName.trim() || null,
+        lastName: form.lastName.trim() || null,
+        email: form.email.trim() || null,
+        walletAddress: form.walletAddress.trim() || null,
+        country: form.country.trim() || null,
+        taxId: form.taxId.trim() || null,
+        metadata: form.metadata,
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? "Failed to create customer");
-        setSaving(false);
-        return;
-      }
       reset();
       onOpenChange(false);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create customer");
+      setError(errorMessage(err, "The customer could not be added. Please try again."));
       setSaving(false);
     }
   }
@@ -107,9 +99,7 @@ export function CreateCustomerSheet({ open, onOpenChange }: Props) {
         <SheetHeader>
           <SheetTitle>New customer</SheetTitle>
           <SheetDescription>
-            Add a customer record manually. Use this for off-platform
-            relationships or to pre-create a record you&apos;ll attach to
-            future payments.
+            Add somebody by hand, for example before their first payment.
           </SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-6 py-4">
@@ -176,10 +166,10 @@ export function CreateCustomerSheet({ open, onOpenChange }: Props) {
             <MetadataEditor
               value={form.metadata}
               onChange={(next) => update("metadata", next)}
-              description="Arbitrary key-value tags attached to this customer. Visible in the dashboard and via the SDK."
+              description="Your own notes on this customer. The API shows them too."
             />
             {error && (
-              <Alert variant="destructive">
+              <Alert variant="destructive" role="alert">
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
