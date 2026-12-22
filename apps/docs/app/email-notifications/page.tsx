@@ -46,7 +46,8 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_USER=...
 SMTP_PASS=...
-INVOICE_FROM_EMAIL=billing@example.com`}</CodeBlock>
+INVOICE_FROM_EMAIL=billing@example.com
+MAIL_FROM=noreply@example.com    # sender of login mails; without it the one above`}</CodeBlock>
       <Callout variant="tip" title="Mail that lands in spam">
         Send from a domain of yours and set SPF, DKIM and DMARC the way your mail provider says.
       </Callout>

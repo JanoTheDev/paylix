@@ -42,8 +42,9 @@ cp .env.example .env`}</CodeBlock>
       <Table
         head={["Variable", "Value"]}
         rows={[
-          ["`DATABASE_URL`", "The address of the database. On Windows write `127.0.0.1`, not `localhost`."],
-          ["`BETTER_AUTH_SECRET`", "A random value: `openssl rand -base64 32`."],
+          ["`DB_PASSWORD`", "The password of the database: `openssl rand -hex 24`."],
+          ["`DATABASE_URL`", "`postgresql://paylix:YOUR_DB_PASSWORD@127.0.0.1:5432/paylix`. Leave it empty when you run everything in Docker."],
+          ["`BETTER_AUTH_SECRET`", "A random value: `openssl rand -base64 32`. Without it, or with the example, the web app does not start in production."],
           ["`BETTER_AUTH_URL`, `NEXT_PUBLIC_APP_URL`", "The public address of the server."],
           ["`NEXT_PUBLIC_NETWORK`", "The network key, for example `base-sepolia`."],
           ["`BASE_SEPOLIA_RPC_URL`", "The RPC address. The name starts with the network key."],
@@ -56,19 +57,30 @@ cp .env.example .env`}</CodeBlock>
           ["`OPERATOR_EMAIL`", "Who gets alerts about the server."],
         ]}
       />
-      <CodeBlock language="bash">{`docker compose up -d postgres
+      <CodeBlock language="bash">{`docker compose -f docker-compose.dev.yml up -d
 pnpm --filter @paylix/db db:migrate
 pnpm dev`}</CodeBlock>
       <P>
         Open `http://localhost:3000`, register, and go on with step 2 of the [quickstart](/quickstart). `pnpm dev` starts the
-        web app and the indexer.
+        web app and the indexer. To run everything in Docker instead, use `docker compose up -d --build`; it prepares
+        the database by itself.
       </P>
+      <SectionHeading>Who can sign in</SectionHeading>
+      <List
+        items={[
+          "`DISABLE_SIGNUP=true` lets only invited people register, and the very first account.",
+          "People can turn on two-step login in their account settings. They get backup codes to keep.",
+          "Somebody is locked out and the server sends no mail? `node packages/db/scripts/reset-link.mjs <email>` prints a link for a new password. Add `--without-two-step` when they lost their second step too.",
+          "`TRUSTED_PROXY_HOPS` is the number of proxies in front of the web app: 1 if you do not set it, 0 for none. With a wrong number the limits on requests count the wrong address.",
+        ]}
+      />
       <Callout variant="danger" title="This is a test server">
         For real money read all of SELFHOST.md: HTTPS, a multisig as owner, separate keys, backups and updates.
       </Callout>
       <SectionHeading>Watch it</SectionHeading>
       <List
         items={[
+          "`GET /api/health` is for an uptime monitor and needs no login. It answers 200, or 503 when the database, the indexer or a network is failing.",
           "With `OPERATOR_EMAIL` and [mail](/email-notifications#set-up-the-server) set up, you hear when a wallet runs low on gas, when charges or webhooks fail in numbers and when payments cannot be matched. The same lines are in the log.",
           "The dashboard shows a banner when the indexer is behind.",
           "`pnpm --filter @paylix/indexer repair` compares subscriptions with the network and prints what differs. With `--apply` it corrects the database.",
