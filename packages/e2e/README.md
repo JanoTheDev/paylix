@@ -14,7 +14,7 @@ On Linux in CI add `--with-deps` to that line.
 
     pnpm --filter @paylix/e2e lab run             # every spec
     pnpm --filter @paylix/e2e lab run a           # one file, specs/a.spec.ts
-    pnpm --filter @paylix/e2e lab run "C1 "       # tests by name
+    pnpm --filter @paylix/e2e lab run "C1 "       # tests by name; with a file: only there
     pnpm --filter @paylix/e2e lab up              # a Paylix to click around in
     pnpm --filter @paylix/e2e lab down            # stop it, leave nothing behind
 
@@ -22,6 +22,9 @@ The first run builds the app and the contracts into `.lab/`; later runs with the
 same sources take that build. `LAB_REF=<commit>` tests the sources of a commit
 instead of your working tree. `LAB_WORKERS` is the number of spec files at the
 same time (3); each needs about 600 MB of memory.
+
+`lab up` has a test network only. **Never connect a real wallet to it:** the wallet
+and the page talk to the public network, not to the chain on your machine.
 
 ## Writing a spec
 
@@ -43,7 +46,7 @@ await lab.stop();
 | wait for the indexer | `lab.indexed(lab.live)` |
 | break the RPC | `lab.live.rpc.mode = "down"`, also `hang`, `limit`, `lost` |
 | act just before a transaction is sent | `lab.live.rpc.before` |
-| stop, kill, restart or double the indexer | `lab.indexer.stop()`, `.kill()`, `lab.startIndexer()` |
+| stop, kill, restart or double the indexer | `lab.indexer.stop()`, `.kill()`, `lab.startIndexer()`; `lab.indexer` is the one started last |
 | run the indexer's tools | `lab.tool("ops", "stuck")` |
 | break the shop's endpoint | `shop.receiver.answer = 500`, `"hang"`, `{ redirect }` |
 | sign something else than the checkout shows | `buyer.sign(checkout, { amount: 1n })` |
