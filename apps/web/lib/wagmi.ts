@@ -1,4 +1,3 @@
-// No 'use client' directive — this file is imported by server components
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
 import {
   arbitrum,
@@ -116,7 +115,7 @@ export const wagmiAdapter = new WagmiAdapter({
 
 export const metadata = {
   name: "Paylix Checkout",
-  description: "Accept USDC payments on Base",
+  description: "Pay with your wallet",
   url: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
   icons: [(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000") + "/favicon.ico"],
 };

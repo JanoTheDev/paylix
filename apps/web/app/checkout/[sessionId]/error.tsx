@@ -5,10 +5,8 @@ import { Button } from "@/components/ui/button";
 
 export default function CheckoutError({
   error,
-  reset,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
 }) {
   return (
     <div className="w-full max-w-[480px] rounded-xl border border-border bg-surface-1 p-8 text-center">
@@ -19,15 +17,15 @@ export default function CheckoutError({
         We couldn&apos;t load this checkout
       </h1>
       <p className="text-sm leading-relaxed text-foreground-muted">
-        No payment was taken. Try again, or contact the merchant if this keeps
-        happening.
+        Try again, or contact the shop if this keeps happening. A payment you
+        already confirmed goes on without this page.
       </p>
       {error.digest && (
         <p className="mt-3 font-mono text-[11px] text-foreground-dim">
           Reference: {error.digest}
         </p>
       )}
-      <Button variant="outline" className="mt-6" onClick={reset}>
+      <Button variant="outline" className="mt-6" onClick={() => window.location.reload()}>
         Try again
       </Button>
     </div>
