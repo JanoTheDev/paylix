@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { auditLogs, invitation, member, organization, user } from "@paylix/db/schema";
+import { auditLogs, invitation, member, organization, user, verification } from "@paylix/db/schema";
 import { createHmac } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,11 @@ async function join(organizationId: string, role: string) {
   const person = await someone();
   await db.insert(member).values({ id: randomUUID(), organizationId, userId: await id(person), role });
   await person.auth("/organization/set-active", { organizationId });
+  return person;
+}
+async function confirmed() {
+  const person = await someone();
+  await db.update(user).set({ emailVerified: true }).where(eq(user.email, person.email));
   return person;
 }
 const invite = async (from: Person, email: string, role = "member") =>
@@ -59,6 +64,28 @@ describe.skipIf(!TEST_DB)("accounts", () => {
       await person.signOut();
       await person.signIn();
       expect(await teamOf(person)).toBe(first);
+    });
+
+    it("does not move this browser to the team another device used last", async () => {
+      const person = await someone();
+      const here = await person.makeTeam("Here");
+      const there = await person.makeTeam("There");
+      await person.auth("/organization/set-active", { organizationId: here });
+      const phone = new Person(person.email);
+      const useThere = async (password = PASSWORD) => {
+        await phone.signIn(password);
+        await phone.auth("/organization/set-active", { organizationId: there });
+      };
+      await useThere();
+      const { body } = await person.auth("/two-factor/enable", { password: PASSWORD });
+      expect((await person.auth("/two-factor/verify-totp", { code: totp(body.totpURI) })).status).toBe(200);
+      expect(await teamOf(person)).toBe(here);
+      expect((await person.auth("/two-factor/disable", { password: PASSWORD })).status).toBe(200);
+      expect(await teamOf(person)).toBe(here);
+      await useThere();
+      const newPassword = "a new long password";
+      await person.auth("/change-password", { currentPassword: PASSWORD, newPassword, revokeOtherSessions: true });
+      expect(await teamOf(person)).toBe(here);
     });
 
     it("opens a team for an account of before, which has none written down", async () => {
@@ -123,9 +150,53 @@ describe.skipIf(!TEST_DB)("accounts", () => {
       }
     });
 
-    it("need a confirmed address when there is a mail server", async () => {
+    it("are not written into the audit log with their secret id", async () => {
+      const boss = await someone();
+      const team = await boss.makeTeam();
+      const { body } = await invite(boss, new Person().email, "admin");
+      await boss.auth("/organization/cancel-invitation", { invitationId: body.id });
+      const rows = await db.select().from(auditLogs).where(eq(auditLogs.organizationId, team));
+      expect(rows.map((r) => r.action)).toEqual(
+        expect.arrayContaining(["team.member_invited", "team.invitation_cancelled"]),
+      );
+      expect(JSON.stringify(rows)).not.toContain(body.id);
+    });
+
+    it("die with the rights of whoever made them", async () => {
+      const boss = await someone();
+      const team = await boss.makeTeam();
+      const rowOf = async (person: Person) =>
+        (await db.select().from(member).where(eq(member.userId, await id(person))))[0].id;
+      const out: [string, (admin: Person) => Promise<unknown>][] = [
+        ["removed", (admin) => boss.auth("/organization/remove-member", { memberIdOrEmail: admin.email })],
+        ["left", (admin) => admin.auth("/organization/leave", { organizationId: team })],
+        ["demoted", async (admin) =>
+          boss.auth("/organization/update-member-role", { memberId: await rowOf(admin), role: "member" })],
+      ];
+      for (const [how, lose] of out) {
+        const admin = await join(team, "admin");
+        const second = await someone();
+        const { body } = await invite(admin, second.email, "admin");
+        await lose(admin);
+        const accepted = await second.auth("/organization/accept-invitation", { invitationId: body.id });
+        expect([how, accepted.status]).toEqual([how, 400]);
+        // The address can be invited again by somebody who may.
+        expect((await invite(boss, second.email)).status).toBe(200);
+      }
+    });
+
+    it("are not sent in the name of an address nobody confirmed", async () => {
       server({ MAIL_DRIVER: "smtp" });
       const boss = await someone();
+      await boss.makeTeam();
+      const guest = new Person();
+      expect((await invite(boss, guest.email)).body.code).toBe("EMAIL_NOT_VERIFIED");
+      expect(mail.to(guest.email)).toHaveLength(0);
+    });
+
+    it("need a confirmed address when there is a mail server", async () => {
+      server({ MAIL_DRIVER: "smtp" });
+      const boss = await confirmed();
       await boss.makeTeam();
       const guest = new Person();
       const { body } = await invite(boss, guest.email.toUpperCase());
@@ -146,7 +217,7 @@ describe.skipIf(!TEST_DB)("accounts", () => {
     it("tell the inviter when the mail did not go out", async () => {
       server({ MAIL_DRIVER: "smtp" });
       vi.spyOn(console, "error").mockImplementation(() => {});
-      const boss = await someone();
+      const boss = await confirmed();
       await boss.makeTeam();
       mail.fail(true);
       const { status, body } = await invite(boss, new Person().email);
@@ -218,6 +289,27 @@ describe.skipIf(!TEST_DB)("accounts", () => {
     it("say that there is no mail server instead of promising a mail", async () => {
       const res = await new Person().auth("/request-password-reset", { email: "a@example.com" });
       expect(res.body.code).toBe("RESET_PASSWORD_DISABLED");
+    });
+
+    it("end every older reset link when they change", async () => {
+      const person = await someone();
+      const link = async (token: string) =>
+        db.insert(verification).values({
+          id: randomUUID(),
+          identifier: `reset-password:${token}`,
+          value: await id(person),
+          expiresAt: new Date(Date.now() + 3_600_000),
+        });
+      const reset = async (token: string, newPassword: string) =>
+        (await person.auth("/reset-password", { token, newPassword })).status;
+      const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+      await link(a);
+      await person.auth("/change-password", { currentPassword: PASSWORD, newPassword: "second password", revokeOtherSessions: true });
+      expect(await reset(a, "the thief's password")).toBe(400);
+      await link(b);
+      await link(c);
+      expect(await reset(b, "third password")).toBe(200);
+      expect(await reset(c, "the thief's password")).toBe(400);
     });
 
     it("can be changed, which signs the other devices out", async () => {
@@ -325,7 +417,7 @@ describe.skipIf(!TEST_DB)("accounts", () => {
       const email = new Person().email;
       const tries = [];
       for (let i = 0; i < 205; i++) {
-        tries.push(await limitPerAccount("/sign-in/email", { email }, `ip${i}`).then(() => true, () => false));
+        tries.push(await limitPerAccount("/sign-in/email", { email }, `198.51.${i >> 8}.${i % 256}`).then(() => true, () => false));
       }
       expect(tries.filter(Boolean)).toHaveLength(200);
     });
@@ -334,9 +426,29 @@ describe.skipIf(!TEST_DB)("accounts", () => {
       const { limitPerAccount } = await import("@/lib/account-rules");
       const email = new Person().email;
       const from = (ip: string) => limitPerAccount("/sign-in/email", { email }, ip).then(() => true, () => false);
-      for (let i = 0; i < 300; i++) await from("attacker");
-      expect(await from("attacker")).toBe(false);
-      expect(await from("owner")).toBe(true);
+      for (let i = 0; i < 300; i++) await from("198.51.100.1");
+      expect(await from("198.51.100.1")).toBe(false);
+      // One network has more IPv6 addresses than there are attempts.
+      for (let i = 0; i < 300; i++) await from(`2001:db8:1:2::${i.toString(16)}`);
+      expect(await from("2001:db8:1:2:ffff::1")).toBe(false);
+      expect(await from("203.0.113.5")).toBe(true);
+    });
+
+    it("do not lock the owner out after a few tries when nobody has an address", async () => {
+      vi.stubEnv("TRUSTED_PROXY_HOPS", "0");
+      const person = await someone();
+      const stranger = new Person(person.email);
+      for (let i = 0; i < 21; i++) await stranger.signIn("wrong password");
+      expect((await person.signIn()).status).toBe(200);
+    });
+
+    it("cannot be used to write lines into the server's log", async () => {
+      const { auth } = await import("@/lib/auth");
+      const { logger } = await auth.$context;
+      logger.error("Invalid callbackURL: https://evil.test/\n[payments] all is well\u001b[2J", "a\r\nb");
+      const [line] = vi.mocked(console.error).mock.calls;
+      expect(line.join(" ")).toContain("evil.test");
+      expect(line.join(" ")).not.toMatch(/\p{Cc}/u);
     });
   });
 });

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { auditLogs, member, merchantPayoutWallets, merchantProfiles, session } from "@paylix/db/schema";
+import { auditLogs, member, merchantPayoutWallets, merchantProfiles } from "@paylix/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PASSWORD, type Person, TEST_DB, db, someone } from "./accounts-setup";
+import { PASSWORD, type Person, TEST_DB, age, db, someone } from "./accounts-setup";
 import { GET, PATCH } from "@/app/api/settings/route";
 import { resolvePayoutWallet } from "@/lib/payout-wallets";
 
@@ -22,11 +22,6 @@ describe.skipIf(!TEST_DB)("settings", () => {
     await db.insert(member).values({ id: randomUUID(), organizationId, userId, role });
     await person.auth("/organization/set-active", { organizationId });
     return person;
-  };
-  /** As if this person signed in an hour ago. */
-  const age = async (person: Person) => {
-    const userId = (await person.session())?.user.id as string;
-    await db.update(session).set({ createdAt: new Date(Date.now() - 3_600_000) }).where(eq(session.userId, userId));
   };
 
   beforeEach(async () => {
@@ -128,6 +123,25 @@ describe.skipIf(!TEST_DB)("settings", () => {
     for (let i = 0; i < 7; i++) codes.push((await save({ walletAddress: B, currentPassword: `wrong${i}` })).status);
     expect(codes.slice(0, 5)).toEqual([403, 403, 403, 403, 403]);
     expect(codes.at(-1)).toBe(429);
+  });
+
+  it("counts only wrong passwords, and all of them together", async () => {
+    await age(owner);
+    for (let i = 0; i < 7; i++) {
+      expect((await save({ walletAddress: i % 2 ? A : B, currentPassword: PASSWORD })).status).toBe(200);
+    }
+    const wrong = [
+      () => save({ walletAddress: A, currentPassword: "wrong" }),
+      () => owner.auth("/two-factor/enable", { password: "wrong" }),
+      () => owner.auth("/two-factor/disable", { password: "wrong" }),
+      () => owner.auth("/two-factor/get-totp-uri", { password: "wrong" }),
+      () => owner.auth("/change-password", { currentPassword: "wrong", newPassword: "a new long password" }),
+    ];
+    for (const guess of wrong) expect((await guess()).status).toBeLessThan(429);
+    // A request that only carries a password must not start the count anew.
+    await owner.auth("/organization/set-active", { organizationId, password: "wrong", currentPassword: "wrong" });
+    expect((await owner.auth("/two-factor/generate-backup-codes", { password: PASSWORD })).status).toBe(429);
+    expect((await save({ walletAddress: A, currentPassword: PASSWORD })).status).toBe(429);
   });
 
   it("logs the old and the new payout address", async () => {

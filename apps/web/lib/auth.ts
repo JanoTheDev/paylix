@@ -6,7 +6,18 @@ import { organization, twoFactor } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { accountEvents } from "./account-events";
 import { appUrl, mailIsSetUp, sendAccountMail } from "./account-mail";
-import { assertMaySignUp, homeTeam, limitPerAccount, rememberTeam } from "./account-rules";
+import {
+  assertMaySignUp,
+  countPasswordTry,
+  endResetLinks,
+  givesPower,
+  homeTeam,
+  isFresh,
+  limitPerAccount,
+  openInvitation,
+  passwordWasRight,
+  rememberTeam,
+} from "./account-rules";
 import { CLIENT_IP_HEADER } from "./client-ip";
 import { db } from "./db";
 import { checkRateLimitAsync } from "./rate-limit";
@@ -18,7 +29,22 @@ type Rule = { window: number; max: number };
 const roomierWithoutAddress = (request: Request, rule: Rule): Rule =>
   request.headers.has(CLIENT_IP_HEADER) ? rule : { window: 10, max: 30 };
 
+/** Library routes for somebody signed in that check the password, and fail when it is wrong. */
+const TAKES_PASSWORD =
+  /^\/(change-password|verify-password|two-factor\/(enable|disable|generate-backup-codes|get-totp-uri))$/;
+const NEEDS_CONFIRMED_ADDRESS = ["/two-factor/enable", "/organization/invite-member"];
+
 export const auth = betterAuth({
+  logger: {
+    // It logs addresses out of requests as they came. A line break in one would
+    // let a stranger write lines of their own.
+    log: (level, message, ...args) =>
+      console[level](
+        ...[`[auth] ${message}`, ...args].map((part) =>
+          typeof part === "string" ? part.replace(/\p{Cc}+/gu, " ") : part,
+        ),
+      ),
+  },
   baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -27,6 +53,13 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     revokeSessionsOnPasswordReset: true,
+    onPasswordReset: async ({ user }) => {
+      await endResetLinks(user.id);
+      // Whoever opened a mailed link reads this mailbox.
+      if (withMail) {
+        await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
+      }
+    },
     // Without a mail server the operator makes the link, see packages/db/scripts/reset-link.mjs.
     ...(withMail && {
       // Not awaited: the time a mail takes would tell whether the account exists.
@@ -38,10 +71,6 @@ export const auth = betterAuth({
           url: appUrl(`/reset-password?token=${token}`),
           note: "This link works once, for one hour. If this was not you, you can ignore this mail: your password stays the same.",
         });
-      },
-      // Whoever opened the link reads this mailbox.
-      onPasswordReset: async ({ user }) => {
-        await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, user.id));
       },
     }),
   },
@@ -74,9 +103,12 @@ export const auth = betterAuth({
     },
     session: {
       create: {
-        before: async (session) => ({
-          data: { ...session, activeOrganizationId: await homeTeam(session.userId) },
-        }),
+        before: async (session, ctx) => {
+          // Two-step login copies the session it replaces; a new password only knows it.
+          const replaced = ctx?.path === "/change-password" ? ctx.context.session?.session : session;
+          const current = (replaced as { activeOrganizationId?: string | null } | undefined)?.activeOrganizationId;
+          return { data: { ...session, activeOrganizationId: await homeTeam(session.userId, current) } };
+        },
       },
       update: {
         after: async (session) => {
@@ -103,21 +135,60 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
-      await limitPerAccount(ctx.path, ctx.body, ctx.headers?.get(CLIENT_IP_HEADER) ?? "");
-      if (withMail && ctx.path === "/two-factor/enable") {
-        // Else a stranger who registered somebody's address could lock them out of it.
-        const session = await getSessionFromCtx(ctx);
-        if (session && !session.user.emailVerified) {
+      const { path, body } = ctx;
+      await limitPerAccount(path, body, ctx.headers?.get(CLIENT_IP_HEADER) ?? "");
+      if (path === "/organization/accept-invitation" && !(await openInvitation(String(body?.invitationId)))) {
+        throw new APIError("BAD_REQUEST", {
+          code: "INVITATION_NOT_FOUND",
+          message: "This invitation cannot be used any more. Ask for a new one.",
+        });
+      }
+
+      const power = givesPower(path, body);
+      const takesPassword = TAKES_PASSWORD.test(path);
+      if (!power && !takesPassword && !NEEDS_CONFIRMED_ADDRESS.includes(path)) return;
+      const session = await getSessionFromCtx(ctx);
+      if (!session) return; // The route itself refuses.
+
+      // Else a stranger who registered somebody's address could lock them out of
+      // it, or have us mail invitations in their name.
+      if (withMail && NEEDS_CONFIRMED_ADDRESS.includes(path) && !session.user.emailVerified) {
+        throw new APIError("FORBIDDEN", {
+          code: "EMAIL_NOT_VERIFIED",
+          message: "Confirm your email address first.",
+        });
+      }
+      if (takesPassword) await countPasswordTry(session.user.id);
+      if (power && !isFresh(session.session)) {
+        const password = body?.currentPassword;
+        if (typeof password !== "string" || !password) {
           throw new APIError("FORBIDDEN", {
-            code: "EMAIL_NOT_VERIFIED",
-            message: "Confirm your email address first.",
+            code: "password_required",
+            message: "Enter your password to change what somebody may do.",
           });
         }
+        await countPasswordTry(session.user.id);
+        await ctx.context.password.checkPassword(session.user.id, { ...ctx, body: { password } }).catch(() => {
+          throw new APIError("FORBIDDEN", { code: "wrong_password", message: "This password is not correct." });
+        });
+        await passwordWasRight(session.user.id);
       }
     }),
+    after: createAuthMiddleware(async (ctx) => {
+      if (!TAKES_PASSWORD.test(ctx.path) || ctx.context.returned instanceof Error) return;
+      const session = ctx.context.newSession ?? (await getSessionFromCtx(ctx));
+      if (!session) return;
+      await passwordWasRight(session.user.id);
+      if (ctx.path === "/change-password") await endResetLinks(session.user.id);
+    }),
   },
-  // It lists the secret ids of all invitations for an address, to anybody who registered it.
-  disabledPaths: ["/organization/list-user-invitations"],
+  // They list the secret ids of invitations: to anybody who registered the address,
+  // or to an old stolen session. Our own team route knows what to leave out.
+  disabledPaths: [
+    "/organization/list-user-invitations",
+    "/organization/list-invitations",
+    "/organization/get-full-organization",
+  ],
   advanced: {
     // Set by the auth route, which drops any value the client sent.
     ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
@@ -139,6 +210,8 @@ export const auth = betterAuth({
       // Else whoever registers an invited address first gets into the team.
       // Without mail only the secret link leads to the invitation.
       requireEmailVerificationOnInvitation: withMail,
+      // Else one that does not work any more would keep its address from being invited.
+      cancelPendingInvitationsOnReInvite: true,
     }),
     twoFactor({ issuer: "Paylix" }),
     accountEvents,

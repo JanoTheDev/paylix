@@ -63,13 +63,11 @@ export function checkRateLimit(
   return { ok: true, remaining: limit - bucket.count, resetMs };
 }
 
-/**
- * Clear a key's bucket (e.g., after a successful operation that shouldn't
- * count against the limit in the traditional sense). Rarely needed — most
- * callers just let the window expire naturally.
- */
-export function resetRateLimit(key: string): void {
+/** Starts a count anew, for example after the right password. */
+export async function resetRateLimit(key: string): Promise<void> {
   buckets.delete(key);
+  // If Redis is away the count ends with its window.
+  await getRedis()?.del(`rl:${key}`).catch(() => {});
 }
 
 /**

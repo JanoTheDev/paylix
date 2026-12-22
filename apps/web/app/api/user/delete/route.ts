@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { member, organization, user } from "@paylix/db/schema";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
 import { getDashboardLivemode } from "@/lib/request-mode";
@@ -19,7 +20,11 @@ const deleteSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const requestHeaders = await headers();
+  if (hasBearer(requestHeaders)) {
+    return apiError("unauthorized", "This endpoint does not accept API keys", 401);
+  }
+  const session = await auth.api.getSession({ headers: requestHeaders });
   if (!session) {
     return apiError("unauthorized", "Not signed in", 401);
   }

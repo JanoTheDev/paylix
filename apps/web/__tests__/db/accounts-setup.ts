@@ -4,6 +4,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { createDb } from "@paylix/db/client";
+import { session } from "@paylix/db/schema";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? "";
@@ -112,8 +114,8 @@ export class Person {
 
   /** One of the app's own routes, as this person. */
   // biome-ignore lint/suspicious/noExplicitAny: every route has its own params and answer
-  async call(handler: (request: Request, context: any) => Promise<Response>, options: { method?: string; body?: unknown; params?: Record<string, string> } = {}): Promise<{ status: number; body: any }> {
-    state.headers = this.headers();
+  async call(handler: (request: Request, context: any) => Promise<Response>, options: { method?: string; body?: unknown; params?: Record<string, string>; headers?: Record<string, string> } = {}): Promise<{ status: number; body: any }> {
+    state.headers = this.headers(options.headers);
     const request = new Request("http://localhost:3000/api/x", {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers: state.headers,
@@ -124,6 +126,12 @@ export class Person {
     });
     return { status: res.status, body: await res.json().catch(() => null) };
   }
+}
+
+/** As if this person signed in an hour ago. */
+export async function age(person: Person): Promise<void> {
+  const userId = (await person.session())?.user.id as string;
+  await db.update(session).set({ createdAt: new Date(Date.now() - 3_600_000) }).where(eq(session.userId, userId));
 }
 
 export async function someone(): Promise<Person> {

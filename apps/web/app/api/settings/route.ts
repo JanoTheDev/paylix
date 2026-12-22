@@ -8,14 +8,15 @@ import {
 } from "@paylix/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { APIError } from "better-auth/api";
 import { z } from "zod";
 import { isUnavailableNetwork, UNAVAILABLE_NETWORK_MESSAGE } from "@/app/_lib/utxo-payments";
+import { isFresh } from "@/lib/account-rules";
 import { apiError } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isServedNetwork } from "@/lib/deployment";
-import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { type ActiveOrgContext, resolveActiveOrg } from "@/lib/require-active-org";
 import { clientIp } from "../_shared/client-ip";
 import { parseWith, readJsonBody } from "../_shared/http";
@@ -307,26 +308,23 @@ async function checkPayout(
   return { ok: true, moved: byDefault || Object.keys(moved.networks).length > 0 ? moved : null };
 }
 
-const FRESH_SIGN_IN_MS = 15 * 60 * 1000;
-
 /** A borrowed or stolen session must not be enough to send the money elsewhere. */
 async function confirmIdentity(
   request: Request,
-  { session, userId }: ActiveOrgContext,
+  { session }: ActiveOrgContext,
   password: string | undefined,
 ): Promise<NextResponse | null> {
-  if (Date.now() - new Date(session.session.createdAt).getTime() < FRESH_SIGN_IN_MS) return null;
+  if (isFresh(session.session)) return null;
   if (!password) {
     return apiError("password_required", "Enter your password to change where payments go.", 403);
-  }
-  const limit = await checkRateLimitAsync(`confirm-password:${userId}`, 5, 15 * 60_000);
-  if (!limit.ok) {
-    return apiError("rate_limited", "Too many wrong passwords. Try again in 15 minutes.", 429);
   }
   try {
     await auth.api.verifyPassword({ body: { password }, headers: request.headers });
     return null;
-  } catch {
-    return apiError("wrong_password", "This password is not correct.", 403);
+  } catch (error) {
+    // lib/auth.ts counts the tries.
+    return error instanceof APIError && error.status === "TOO_MANY_REQUESTS"
+      ? apiError("rate_limited", error.message, 429)
+      : apiError("wrong_password", "This password is not correct.", 403);
   }
 }

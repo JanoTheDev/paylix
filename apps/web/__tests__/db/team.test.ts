@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { auditLogs, member, user } from "@paylix/db/schema";
+import { auditLogs, invitation, member, user } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type Person, TEST_DB, db, someone } from "./accounts-setup";
+import { PASSWORD, Person, TEST_DB, age, db, someone } from "./accounts-setup";
 import { POST as MODE } from "@/app/api/mode/route";
 import { GET as TEAM } from "@/app/api/settings/team/route";
 import { POST as DELETE_ACCOUNT } from "@/app/api/user/delete/route";
@@ -38,8 +38,60 @@ describe.skipIf(!TEST_DB)("a team and its people", () => {
     expect(seen.members).toHaveLength(3);
   });
 
+  it("lists only invitations that still work, and an owner's only to owners", async () => {
+    const asked = async (role: string) =>
+      (await owner.auth("/organization/invite-member", { email: new Person().email, role })).body.id as string;
+    const [works, expired, forOwner] = [await asked("member"), await asked("member"), await asked("owner")];
+    await db.update(invitation).set({ expiresAt: new Date(0) }).where(eq(invitation.id, expired));
+    const seen = async (person: Person) =>
+      (await person.call(TEAM)).body.pending.map((p: { id: string }) => p.id).sort();
+    expect(await seen(owner)).toEqual([works, forOwner].sort());
+    expect(await seen(await join("admin"))).toEqual([works]);
+  });
+
+  it("keeps the link of an admin's invitation from a borrowed old session", async () => {
+    const email = new Person().email;
+    const { body } = await owner.auth("/organization/invite-member", { email, role: "admin" });
+    await age(owner);
+    const seen = (await owner.call(TEAM)).body;
+    expect(seen.pending).toMatchObject([{ email, id: null, link: null }]);
+    for (const path of ["/organization/list-invitations", "/organization/get-full-organization"]) {
+      expect(JSON.stringify((await owner.auth(path)).body)).not.toContain(body.id);
+    }
+    const again = await owner.auth("/organization/invite-member", { email, role: "member", resend: true });
+    expect(JSON.stringify(again.body)).not.toContain(body.id);
+  });
+
+  it("asks for the password before somebody gets more power, unless you just signed in", async () => {
+    const other = await join("member");
+    const [row] = await db.select().from(member).where(eq(member.userId, await id(other)));
+    await age(owner);
+    const invite = (role: unknown, extra = {}) =>
+      owner.auth("/organization/invite-member", { email: new Person().email, role, ...extra });
+    const raise = (extra = {}) =>
+      owner.auth("/organization/update-member-role", { memberId: row.id, role: "admin", ...extra });
+    for (const role of ["admin", "owner", ["member", "admin"], "member,admin"]) {
+      expect(await invite(role)).toMatchObject({ status: 403, body: { code: "password_required" } });
+    }
+    expect(await raise()).toMatchObject({ status: 403, body: { code: "password_required" } });
+    expect(await raise({ currentPassword: "wrong" })).toMatchObject({ status: 403, body: { code: "wrong_password" } });
+    expect((await invite("member")).status).toBe(200);
+    expect((await invite("admin", { currentPassword: PASSWORD })).status).toBe(200);
+    expect((await raise({ currentPassword: PASSWORD })).status).toBe(200);
+  });
+
   it("refuses a switch of mode that names none", async () => {
     expect((await owner.call(MODE, { body: null })).status).toBe(400);
+  });
+
+  it("does not delete an account for a request with an API key next to the cookie", async () => {
+    const person = await someone();
+    const res = await person.call(DELETE_ACCOUNT, {
+      body: { confirmEmail: person.email },
+      headers: { authorization: "Bearer sk_test_x" },
+    });
+    expect(res.status).toBe(401);
+    expect(await db.select().from(user).where(eq(user.email, person.email))).toHaveLength(1);
   });
 
   it("shuts a removed member out at once", async () => {

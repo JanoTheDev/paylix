@@ -60,12 +60,12 @@ describe("resetRateLimit", () => {
     __clearAllBuckets();
   });
 
-  it("clears a key's bucket", () => {
+  it("clears a key's bucket", async () => {
     checkRateLimit("ip:6", 1, 60_000, 1000);
     const rBefore = checkRateLimit("ip:6", 1, 60_000, 1001);
     expect(rBefore.ok).toBe(false);
 
-    resetRateLimit("ip:6");
+    await resetRateLimit("ip:6");
 
     const rAfter = checkRateLimit("ip:6", 1, 60_000, 1002);
     expect(rAfter.ok).toBe(true);
