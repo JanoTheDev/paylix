@@ -166,12 +166,12 @@ export default function EndpointView({
       <div className="rounded-lg border border-border bg-surface-1 px-5 py-2">
         <KeyValueList
           items={[
-            { label: "URL", value: endpoint.url, mono: true },
+            { label: "URL", value: <span className="break-all">{endpoint.url}</span>, mono: true },
             {
               label: "Status",
               value: <StatusBadge kind="webhook" status={endpoint.isActive ? "active" : "disabled"} />,
             },
-            { label: "Events", value: endpoint.events.join(", "), mono: true },
+            { label: "Events", value: <span className="[overflow-wrap:anywhere]">{endpoint.events.join(", ")}</span>, mono: true },
             { label: "Created", value: formatDate(endpoint.createdAt) },
           ]}
         />
