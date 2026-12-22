@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
   AddressText,
   Amount,
@@ -12,8 +13,12 @@ import {
   Section,
   StatusBadge,
 } from "@/components/paykit";
+import { MetadataEditor } from "@/components/metadata-editor";
 import { Badge } from "@/components/ui/badge";
-import { formatAmount } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/error-message";
+import { formatAmount, formatDateTime } from "@/lib/format";
+import { send } from "@/lib/send";
 
 interface PaymentDetail {
   id: string;
@@ -76,6 +81,37 @@ const REFUND_STATUS_VARIANT: Record<string, "success" | "warning" | "destructive
     failed: "destructive",
   };
 
+function PaymentMetadata({ id, saved }: { id: string; saved: Record<string, string> }) {
+  const [metadata, setMetadata] = useState(saved);
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await send("PATCH", `/api/payments/${id}`, { metadata });
+      toast.success("Notes saved");
+    } catch (err) {
+      toast.error(errorMessage(err, "The notes could not be saved. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <MetadataEditor
+        className="w-full"
+        value={metadata}
+        onChange={setMetadata}
+        description="Your own notes on this payment. The API shows them too."
+      />
+      <Button variant="outline" size="sm" onClick={() => void save()} disabled={saving}>
+        {saving ? "Saving…" : "Save notes"}
+      </Button>
+    </div>
+  );
+}
+
 export function PaymentDetailDrawer({ paymentId, onClose }: Props) {
   const [data, setData] = useState<Composite | null>(null);
   const [loading, setLoading] = useState(false);
@@ -103,18 +139,14 @@ export function PaymentDetailDrawer({ paymentId, onClose }: Props) {
           signal: controller.signal,
         });
         if (isStale()) return;
-        if (!res.ok) throw new Error(`Request failed (${res.status})`);
-        const json = (await res.json()) as Composite;
+        const json = await res.json().catch(() => null);
         if (isStale()) return;
-        setData(json);
+        if (!res.ok || !json) throw new Error(errorMessage(json, "Please try again."));
+        setData(json as Composite);
       } catch (err) {
         if (isStale()) return;
         setData(null);
-        setError(
-          err instanceof Error
-            ? `Couldn't load this payment: ${err.message}`
-            : "Couldn't load this payment.",
-        );
+        setError(errorMessage(err, "Please try again."));
       } finally {
         if (!isStale()) setLoading(false);
       }
@@ -187,7 +219,7 @@ export function PaymentDetailDrawer({ paymentId, onClose }: Props) {
                 { label: "Chain", value: p.chain, mono: true },
                 {
                   label: "Created",
-                  value: new Date(p.createdAt).toLocaleString(),
+                  value: formatDateTime(p.createdAt),
                 },
                 {
                   label: "Tx hash",
@@ -291,7 +323,7 @@ export function PaymentDetailDrawer({ paymentId, onClose }: Props) {
                         networkKey={p.chain}
                         className="text-[11px] text-foreground-dim"
                       />{" "}
-                      · {new Date(r.createdAt).toLocaleString()}
+                      · {formatDateTime(r.createdAt)}
                     </p>
                   </li>
                 ))}
@@ -328,17 +360,7 @@ export function PaymentDetailDrawer({ paymentId, onClose }: Props) {
             )}
           </Section>
 
-          {p.metadata && Object.keys(p.metadata).length > 0 && (
-            <Section title="Metadata">
-              <KeyValueList
-                items={Object.entries(p.metadata).map(([k, v]) => ({
-                  label: k,
-                  value: String(v),
-                  mono: true,
-                }))}
-              />
-            </Section>
-          )}
+          <PaymentMetadata key={p.id} id={p.id} saved={p.metadata ?? {}} />
         </div>
       ) : null}
     </DetailDrawer>
