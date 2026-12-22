@@ -1,6 +1,7 @@
 import type { Database } from "@paylix/db/client";
 import {
   type CheckoutSession,
+  checkoutSessions,
   customers,
   invoiceLineItems,
   invoices,
@@ -18,14 +19,18 @@ type Customer = typeof customers.$inferSelect;
 
 /**
  * The recorded payment of this event, if there is one. A row without a log
- * index is older than that column and stands for its whole transaction. The same
- * transaction in another block was mined again after a reorganisation, with new
- * log positions.
+ * index is older than that column and stands for its whole transaction.
+ *
+ * The same transaction in another block was mined again after a reorganisation,
+ * with new log positions. Then only `owner` tells its payments apart.
+ * shortcut: two charges of one customer in one transaction count as the same
+ * then, store the subscription on the payment if anybody batches charges.
  */
 export async function findRecordedPayment(
   tx: Pick<Database, "select">,
   event: Pick<ChainEvent, "networkKey" | "txHash" | "blockNumber">,
   logIndex: number | null,
+  owner?: { sessionId: string } | { customerId: string },
 ) {
   const block = event.blockNumber === null ? null : Number(event.blockNumber);
   const rows = await tx
@@ -34,15 +39,22 @@ export async function findRecordedPayment(
       fee: payments.fee,
       logIndex: payments.logIndex,
       blockNumber: payments.blockNumber,
+      customerId: payments.customerId,
+      sessionId: checkoutSessions.id,
     })
     .from(payments)
+    .leftJoin(checkoutSessions, eq(checkoutSessions.paymentId, payments.id))
     .where(and(eq(payments.chain, event.networkKey), eq(payments.txHash, event.txHash)));
-  return rows.find(
-    (row) =>
-      row.logIndex === null ||
-      row.logIndex === logIndex ||
-      (block !== null && row.blockNumber !== null && row.blockNumber !== block),
-  );
+  return rows.find((row) => {
+    if (row.logIndex === null) return true;
+    if (block === null || row.blockNumber === null || row.blockNumber === block) {
+      return row.logIndex === logIndex;
+    }
+    if (!owner) return false;
+    return "sessionId" in owner
+      ? row.sessionId === owner.sessionId
+      : row.customerId === owner.customerId;
+  });
 }
 
 /** The tax inside `amountCents`, when a full charge of `fullCents` holds `taxCents`. */
@@ -84,6 +96,7 @@ export async function upsertSessionCustomer(
         ),
       );
   let [customer] = await find();
+  const isPublic = !!(session.paymentLinkId || session.restartedFrom);
 
   const details = {
     walletAddress: wallet,
@@ -103,10 +116,7 @@ export async function upsertSessionCustomer(
         customerId: customerIdentifier,
         ...details,
         // Mails to this address will carry the customer's portal link.
-        email:
-          session.customerId && (session.paymentLinkId || session.restartedFrom)
-            ? null
-            : details.email,
+        email: session.customerId && isPublic ? null : details.email,
         livemode,
       })
       .onConflictDoNothing()
@@ -117,9 +127,12 @@ export async function upsertSessionCustomer(
   }
 
   if (!isTheirSession(session, customer, wallet)) return customer;
+  // The wallet proves who paid, not who typed the address in an open checkout.
+  const emailIsTheirs = !!session.customerId && !isPublic;
   const patch: Partial<typeof customers.$inferInsert> = Object.fromEntries(
     Object.entries(details).filter(
-      ([key, value]) => value && !customer[key as keyof typeof details],
+      ([key, value]) =>
+        value && !customer[key as keyof typeof details] && (key !== "email" || emailIsTheirs),
     ),
   );
   // A deleted customer who pays again is a customer again.

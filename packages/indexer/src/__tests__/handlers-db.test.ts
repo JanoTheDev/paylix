@@ -1,5 +1,7 @@
 import {
   auditLogs,
+  checkoutSessions,
+  couponRedemptions,
   coupons,
   customers,
   invoices,
@@ -30,6 +32,7 @@ import {
   USDC,
   webhooksOf,
 } from "./setup-db";
+import type { ChainEvent } from "../events";
 import { handleEvent } from "../handlers";
 import { hashSessionId } from "../session-match";
 
@@ -388,6 +391,37 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect(kinds().filter((kind) => kind === "trial-converted")).toHaveLength(1);
     });
 
+    it("tells two trials of one wallet and one price apart", async () => {
+      const [a, b] = [await makeTrial(), await makeTrial()];
+      await db
+        .update(subscriptions)
+        .set({ subscriberAddress: a.subscriber })
+        .where(eq(subscriptions.id, b.trial.id));
+      await handleEvent(creationFor(b.session, { subscriber: a.subscriber }));
+      expect((await reloadSubscription(b.trial.id)).status).toBe("active");
+      expect((await reloadSubscription(a.trial.id)).status).toBe("trialing");
+    });
+
+    it("is not started by another contract", async () => {
+      const { session, trial, subscriber } = await makeTrial();
+      const elsewhere = creationFor(session, { subscriber }, { contract: hex(20) });
+      expect(await handleEvent(elsewhere)).toMatchObject({ done: false, final: true });
+      expect((await reloadSubscription(trial.id)).status).toBe("trialing");
+    });
+
+    it("does not book a stranger's subscription on a cancelled trial", async () => {
+      const { session, trial } = await makeTrial({
+        status: "cancelled",
+        pendingPermitSignature: null,
+      });
+      await db
+        .update(checkoutSessions)
+        .set({ subscriptionId: trial.id })
+        .where(eq(checkoutSessions.id, session.id));
+      expect(await handleEvent(creationFor(session))).toMatchObject({ done: false, final: true });
+      expect(await paymentsOf(team.id)).toHaveLength(0);
+    });
+
     it("takes the discounted first charge that was signed, and no other", async () => {
       const { session, trial, subscriber } = await makeTrial();
       const signed = signedTrial(session, team.wallet);
@@ -501,6 +535,55 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
         new Date("2026-03-30T00:00:00Z"),
       );
+    });
+
+    it("does not count a period twice when several charges are read late", async () => {
+      const sub = await makeSubscription(team, {
+        nextChargeDate: new Date("2026-03-01T00:00:00Z"),
+      });
+      chainSays("active", "2026-04-30T00:00:00Z");
+      await handleEvent(charged(sub));
+      await handleEvent(charged(sub, { timestamp: at("2026-03-31T00:00:00Z") }));
+      expect((await reloadSubscription(sub.id)).nextChargeDate).toEqual(
+        new Date("2026-04-30T00:00:00Z"),
+      );
+      expect(await paymentsOf(team.id)).toHaveLength(2);
+    });
+
+    it("only records a charge that later ones have overtaken", async () => {
+      const lease = new Date(Date.now() + 300_000);
+      const before = {
+        status: "past_due" as const,
+        pastDueSince: new Date("2026-05-02T00:00:00Z"),
+        chargeFailureCount: 2,
+        lastChargeTxHash: hex(32),
+        chargeLeaseUntil: lease,
+        nextChargeDate: new Date("2026-04-30T00:00:00Z"),
+      };
+      const sub = await makeSubscription(team, before);
+      chainSays("active", "2026-04-30T00:00:00Z");
+      await handleEvent(charged(sub));
+      expect(await reloadSubscription(sub.id)).toMatchObject({ ...before, lastPaymentId: null });
+      expect(await paymentsOf(team.id)).toHaveLength(1);
+      const hooks = await webhooksOf(team);
+      expect(hooks.map((hook) => hook.event).sort()).toEqual([
+        "invoice.issued",
+        "subscription.charged",
+      ]);
+    });
+
+    it("clears the note of a sent charge only when that is the one", async () => {
+      const paid = hex(32);
+      for (const [lastChargeTxHash, left] of [
+        [paid, null],
+        [hex(32), expect.any(String)],
+      ] as const) {
+        const sub = await makeSubscription(team, { lastChargeTxHash });
+        chainSays("active", "2026-03-31T00:00:00Z");
+        const now = charged(sub);
+        await handleEvent(left ? now : ({ ...now, txHash: paid } as ChainEvent));
+        expect((await reloadSubscription(sub.id)).lastChargeTxHash).toEqual(left);
+      }
     });
 
     it("does not revive a cancelled subscription, but records the money", async () => {
@@ -662,7 +745,7 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect(await paymentsOf(team.id)).toMatchObject([{ customerId: victim.id }]);
     });
 
-    it("still fills in the customer's own details from their own wallet", async () => {
+    it("fills in details from the customer's own wallet, but never an address", async () => {
       const wallet = hex(20);
       const [own] = await db
         .insert(customers)
@@ -676,10 +759,37 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       const session = await makeSession(team, {
         customerId: "cust_own",
         paymentLinkId: await makeLink(),
-        buyerEmail: "own@example.com",
+        buyerEmail: "stranger@example.com",
+        buyerCountry: "DE",
       });
       await handleEvent(paymentFor(session, { payer: wallet }));
-      expect((await customerRow(own.id)).email).toBe("own@example.com");
+      expect(await customerRow(own.id)).toMatchObject({ email: null, country: "DE" });
+    });
+
+    it("does not give an address to a wallet that paid before", async () => {
+      const wallet = hex(20);
+      const first = await makeSession(team, { customerId: null });
+      await handleEvent(paymentFor(first, { payer: wallet }));
+      const passedOn = await makeSession(team, {
+        customerId: null,
+        buyerEmail: "stranger@example.com",
+      });
+      await handleEvent(paymentFor(passedOn, { payer: wallet }));
+      const rows = await db.select().from(customers).where(eq(customers.organizationId, team.id));
+      expect(rows).toMatchObject([{ email: null }]);
+    });
+
+    it("takes the address that the merchant's own checkout names", async () => {
+      const [known] = await db
+        .insert(customers)
+        .values({ organizationId: team.id, livemode: false, customerId: "cust_known" })
+        .returning();
+      const session = await makeSession(team, {
+        customerId: "cust_known",
+        buyerEmail: "own@example.com",
+      });
+      await handleEvent(paymentFor(session));
+      expect((await customerRow(known.id)).email).toBe("own@example.com");
     });
 
     it("does not store an address for a named customer that is new", async () => {
@@ -739,5 +849,139 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect(await handleEvent(creationFor(session))).toEqual({ done: true });
       expect((await reloadSubscription(foreign.id)).cancelRequestedAt).toBeNull();
     });
+  });
+
+  describe("limits of coupons and links", () => {
+    const makeCoupon = async (values = {}) =>
+      (
+        await db
+          .insert(coupons)
+          .values({
+            organizationId: team.id,
+            livemode: false,
+            code: hex(4),
+            type: "percent",
+            percentOff: 90,
+            duration: "once",
+            maxRedemptions: 1,
+            ...values,
+          })
+          .returning()
+      )[0];
+    const cheap = (appliedCouponId: string, values = {}) =>
+      makeSession(team, {
+        appliedCouponId,
+        amount: 1_000_000n,
+        subtotalAmount: 10_000_000n,
+        discountAmount: 9_000_000n,
+        discountCents: 900,
+        ...values,
+      });
+    const uses = async (id: string) =>
+      (await db.select().from(coupons).where(eq(coupons.id, id)))[0].redemptionCount;
+
+    it.each(["one_time", "subscription"] as const)(
+      "hold for who pays the contract directly (%s)",
+      async (type) => {
+        const coupon = await makeCoupon();
+        const pay = async () => {
+          const session = await cheap(coupon.id, { type });
+          return handleEvent(
+            type === "one_time"
+              ? paymentFor(session)
+              : creationFor(session, {
+                  amount: 10_000_000n,
+                  charge: { amount: 1_000_000n, fee: 0n, timestamp: at("2026-01-10T12:00:00Z"), logIndex: 2 },
+                }),
+          );
+        };
+        expect(await pay()).toEqual({ done: true });
+        expect(await pay()).toMatchObject({ done: false, final: true, organizationId: team.id });
+        expect(await uses(coupon.id)).toBe(1);
+        expect(await paymentsOf(team.id)).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ["switched off", { isActive: false }],
+      ["over", { redeemBy: new Date(0) }],
+    ])("refuse a coupon that is %s", async (_name, values) => {
+      const coupon = await makeCoupon(values);
+      expect(await handleEvent(paymentFor(await cheap(coupon.id)))).toMatchObject({ final: true });
+      expect(await uses(coupon.id)).toBe(0);
+    });
+
+    it("refuse a coupon for new customers to one who paid before", async () => {
+      const wallet = hex(20);
+      await handleEvent(paymentFor(await makeSession(team), { payer: wallet }));
+      const coupon = await makeCoupon({ firstTimeCustomerOnly: true });
+      const again = paymentFor(await cheap(coupon.id), { payer: wallet });
+      expect(await handleEvent(again)).toMatchObject({ done: false, final: true });
+      expect(await uses(coupon.id)).toBe(0);
+    });
+
+    it("let a payment through whose use was taken when it was sent", async () => {
+      const coupon = await makeCoupon({ redemptionCount: 1, isActive: false });
+      const session = await cheap(coupon.id, { status: "relaying" });
+      await db.insert(couponRedemptions).values({
+        couponId: coupon.id,
+        organizationId: team.id,
+        checkoutSessionId: session.id,
+        discountCents: 900,
+        livemode: false,
+      });
+      expect(await handleEvent(paymentFor(session))).toEqual({ done: true });
+      expect(await uses(coupon.id)).toBe(1);
+    });
+
+    it("keep the places of a link", async () => {
+      const [link] = await db
+        .insert(paymentLinks)
+        .values({
+          organizationId: team.id,
+          livemode: false,
+          productId: team.product.id,
+          name: "L",
+          maxRedemptions: 1,
+        })
+        .returning();
+      const visit = (values = {}) => makeSession(team, { paymentLinkId: link.id, ...values });
+      const sent = await visit({ status: "relaying" });
+      expect(await handleEvent(paymentFor(await visit()))).toMatchObject({ final: true });
+      expect(await handleEvent(paymentFor(sent))).toEqual({ done: true });
+    });
+  });
+
+  it("records the second order of a transaction that was mined again", async () => {
+    const [a, b] = [await makeSession(team), await makeSession(team)];
+    const txHash = hex(32);
+    await handleEvent(paymentFor(a, {}, { txHash, blockNumber: 50n, logIndex: 1 }));
+    // On the first order's old position it is refused aloud, so it is kept.
+    const clash = paymentFor(b, {}, { txHash, blockNumber: 51n, logIndex: 1 });
+    await expect(handleEvent(clash)).rejects.toThrow();
+    await handleEvent(paymentFor(b, {}, { txHash, blockNumber: 51n, logIndex: 4 }));
+    await handleEvent(paymentFor(a, {}, { txHash, blockNumber: 51n, logIndex: 2 }));
+    expect(await paymentsOf(team.id)).toHaveLength(2);
+  });
+
+  it("records one payment for a creation kept without its charge", async () => {
+    const session = await makeSession(team, { type: "subscription" });
+    const created = creationFor(session) as ChainEvent<"SubscriptionCreated">;
+    const { charge, ...args } = created.args;
+    state.chain = {
+      status: "active",
+      nextChargeDate: new Date((Number(charge!.timestamp) + MONTH) * 1000),
+      interval: BigInt(MONTH),
+      amount: 10_000_000n,
+    };
+    await handleEvent({ ...created, args });
+    await handleEvent(
+      event(
+        "SubscriptionPaymentReceived",
+        { ...args, fee: 50_000n, timestamp: charge!.timestamp },
+        { txHash: created.txHash, blockNumber: created.blockNumber, logIndex: 1 },
+      ),
+    );
+    expect(await paymentsOf(team.id)).toMatchObject([{ fee: 5 }]);
   });
 });

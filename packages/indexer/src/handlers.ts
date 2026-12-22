@@ -22,6 +22,7 @@ import { sendSubscriptionEmail } from "./emails/send-subscription-email";
 import { sendTrialEmail } from "./emails/send-trial-email";
 import type { ChainEvent } from "./events";
 import { sendInvoiceEmail } from "./invoices/send-email";
+import { takeLimits } from "./limits";
 import {
   findRecordedPayment,
   isTheirSession,
@@ -81,7 +82,7 @@ async function onPayment(event: ChainEvent<"PaymentReceived">): Promise<Outcome>
   const result = await db.transaction(async (tx) => {
     // The lock makes a second payment of the same order wait for the first.
     const session = await lockSession(tx, sessionId);
-    if (await findRecordedPayment(tx, event, event.logIndex)) return DONE;
+    if (await findRecordedPayment(tx, event, event.logIndex, { sessionId })) return DONE;
     const wrong = sessionProblem(session, await expectedOf(tx, session), {
       ...args,
       networkKey,
@@ -89,6 +90,8 @@ async function onPayment(event: ChainEvent<"PaymentReceived">): Promise<Outcome>
       interval: null,
     });
     if (wrong) return wrong;
+    const spent = await takeLimits(tx, session, args.payer);
+    if (spent) return refusal(session, spent);
 
     const customer = await upsertSessionCustomer(tx, session, args.payer, livemode);
     const money = sessionMoney(session);
@@ -151,8 +154,8 @@ async function onSubscriptionCreated(event: ChainEvent<"SubscriptionCreated">): 
     return { done: false, reason: "No checkout belongs to this subscription" };
   }
 
-  // Kept by an older version without its first charge: the chain still knows
-  // the date, the fee is lost.
+  // Kept by an older version without its first charge. The chain still knows the
+  // date; the charge was kept as an event of its own and brings the fee.
   let charge = args.charge;
   if (!charge) {
     const chain = await readChainSubscription(event.networkKey, event.contract, args.subscriptionId);
@@ -160,7 +163,7 @@ async function onSubscriptionCreated(event: ChainEvent<"SubscriptionCreated">): 
       amount: args.amount,
       fee: 0n,
       timestamp: BigInt(chain.nextChargeDate.getTime() / 1000) - args.interval,
-      logIndex: event.logIndex ?? 0,
+      logIndex: null,
     };
   }
   const first = { ...event, args: { ...args, charge } };
@@ -187,14 +190,9 @@ async function startSubscription(event: FirstEvent, sessionId: string): Promise<
     if (wrong) return wrong;
     const price = await priceOf(tx, session);
     const short = firstChargeProblem(charge.amount, price.first);
-    if (short) {
-      return {
-        done: false as const,
-        reason: short,
-        final: true,
-        organizationId: session.organizationId,
-      };
-    }
+    if (short) return refusal(session, short);
+    const spent = await takeLimits(tx, session, args.subscriber);
+    if (spent) return refusal(session, spent);
 
     const customer = await upsertSessionCustomer(tx, session, args.subscriber, livemode);
     const replaced = session.replacesSubscriptionId
@@ -313,16 +311,16 @@ async function activateTrial(
         : null;
     const reason = !expected
       ? "The trial has no signed terms to compare with"
-      : signed && trial.subscriberAddress.toLowerCase() !== args.subscriber.toLowerCase()
-        ? `Started by ${args.subscriber}, the trial belongs to ${trial.subscriberAddress}`
-        : (mismatch(expected, { ...args, networkKey, livemode }) ??
-          firstChargeProblem(
-            charge.amount,
-            args.amount - BigInt(signed?.intent.discountAmount ?? 0),
-          ));
-    if (reason) {
-      return { done: false as const, reason, final: true, organizationId: trial.organizationId };
-    }
+      : trial.contractAddress.toLowerCase() !== event.contract.toLowerCase()
+        ? `Started on ${event.contract}, the trial belongs to ${trial.contractAddress}`
+        : trial.subscriberAddress.toLowerCase() !== args.subscriber.toLowerCase()
+          ? `Started by ${args.subscriber}, the trial belongs to ${trial.subscriberAddress}`
+          : (mismatch(expected, { ...args, networkKey, livemode }) ??
+            firstChargeProblem(
+              charge.amount,
+              args.amount - BigInt(signed?.intent.discountAmount ?? 0),
+            ));
+    if (reason) return refusal(trial, reason);
 
     const [customer] = await tx.select().from(customers).where(eq(customers.id, trial.customerId));
     if (!customer) throw new Error(`Customer ${trial.customerId} not found`);
@@ -423,7 +421,7 @@ async function onSubscriptionCharged(
   const { args, livemode } = event;
   const known = await findSubscription(db, event);
   if (!known) return noSubscription(event);
-  if (await alreadyCharged(db, event)) return DONE;
+  if (await alreadyCharged(db, event, known)) return DONE;
 
   const chain = await readChainSubscription(event.networkKey, event.contract, args.subscriptionId);
 
@@ -433,7 +431,7 @@ async function onSubscriptionCharged(
       .from(subscriptions)
       .where(eq(subscriptions.id, known.id))
       .for("update");
-    if (await alreadyCharged(tx, event)) return null;
+    if (await alreadyCharged(tx, event, subscription)) return null;
     const [customer] = await tx
       .select()
       .from(customers)
@@ -467,33 +465,49 @@ async function onSubscriptionCharged(
     // A pause or a free period moves our date and not the chain's. The customer
     // paid for a full interval from that later date on.
     const ownNext = (subscription.nextChargeDate?.getTime() ?? 0) + intervalMs;
-    const nextCharge = new Date(Math.max(chainNext, ownNext));
+    // A charge read late, after others have followed: the chain's date is more
+    // than one interval away from it. It is written down and changes nothing
+    // else, or the newer ones would be undone or counted twice.
+    const overtaken = chain.nextChargeDate.getTime() > chargedAt + intervalMs;
+    const nextCharge = overtaken
+      ? subscription.nextChargeDate
+      : new Date(Math.max(chainNext, ownNext));
 
     const { status } = subscription;
-    const recovered = status === "past_due" && chain.status === "active";
-    await tx
-      .update(subscriptions)
-      .set({
-        lastPaymentId: recorded.payment.id,
-        amount: chain.amount,
-        lastChargeTxHash: null,
-        chargeLeaseUntil: null,
-        chargeFailureCount: 0,
-        lastChargeError: null,
-        lastChargeAttemptAt: null,
-        ...(status === "cancelled"
-          ? {}
-          : {
-              currentPeriodStart: new Date(nextCharge.getTime() - intervalMs),
-              currentPeriodEnd: nextCharge,
-              nextChargeDate: nextCharge,
-            }),
-        // Paused and cancelled stay what they are: the money is recorded, but
-        // it does not undo what the customer or the merchant asked for.
-        ...(recovered ? { status: "active" as const } : {}),
-        ...(recovered || status === "active" ? { pastDueSince: null } : {}),
-      })
-      .where(eq(subscriptions.id, subscription.id));
+    const recovered = !overtaken && status === "past_due" && chain.status === "active";
+    // Another charge may be on its way; its note and its lease stay.
+    const sentHash = subscription.lastChargeTxHash?.toLowerCase();
+    const isTheSentOne = !sentHash || sentHash === event.txHash.toLowerCase();
+    if (!overtaken && nextCharge) {
+      await tx
+        .update(subscriptions)
+        .set({
+          lastPaymentId: recorded.payment.id,
+          amount: chain.amount,
+          chargeFailureCount: 0,
+          lastChargeError: null,
+          ...(isTheSentOne
+            ? { lastChargeTxHash: null, chargeLeaseUntil: null, lastChargeAttemptAt: null }
+            : {}),
+          ...(status === "cancelled"
+            ? {}
+            : {
+                currentPeriodStart: new Date(nextCharge.getTime() - intervalMs),
+                currentPeriodEnd: nextCharge,
+                nextChargeDate: nextCharge,
+              }),
+          // Paused and cancelled stay what they are: the money is recorded, but
+          // it does not undo what the customer or the merchant asked for.
+          ...(recovered ? { status: "active" as const } : {}),
+          ...(recovered || status === "active" ? { pastDueSince: null } : {}),
+        })
+        .where(eq(subscriptions.id, subscription.id));
+    } else if (sentHash && isTheSentOne) {
+      await tx
+        .update(subscriptions)
+        .set({ lastChargeTxHash: null, chargeLeaseUntil: null, lastChargeAttemptAt: null })
+        .where(eq(subscriptions.id, subscription.id));
+    }
 
     const metadata = subscription.metadata ?? {};
     const about = {
@@ -511,7 +525,7 @@ async function onSubscriptionCharged(
         amount: recorded.payment.amount,
         fee: recorded.payment.fee,
         txHash: event.txHash,
-        nextChargeDate: status === "cancelled" ? null : nextCharge.toISOString(),
+        nextChargeDate: status === "cancelled" ? null : (nextCharge?.toISOString() ?? null),
         metadata,
       },
     });
@@ -523,7 +537,7 @@ async function onSubscriptionCharged(
         data: {
           ...about,
           status: "active",
-          nextChargeDate: nextCharge.toISOString(),
+          nextChargeDate: nextCharge?.toISOString() ?? null,
           metadata,
         },
       });
@@ -758,9 +772,12 @@ function sessionProblem(
   const reason =
     mismatch(expected, paid) ??
     (session.status === "completed" ? "This order was already paid" : null);
-  return reason
-    ? { done: false, reason, final: true, organizationId: session.organizationId }
-    : null;
+  return reason ? refusal(session, reason) : null;
+}
+
+/** Kept for the operator: trying again cannot help. */
+function refusal(of: { organizationId: string }, reason: string) {
+  return { done: false as const, reason, final: true, organizationId: of.organizationId };
 }
 
 /** The agreed price says nothing about what the contract really took. */
@@ -775,21 +792,17 @@ function firstChargeProblem(charged: bigint, due: bigint): string | null {
 async function alreadyCharged(
   tx: Pick<typeof db, "select" | "update">,
   event: ChainEvent<"SubscriptionPaymentReceived">,
+  subscription: Subscription,
 ): Promise<boolean> {
-  const row = await findRecordedPayment(tx, event, event.logIndex);
+  const { customerId } = subscription;
+  const row = await findRecordedPayment(tx, event, event.logIndex, { customerId });
   if (!row) return false;
   if (row.fee === 0 && event.args.fee > 0n && row.logIndex === null) {
-    const subscription = await findSubscription(tx, event);
-    if (subscription) {
-      const { decimals } = getToken(
-        subscription.networkKey as NetworkKey,
-        subscription.tokenSymbol,
-      );
-      await tx
-        .update(payments)
-        .set({ fee: toCents(event.args.fee, decimals) })
-        .where(eq(payments.id, row.id));
-    }
+    const { decimals } = getToken(subscription.networkKey as NetworkKey, subscription.tokenSymbol);
+    await tx
+      .update(payments)
+      .set({ fee: toCents(event.args.fee, decimals) })
+      .where(eq(payments.id, row.id));
   }
   return true;
 }
