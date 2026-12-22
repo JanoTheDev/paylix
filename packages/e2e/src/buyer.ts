@@ -130,7 +130,7 @@ export async function createBuyer(lab: Lab, funds: Record<string, string> = { US
     },
     /** Waits until the shop sees the order as paid. */
     completed: (checkoutId: string, timeoutMs = 25_000) =>
-      waitFor(`checkout ${checkoutId} to complete`, async () => {
+      waitFor(async () => `checkout ${checkoutId} to complete, indexer: ${await lab.indexerState().catch(String)}`, async () => {
         const { body } = await http("GET", `/api/checkout/${checkoutId}`);
         return body.status === "completed" && body;
       }, timeoutMs),

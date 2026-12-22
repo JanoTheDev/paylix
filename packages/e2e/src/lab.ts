@@ -18,15 +18,13 @@ import type { Abi, Address, Hex } from "viem";
 import { buildAll } from "./build";
 import {
   type ChainClient, type Deployed, docker, FOUNDRY, hasKeeperRole,
-  hostPort, testClient, waitFor,
+  hostPort, MAILPIT, POSTGRES, testClient, waitFor,
 } from "./contracts";
 import { BUILD_ENV, labKey } from "./env";
 import { type RpcProxy, startRpcProxy } from "./rpc";
-import { APP_URL, cleanEnv, E2E, LAB_DIR } from "./snapshot";
+import { APP_URL, cleanEnv, E2E, LAB_DIR, touch } from "./snapshot";
 
 const OWNER_LABEL = "paylix-lab.owner";
-const POSTGRES = "postgres:16-alpine";
-const MAILPIT = "axllent/mailpit:v1.35.1";
 
 export type LabOptions = {
   /** Used in container and log names. */
@@ -107,6 +105,9 @@ export async function startLab(options: LabOptions = {}) {
     const steps = undo.splice(0).reverse();
     await Promise.allSettled(steps.map((s) => s()));
   }
+
+  const inUse = setInterval(() => [app, webCopy].forEach(touch), 3_600_000).unref();
+  undo.push(() => clearInterval(inUse));
 
   try {
     let clockOffset = 0;
@@ -214,11 +215,14 @@ export async function startLab(options: LabOptions = {}) {
       fs.closeSync(out);
       child.send({ labClockOffset: clockOffset });
       running.add(child);
-      const gone = new Promise<void>((r) => child.once("exit", () => {
+      let asked = false;
+      const gone = new Promise<void>((r) => child.once("exit", (code, signal) => {
         running.delete(child);
+        if (!asked) fs.appendFileSync(log, `[Lab] It ended by itself: ${signal ?? `code ${code}`}\n`);
         r();
       }));
       const kill = async () => {
+        asked = true;
         child.kill("SIGKILL");
         await gone;
       };
@@ -228,6 +232,7 @@ export async function startLab(options: LabOptions = {}) {
         log,
         kill,
         stop: async () => {
+          asked = true;
           if (child.connected) child.send({ labStop: true });
           await gone;
         },
@@ -236,7 +241,11 @@ export async function startLab(options: LabOptions = {}) {
 
     const url = `http://127.0.0.1:${webPort}`;
     const startWeb = async (extra: Record<string, string> = {}) => {
-      const s = service("web", web, path.join(web, "node_modules/next/dist/bin/next"), ["start", "-H", "127.0.0.1", "-p", String(webPort)], { NODE_ENV: "production", ...extra });
+      const s = service("web", web, path.join(web, "node_modules/next/dist/bin/next"), [
+        "start", "-H", "127.0.0.1", "-p", String(webPort),
+        // A test that waits a while must not send its next request down a connection that just closed.
+        "--keepAliveTimeout", "600000",
+      ], { NODE_ENV: "production", ...extra });
       await ready(s, async () => (await fetch(`${url}/api/system/indexer-status`)).ok);
       return s;
     };
@@ -253,6 +262,7 @@ export async function startLab(options: LabOptions = {}) {
         return value("indexer_heartbeat") === "ok" || chains.filter((c) => c.rpc.mode === "ok").every((c) =>
           JSON.parse(value(`indexer_chain_${c.networkKey}`) ?? "{}").status === "ok");
       });
+      lab.indexer = s;
       return s;
     };
     const ready = async (s: Service, check: () => Promise<boolean>) => {
@@ -293,6 +303,7 @@ export async function startLab(options: LabOptions = {}) {
       databaseContainer: database.container,
       mailUrl: mail.url,
       web: null as unknown as Service,
+      /** The one started last. */
       indexer: null as Service | null,
       startWeb,
       startIndexer,
@@ -328,6 +339,18 @@ export async function startLab(options: LabOptions = {}) {
         });
       },
 
+      /** What the indexer is doing, for the message of a test that waited for it in vain. */
+      async indexerState(): Promise<string> {
+        const p = lab.indexer?.process;
+        const [status, queries, heads] = await Promise.all([
+          database.sql`SELECT key, value, updated_at FROM system_status WHERE key LIKE 'cursor%' OR key LIKE 'indexer%'`,
+          database.sql`SELECT state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by, left(query, 200) AS query
+            FROM pg_stat_activity WHERE datname = 'lab' AND state <> 'idle' AND pid <> pg_backend_pid()`,
+          Promise.all(chains.map(async (c) => `${c.networkKey} ${await c.client.getBlockNumber()}`)),
+        ]);
+        return JSON.stringify({ exitCode: p?.exitCode, signal: p?.signalCode, now: lab.now(), heads, status, queries }, null, 1);
+      },
+
       /** Mails sent to an address, newest first. */
       async mails(to: string): Promise<Mail[]> {
         const res = await fetch(`${mail.url}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`);
@@ -341,11 +364,7 @@ export async function startLab(options: LabOptions = {}) {
         chains.find((c) => c.networkKey === networkKey)!.tokens[symbol],
     };
     await swept;
-    const [webService, indexer] = await Promise.all([
-      startWeb(), options.indexer === false ? null : startIndexer(),
-    ]);
-    lab.web = webService;
-    lab.indexer = indexer;
+    [lab.web] = await Promise.all([startWeb(), options.indexer === false ? null : startIndexer()]);
     return lab;
   } catch (err) {
     await stop();

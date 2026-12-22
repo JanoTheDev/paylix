@@ -2,6 +2,7 @@
 // move their clock together with the chain's and the database's, ends the
 // process when the lab that started it is gone, and keeps it off the internet.
 import dns from "node:dns";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
 const { lookup } = dns;
@@ -29,6 +30,9 @@ process.on("message", (m) => {
   // Windows has no SIGTERM to catch; this asks the process to stop politely.
   if (m?.labStop) process.emit("SIGTERM", "SIGTERM");
 });
-process.on("disconnect", () => process.exit(1));
+process.on("disconnect", () => {
+  fs.writeSync(2, "[Lab] The process that started this lab is gone.\n");
+  process.exit(1);
+});
 // The lab must not keep a finished tool alive.
 process.channel?.unref();
