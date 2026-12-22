@@ -30,7 +30,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type NotificationKind,
   type NotificationPreferences,
-} from "@paylix/db/schema";
+} from "@paylix/db/notification-kinds";
 
 const NOTIFICATION_LABELS: Record<
   NotificationKind,
