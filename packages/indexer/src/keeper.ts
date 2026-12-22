@@ -1,460 +1,530 @@
-import { createPublicClient, createWalletClient, http } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { encodeFunctionData } from "viem";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { createDb } from "@paylix/db/client";
-import { subscriptions } from "@paylix/db/schema";
-import { eq, lte, and, isNull } from "drizzle-orm";
-import { config, deployments, parsePositiveIntEnv } from "./config";
-import type { Deployment } from "@paylix/config/deployments";
-import {
-  classifyDunningOutcome,
-  computeNextRetryAt,
-  RETRY_SCHEDULE_HOURS,
-  MAX_PAST_DUE_DAYS,
-} from "./dunning";
-import { sendSubscriptionEmail } from "./emails/send-subscription-email";
-import { dispatchWebhooks } from "./webhook-dispatch";
+import { subscriptions, type Subscription } from "@paylix/db/schema";
+import { config, parsePositiveIntEnv } from "./config";
+import { computeNextRetryAt, MAX_FAILED_CHARGES, RETRY_SCHEDULE_HOURS } from "./dunning";
 import { classifyChargeFailure } from "./charge-error";
+import {
+  getRoutes,
+  readSubscription,
+  whyCannotPay,
+  type CannotPay,
+  type ChainSubscription,
+  type Route,
+} from "./chain-subscription";
+import { hasEvent, SUBSCRIPTION_MANAGER_ABI, TOKEN_ERRORS_ABI } from "./subscription-abi";
+import { errorText } from "./error-text";
+import { lookUpTx, NotSentError, RECEIPT_TIMEOUT_MS, sendTx, waitForTx } from "./send-tx";
+import { emitSubscriptionEvent, getAccess, type Access } from "./billing";
+import { sendSubscriptionEmail } from "./emails/send-subscription-email";
 
-const DEFAULT_INTERVAL_SECONDS = 30 * 24 * 60 * 60; // 30 days fallback
+export { RECEIPT_TIMEOUT_MS } from "./send-tx";
+export { getKeeperProblems } from "./billing";
 
-// Per-transaction receipt wait. Anything longer and one hung RPC call starves
-// the rest of the batch and every other keeper-scheduled job.
-export const RECEIPT_TIMEOUT_MS = parsePositiveIntEnv(
-  "KEEPER_RECEIPT_TIMEOUT_MS",
-  120_000,
-);
-// Cap the rows one tick will attempt; the remainder is picked up next tick.
-const KEEPER_BATCH_SIZE = parsePositiveIntEnv("KEEPER_BATCH_SIZE", 100);
-// Re-attempt delay for failures on our side (manager paused, RPC trouble).
-const TRANSIENT_RETRY_MS = 15 * 60 * 1000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
-const chargeSubscriptionAbi = [{
-  name: "chargeSubscription",
-  type: "function",
-  inputs: [{ name: "subscriptionId", type: "uint256" }],
-  outputs: [],
-  stateMutability: "nonpayable",
-}] as const;
+/** How many rows of one contract are worked on at the same time. */
+const KEEPER_BATCH_SIZE = parsePositiveIntEnv("KEEPER_BATCH_SIZE", 20);
+/** Long enough for all checks before a send; a crash frees the row after it. */
+const LEASE_MS = 5 * MINUTE_MS;
+const SENT_LEASE_MS = RECEIPT_TIMEOUT_MS + MINUTE_MS;
+/** Our own faults: come back soon, count nothing. */
+const OUR_FAULT_WAIT_MS = 5 * MINUTE_MS;
+/** One run ends here even with work left, so that cancels get their turn. */
+const MAX_RUN_MS = 5 * MINUTE_MS;
+/** A cancel is normally finished by whoever asked for it. */
+const CANCEL_GRACE_MS = 5 * MINUTE_MS;
 
-type KeeperRoute = {
-  deployment: Deployment;
-  walletClient: ReturnType<typeof createWalletClient>;
-  publicClient: ReturnType<typeof createPublicClient>;
-};
+/** What `last_charge_error` can hold. Never a raw error: those carry the RPC address. */
+type FailureReason = CannotPay | "token_blocked";
+const FAILURE_REASONS: FailureReason[] = ["insufficient_funds", "allowance_too_low", "token_blocked"];
 
-export async function runKeeper() {
-  console.log("[Keeper] Running subscription charge check...");
+const db = createDb(config.databaseUrl);
 
-  const db = createDb(config.databaseUrl);
-  const account = privateKeyToAccount(config.keeperPrivateKey);
-
-  const routesByManager = new Map<string, KeeperRoute>();
-  for (const d of deployments) {
-    const walletClient = createWalletClient({
-      account,
-      chain: d.chain,
-      transport: http(d.rpcUrl),
-    });
-    const publicClient = createPublicClient({
-      chain: d.chain,
-      transport: http(d.rpcUrl),
-    });
-    routesByManager.set(d.subscriptionManager.toLowerCase(), {
-      deployment: d,
-      walletClient,
-      publicClient,
-    });
-  }
-
-  const now = new Date();
-
-  // Query ALL active due subscriptions, regardless of contract address.
-  // Each subscription row records the contract it was born on and the keeper
-  // routes the writeContract call to that specific address below. This lets
-  // the operator redeploy SubscriptionManager (e.g. after an upgrade) without
-  // stranding old subscriptions — they keep charging on the old contract.
-  const dueSubscriptions = await db
-    .select()
-    .from(subscriptions)
-    .where(
-      and(
-        eq(subscriptions.status, "active"),
-        lte(subscriptions.nextChargeDate, now)
-      )
-    )
-    .limit(KEEPER_BATCH_SIZE);
-
-  console.log(`[Keeper] Found ${dueSubscriptions.length} subscriptions due for charge`);
-
-  for (const sub of dueSubscriptions) {
-    // Gift subscriptions never touch the contract. When gift_expires_at
-    // passes we flip to cancelled and emit the webhook; otherwise leave
-    // the row alone (next_charge_date acts purely as the expiry marker).
-    if (sub.isGift) {
-      const expiresAt = sub.giftExpiresAt ?? sub.nextChargeDate;
-      if (expiresAt && expiresAt.getTime() <= now.getTime()) {
-        try {
-          await db
-            .update(subscriptions)
-            .set({ status: "cancelled", nextChargeDate: null })
-            .where(eq(subscriptions.id, sub.id));
-          await dispatchWebhooks(
-            sub.organizationId,
-            "subscription.cancelled",
-            {
-              subscriptionId: sub.id,
-              status: "cancelled",
-              reason: "gift_expired",
-              metadata: sub.metadata ?? {},
-            },
-            sub.livemode,
-          ).catch((err) =>
-            console.error("[Keeper] gift-expired webhook failed:", err),
-          );
-        } catch (err) {
-          console.error(`[Keeper] Failed to expire gift ${sub.id}:`, err);
-        }
-      }
-      continue;
-    }
-
-    if (!sub.onChainId) {
-      console.warn(`[Keeper] Subscription ${sub.id} has no onChainId, skipping`);
-      continue;
-    }
-
-    // Scheduled cancellation: the period boundary has arrived, flip to
-    // cancelled instead of charging. Emit webhook so merchants see the
-    // transition exactly once. Off-chain only — keeper is the only party
-    // that ever calls chargeSubscription, so skipping here is sufficient.
-    if (sub.cancelAtPeriodEnd) {
-      try {
-        await db
-          .update(subscriptions)
-          .set({
-            status: "cancelled",
-            cancelAtPeriodEnd: false,
-            nextChargeDate: null,
-          })
-          .where(eq(subscriptions.id, sub.id));
-        await dispatchWebhooks(
-          sub.organizationId,
-          "subscription.cancelled",
-          {
-            subscriptionId: sub.id,
-            onChainId: sub.onChainId,
-            status: "cancelled",
-            reason: "scheduled",
-            metadata: sub.metadata ?? {},
-          },
-          sub.livemode,
-        ).catch((err) =>
-          console.error("[Keeper] scheduled-cancel webhook failed:", err),
-        );
-        console.log(
-          `[Keeper] Subscription ${sub.id} reached cancel_at_period_end boundary, flipped to cancelled`,
-        );
-      } catch (err) {
-        console.error(
-          `[Keeper] Failed to flip ${sub.id} to cancelled at period end:`,
-          err,
-        );
-      }
-      continue;
-    }
-
-    // Claim the row by bumping nextChargeDate BEFORE sending the tx, so the
-    // next tick can't reselect a subscription whose charge is still in flight.
-    // The bump is conditional on next_charge_date still holding the value we
-    // read: if another keeper instance (or an overlapping tick) claimed it
-    // first, the UPDATE matches nothing and we skip the row rather than
-    // double-charging the subscriber. Rolled back on failure.
-    const originalNextChargeDate = sub.nextChargeDate;
-    const intervalSeconds =
-      (sub.intervalSeconds && sub.intervalSeconds > 0
-        ? sub.intervalSeconds
-        : null) ?? DEFAULT_INTERVAL_SECONDS;
-    const intervalMs = intervalSeconds * 1000;
-    const baseTime = originalNextChargeDate
-      ? originalNextChargeDate.getTime()
-      : now.getTime();
-    const tentativeNext = new Date(baseTime + intervalMs);
-
-    try {
-      const claimed = await db
-        .update(subscriptions)
-        .set({ nextChargeDate: tentativeNext })
-        .where(
-          and(
-            eq(subscriptions.id, sub.id),
-            originalNextChargeDate
-              ? eq(subscriptions.nextChargeDate, originalNextChargeDate)
-              : isNull(subscriptions.nextChargeDate),
-          ),
-        )
-        .returning({ id: subscriptions.id });
-      if (claimed.length === 0) {
-        console.warn(
-          `[Keeper] Subscription ${sub.id} was claimed by another keeper pass, skipping`,
-        );
-        continue;
-      }
-    } catch (err) {
-      console.error(
-        `[Keeper] Failed to bump nextChargeDate for ${sub.id}, skipping:`,
-        err
-      );
-      continue;
-    }
-
-    try {
-      // Subscriptions are locked to the contract they were born on. Read the
-      // address from the row, not the env — if the operator redeploys the
-      // SubscriptionManager, old subs keep charging on the old contract and new
-      // subs go to the new one. See spec §Option Z.
-      const contractAddress = sub.contractAddress as `0x${string}` | null;
-      if (!contractAddress) {
-        console.error(
-          `[Keeper] Subscription ${sub.id} has no contract_address, skipping. ` +
-            `This should not happen for subs created after the multi-chain refactor.`,
-        );
-        // Roll back the optimistic bump since we're skipping.
-        await db
-          .update(subscriptions)
-          .set({ nextChargeDate: originalNextChargeDate })
-          .where(eq(subscriptions.id, sub.id));
-        continue;
-      }
-
-      const managerKey = contractAddress.toLowerCase();
-      const route = routesByManager.get(managerKey);
-      if (!route) {
-        console.warn(
-          `[Keeper] Subscription ${sub.id} has contract ${contractAddress} not in any configured deployment; skipping`,
-        );
-        await db
-          .update(subscriptions)
-          .set({ nextChargeDate: originalNextChargeDate })
-          .where(eq(subscriptions.id, sub.id));
-        continue;
-      }
-
-      console.log(`[Keeper] Charging subscription ${sub.id} (onChainId: ${sub.onChainId}) via contract ${contractAddress}`);
-
-      const txHash = await route.walletClient.writeContract({
-        address: contractAddress,
-        abi: chargeSubscriptionAbi,
-        functionName: "chargeSubscription",
-        args: [BigInt(sub.onChainId)],
-        chain: route.deployment.chain,
-      } as never);
-
-      console.log(`[Keeper] Transaction sent: ${txHash}`);
-
-      // Bounded wait: an unbounded one blocks every remaining subscription in
-      // the batch — and, via the keeperRunning guard, the whole background
-      // pipeline — on a single stuck transaction.
-      const receipt = await route.publicClient.waitForTransactionReceipt({
-        hash: txHash,
-        timeout: RECEIPT_TIMEOUT_MS,
-      });
-
-      console.log(`[Keeper] Transaction ${receipt.status}: ${txHash} (block ${receipt.blockNumber})`);
-
-      // waitForTransactionReceipt resolves for reverted transactions too.
-      // Treating "landed" as "succeeded" would reset the dunning ladder and
-      // hand the subscriber a free billing period.
-      if (receipt.status !== "success") {
-        throw new Error(
-          `chargeSubscription reverted on-chain (tx ${txHash}, block ${receipt.blockNumber})`,
-        );
-      }
-
-      await db
-        .update(subscriptions)
-        .set({
-          chargeFailureCount: 0,
-          lastChargeError: null,
-          lastChargeAttemptAt: new Date(),
-          pastDueSince: null,
-        })
-        .where(eq(subscriptions.id, sub.id));
-    } catch (error) {
-      console.error(`[Keeper] Failed to charge subscription ${sub.id}:`, error);
-
-      const now = new Date();
-      const errMsg = error instanceof Error ? error.message : String(error);
-      const failureKind = classifyChargeFailure(error);
-
-      // A pause on OUR contract, an RPC timeout or a relayer gas problem is not
-      // the subscriber's fault — it must not walk them toward past_due.
-      const newFailureCount =
-        failureKind === "transient"
-          ? (sub.chargeFailureCount ?? 0)
-          : (sub.chargeFailureCount ?? 0) + 1;
-
-      // Real hours-past-due, not a hardcoded 0 — otherwise the "cancel" arm of
-      // the ladder is structurally unreachable and a subscription can only ever
-      // leave the retry loop via sweepLongPastDue.
-      const hoursPastDue = sub.pastDueSince
-        ? Math.max(0, (now.getTime() - sub.pastDueSince.getTime()) / (60 * 60 * 1000))
-        : 0;
-
-      let outcome = classifyDunningOutcome({
-        failureCount: newFailureCount,
-        hoursPastDue,
-      });
-
-      if (failureKind === "token_blocked" && outcome === "retry") {
-        // The token itself refuses the transfer (blacklisted subscriber, paused
-        // or freezing token). Payability is pre-checked on-chain now, so the
-        // call reverts inside transferFrom and the contract's own PastDue write
-        // is rolled back with it — the keeper is the only escalation path left.
-        // Retrying is provably useless and each attempt costs gas plus a receipt
-        // wait in this sequential loop, so skip the ladder.
-        console.warn(
-          `[Keeper] Subscription ${sub.id} failed at the token level; escalating straight to past_due: ${errMsg}`,
-        );
-        outcome = "past_due";
-      } else if (failureKind === "transient") {
-        console.warn(
-          `[Keeper] Subscription ${sub.id} hit a transient failure; not counting it against the subscriber: ${errMsg}`,
-        );
-        outcome = "retry";
-      }
-
-      const update: Partial<typeof subscriptions.$inferInsert> = {
-        chargeFailureCount: newFailureCount,
-        lastChargeError: errMsg,
-        lastChargeAttemptAt: now,
-      };
-
-      switch (outcome) {
-        case "retry":
-          update.nextChargeDate =
-            failureKind === "transient"
-              ? // Come back shortly — the condition is on our side and is
-                // usually cleared in minutes, not the 24h ladder step.
-                new Date(now.getTime() + TRANSIENT_RETRY_MS)
-              : computeNextRetryAt(newFailureCount, now);
-          break;
-        case "past_due":
-          update.status = "past_due";
-          update.pastDueSince = now;
-          update.nextChargeDate = computeNextRetryAt(RETRY_SCHEDULE_HOURS.length, now);
-          break;
-        case "cancel":
-          // Past due beyond MAX_PAST_DUE_DAYS — same terminal state
-          // sweepLongPastDue applies, reached here first because we already
-          // know this charge failed.
-          update.status = "cancelled";
-          update.nextChargeDate = null;
-          console.log(
-            `[Keeper] Subscription ${sub.id} past due for ${Math.round(hoursPastDue)}h, cancelling`,
-          );
-          break;
-        default: {
-          const _exhaustive: never = outcome;
-          console.error(`[Keeper] Unknown dunning outcome: ${String(_exhaustive)}`);
-        }
-      }
-
-      let dbWriteOk = false;
-      try {
-        await db.update(subscriptions).set(update).where(eq(subscriptions.id, sub.id));
-        dbWriteOk = true;
-      } catch (dbErr) {
-        console.error(`[Keeper] Failed to persist dunning update for ${sub.id}:`, dbErr);
-      }
-
-      if (dbWriteOk && outcome === "past_due") {
-        sendSubscriptionEmail({ kind: "past-due-reminder", subscriptionId: sub.id }).catch(
-          (emailErr) =>
-            console.error(`[Keeper] Failed to send past-due email for ${sub.id}:`, emailErr),
-        );
-        // The contract can no longer be relied on to emit SubscriptionPastDue
-        // for this: a token-level revert rolls that write back. Dispatch the
-        // webhook from here so the merchant still learns about it.
-        await dispatchWebhooks(
-          sub.organizationId,
-          "subscription.past_due",
-          {
-            subscriptionId: sub.id,
-            onChainId: sub.onChainId,
-            status: "past_due",
-            reason: failureKind === "token_blocked" ? "token_blocked" : "charge_failed",
-            lastChargeError: errMsg,
-            metadata: sub.metadata ?? {},
-          },
-          sub.livemode,
-        ).catch((webhookErr) =>
-          console.error(`[Keeper] past_due webhook failed for ${sub.id}:`, webhookErr),
-        );
-      }
-
-      if (dbWriteOk && outcome === "cancel") {
-        await dispatchWebhooks(
-          sub.organizationId,
-          "subscription.cancelled",
-          {
-            subscriptionId: sub.id,
-            onChainId: sub.onChainId,
-            status: "cancelled",
-            reason: "past_due_dunning",
-            metadata: sub.metadata ?? {},
-          },
-          sub.livemode,
-        ).catch((webhookErr) =>
-          console.error(`[Keeper] dunning-cancel webhook failed for ${sub.id}:`, webhookErr),
-        );
-      }
-    }
-  }
-
-  console.log("[Keeper] Charge check complete.");
+let stopping = false;
+/** Ends the current run between two groups of rows. */
+export function stopKeeper() {
+  stopping = true;
 }
 
-export async function sweepLongPastDue() {
-  const db = createDb(config.databaseUrl);
-  const cutoff = new Date(Date.now() - MAX_PAST_DUE_DAYS * 24 * 60 * 60 * 1000);
+const fromNow = (ms: number) => new Date(Date.now() + ms);
 
-  const cancelled = await db
-    .update(subscriptions)
-    .set({ status: "cancelled" })
-    .where(
+export const leaseIsFree = () =>
+  or(isNull(subscriptions.chargeLeaseUntil), lte(subscriptions.chargeLeaseUntil, new Date()));
+
+/** The one place that says which rows a contract's run may touch. */
+function onRoute(route: Route) {
+  return and(
+    eq(subscriptions.networkKey, route.deployment.networkKey),
+    sql`lower(${subscriptions.contractAddress}) = ${route.manager.toLowerCase()}`,
+    isNotNull(subscriptions.onChainId),
+    eq(subscriptions.isGift, false),
+  );
+}
+
+/** Checked in the select, in the claim and once more right before sending. */
+const mayBeCharged = () =>
+  and(
+    inArray(subscriptions.status, ["active", "past_due"]),
+    eq(subscriptions.cancelAtPeriodEnd, false),
+    isNull(subscriptions.cancelRequestedAt),
+  );
+
+function isDue() {
+  const now = new Date();
+  const waited = sql.join(
+    RETRY_SCHEDULE_HOURS.map(
+      (hours, i) =>
+        sql`when ${i === RETRY_SCHEDULE_HOURS.length - 1 ? sql`true` : sql`${subscriptions.chargeFailureCount} <= ${i + 1}`} then ${subscriptions.lastChargeAttemptAt} <= ${new Date(now.getTime() - hours * HOUR_MS).toISOString()}::timestamptz`,
+    ),
+    sql` `,
+  );
+  return or(
+    and(eq(subscriptions.status, "active"), lte(subscriptions.nextChargeDate, now)),
+    and(
+      eq(subscriptions.status, "past_due"),
+      or(isNull(subscriptions.lastChargeAttemptAt), sql`case ${waited} end`),
+    ),
+  );
+}
+
+const toCharge = (route: Route) => and(onRoute(route), mayBeCharged(), isDue(), leaseIsFree());
+
+const toCancel = (route: Route) =>
+  and(
+    onRoute(route),
+    leaseIsFree(),
+    or(
+      and(
+        isNotNull(subscriptions.cancelRequestedAt),
+        // Whatever the status: a trial cancelled while its first charge was on
+        // the way is closed here and open on the chain.
+        lte(subscriptions.cancelRequestedAt, fromNow(-CANCEL_GRACE_MS)),
+      ),
+      and(
+        eq(subscriptions.cancelAtPeriodEnd, true),
+        inArray(subscriptions.status, ["active", "paused", "past_due"]),
+        lte(subscriptions.nextChargeDate, new Date()),
+      ),
       and(
         eq(subscriptions.status, "past_due"),
-        lte(subscriptions.pastDueSince, cutoff),
+        sql`${subscriptions.chargeFailureCount} >= ${MAX_FAILED_CHARGES}`,
+        // Older rows hold an error text here and get their retry first.
+        inArray(subscriptions.lastChargeError, FAILURE_REASONS),
       ),
-    )
-    .returning({
-      id: subscriptions.id,
-      organizationId: subscriptions.organizationId,
-      onChainId: subscriptions.onChainId,
-      metadata: subscriptions.metadata,
-      livemode: subscriptions.livemode,
-    });
+    ),
+  );
 
-  if (cancelled.length === 0) return 0;
+/** Works through the rows, the longest due first. Every row handled is leased or done. */
+async function drain(where: () => SQL | undefined, handle: (sub: Subscription) => Promise<void>) {
+  const started = Date.now();
+  while (!stopping && Date.now() - started < MAX_RUN_MS) {
+    const rows = await db
+      .select()
+      .from(subscriptions)
+      .where(where())
+      .orderBy(asc(subscriptions.nextChargeDate), asc(subscriptions.id))
+      .limit(KEEPER_BATCH_SIZE);
+    await Promise.all(rows.map(handle));
+    if (rows.length < KEEPER_BATCH_SIZE) return;
+  }
+}
 
-  console.log(`[Keeper] Auto-cancelled ${cancelled.length} long-past-due subscriptions`);
+/** Takes the row for this process alone. Null when somebody else was first or it changed. */
+export async function claim(id: string, where: SQL | undefined): Promise<Subscription | null> {
+  const [row] = await db
+    .update(subscriptions)
+    .set({ chargeLeaseUntil: fromNow(LEASE_MS) })
+    .where(and(eq(subscriptions.id, id), where))
+    .returning();
+  return row ?? null;
+}
 
-  for (const sub of cancelled) {
-    try {
-      await dispatchWebhooks(sub.organizationId, "subscription.cancelled", {
-        subscriptionId: sub.id,
-        onChainId: sub.onChainId,
-        status: "cancelled",
-        metadata: sub.metadata ?? {},
-        cancelReason: "past_due_sweep",
-      }, sub.livemode);
-    } catch (err) {
-      console.error(
-        `[Keeper] Failed to dispatch subscription.cancelled webhook for ${sub.id}:`,
-        err,
-      );
+const ours = (sub: Subscription) =>
+  and(
+    eq(subscriptions.id, sub.id),
+    // biome-ignore lint/style/noNonNullAssertion: a claimed row has a lease
+    eq(subscriptions.chargeLeaseUntil, sub.chargeLeaseUntil!),
+  );
+
+/** Leaves the row alone for a while. Does nothing when the lease is no longer ours. */
+async function release(
+  sub: Subscription,
+  waitMs: number,
+  patch: Partial<typeof subscriptions.$inferInsert> = {},
+) {
+  await db
+    .update(subscriptions)
+    .set({ ...patch, chargeLeaseUntil: fromNow(waitMs) })
+    .where(ours(sub));
+}
+
+/** `isCaughtUp` answers whether the listener has read a network up to its head. */
+export async function runKeeper(isCaughtUp: (networkKey: string) => boolean = () => true): Promise<void> {
+  await expireGifts().catch((err) => console.error("[Keeper] Ending gifts failed:", errorText(err)));
+  await Promise.all(
+    getRoutes().map(async (route) => {
+      try {
+        const access = await getAccess(route);
+        if (!access?.charger) return;
+        // Charges the listener has not read yet would look like missed ones.
+        if (!isCaughtUp(route.deployment.networkKey)) return;
+        await drain(
+          () => toCharge(route),
+          (sub) => chargeRow(route, access, sub.id),
+        );
+      } catch (err) {
+        console.error(`[Keeper] Run on ${route.deployment.networkKey} failed:`, errorText(err));
+      }
+    }),
+  );
+}
+
+async function chargeRow(route: Route, access: Access, id: string) {
+  let sub: Subscription | null = null;
+  try {
+    sub = await claim(id, toCharge(route));
+    if (sub) await charge(route, access, sub);
+  } catch (err) {
+    console.error(`[Keeper] Charging ${id} failed on our side:`, errorText(err));
+    if (!sub) return;
+    await release(sub, OUR_FAULT_WAIT_MS, { lastChargeError: "operator_error" }).catch((dbErr) =>
+      // The lease runs out by itself.
+      console.error(`[Keeper] ${id} could not be released:`, errorText(dbErr)),
+    );
+  }
+}
+
+/**
+ * One charge. The ways it can be cut short, and what keeps it at one payment:
+ * - before the hash is stored: nothing was sent, the lease runs out;
+ * - after it: the next run looks the hash up before it does anything else;
+ * - landed but not recorded yet: the hash stays on the row until the listener
+ *   has written the payment, and no other charge is sent before that.
+ */
+async function charge(route: Route, access: Access, sub: Subscription) {
+  const id = BigInt(sub.onChainId as string);
+  const sentHash = sub.lastChargeTxHash as `0x${string}` | null;
+  const sent = sentHash ? await lookUpTx(route, sentHash) : null;
+
+  if (sent?.state === "landed" && sent.ok && hasEvent(sent.logs, route.manager, "PaymentReceived", id)) {
+    console.log(`[Keeper] ${sub.id} is paid in ${sentHash}, waiting for the listener`);
+    return release(sub, MINUTE_MS / 2);
+  }
+
+  const [chain, block] = await Promise.all([
+    readSubscription(route, id),
+    route.client.getBlock({ blockTag: "latest" }),
+  ]);
+  if (chain.status === "cancelled") return finishCancel(sub, "cancelled_on_chain");
+  if (chain.status === "none") throw new Error(`Subscription ${id} is not on the contract`);
+
+  const chainNow = Number(block.timestamp) * 1000;
+  const early = chain.nextChargeDate.getTime() - chainNow;
+  if (early > 0) {
+    // Due here but not there. The chain is right; it will be due there too.
+    return release(sub, Math.min(Math.max(early, 5_000), 10 * MINUTE_MS));
+  }
+
+  // Version 1 never leaves past due: only a new subscription helps.
+  if (chain.status === "past_due" && access.version === "1") return fail(sub, "insufficient_funds");
+
+  // shortcut: a node can forget a transaction that others still hold. Where
+  // the contract would take two charges in a row (version 1, a whole period
+  // behind) we wait a day; store the nonce too if that ever is too long.
+  const couldPayTwice = access.version === "1" && early + Number(chain.interval) * 1000 <= 0;
+  if (sent?.state === "unknown" && couldPayTwice) {
+    const age = Date.now() - (sub.lastChargeAttemptAt?.getTime() ?? 0);
+    if (age < 24 * HOUR_MS) {
+      console.warn(`[Keeper] ${sub.id}: ${sentHash} may still land, not sending another charge yet`);
+      return release(sub, 10 * MINUTE_MS);
     }
   }
 
-  return cancelled.length;
+  const reason = await whyCannotPay(route, id, chain);
+  if (reason) return fail(sub, reason);
+
+  // biome-ignore lint/style/noNonNullAssertion: runKeeper checked it
+  const account = access.charger!;
+  try {
+    await route.client.simulateContract({
+      account: account.address,
+      address: route.manager,
+      abi: [...SUBSCRIPTION_MANAGER_ABI, ...TOKEN_ERRORS_ABI],
+      functionName: "chargeSubscription",
+      args: [id],
+    });
+  } catch (err) {
+    if (classifyChargeFailure(err) === "ours") throw err;
+    console.warn(`[Keeper] The token refuses to move money for ${sub.id}`);
+    return fail(sub, "token_blocked");
+  }
+
+  let current = sub;
+  let hash: `0x${string}` | null;
+  try {
+    hash = await sendTx({
+      db,
+      route,
+      account,
+      data: encodeFunctionData({
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "chargeSubscription",
+        args: [id],
+      }),
+      replace: sent?.state === "pending" ? sent.tx : undefined,
+      store: async (newHash) => {
+        const [row] = await db
+          .update(subscriptions)
+          .set({
+            lastChargeTxHash: newHash,
+            lastChargeAttemptAt: new Date(),
+            chargeLeaseUntil: fromNow(SENT_LEASE_MS),
+          })
+          .where(
+            and(ours(current), sql`${subscriptions.chargeLeaseUntil} > ${new Date().toISOString()}::timestamptz`, mayBeCharged()),
+          )
+          .returning();
+        if (row) current = row;
+        return row !== undefined;
+      },
+    });
+  } catch (err) {
+    if (err instanceof NotSentError) {
+      await release(current, OUR_FAULT_WAIT_MS, {
+        lastChargeTxHash: sentHash,
+        lastChargeAttemptAt: sub.lastChargeAttemptAt,
+        lastChargeError: "operator_error",
+      });
+      console.error(`[Keeper] The node refused the charge of ${sub.id}: ${err.message}`);
+      return;
+    }
+    // It may be out. The hash stays and is looked up when the lease ends.
+    if (current !== sub) {
+      console.error(`[Keeper] Sending the charge of ${sub.id} ended unclear:`, errorText(err));
+      return;
+    }
+    throw err;
+  }
+  if (!hash) {
+    console.log(`[Keeper] ${sub.id} changed before its charge was sent, leaving it`);
+    return release(sub, 0);
+  }
+  console.log(`[Keeper] Charging ${sub.id} (on chain ${id}): ${hash}`);
+
+  let receipt: Awaited<ReturnType<typeof waitForTx>>;
+  try {
+    receipt = await waitForTx(route, hash);
+  } catch (err) {
+    console.warn(`[Keeper] No receipt for ${hash} yet, looking again later:`, errorText(err));
+    return;
+  }
+
+  if (hasEvent(receipt.logs, route.manager, "PaymentReceived", id)) {
+    return release(current, MINUTE_MS / 2);
+  }
+  if (hasEvent(receipt.logs, route.manager, "SubscriptionPastDue", id)) {
+    // The money left between our look and the block.
+    return fail({ ...sub, chargeLeaseUntil: current.chargeLeaseUntil }, "insufficient_funds");
+  }
+  console.error(`[Keeper] The charge ${hash} of ${sub.id} did not go through, checking again`);
+  await release(current, MINUTE_MS);
+}
+
+/** The customer could not pay. The first time everybody is told at once. */
+async function fail(sub: Subscription, reason: FailureReason) {
+  const isFirst = sub.status === "active";
+  const failures = isFirst ? 1 : sub.chargeFailureCount + 1;
+  const now = new Date();
+
+  const changed = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(subscriptions)
+      .set({
+        status: "past_due",
+        chargeFailureCount: failures,
+        lastChargeError: reason,
+        lastChargeAttemptAt: now,
+        pastDueSince: isFirst ? now : (sub.pastDueSince ?? now),
+        chargeLeaseUntil: null,
+      })
+      .where(and(ours(sub), eq(subscriptions.status, sub.status)))
+      .returning();
+    if (row && isFirst) {
+      await emitSubscriptionEvent(tx, row, "subscription.past_due", { status: "past_due", reason });
+    }
+    return row !== undefined;
+  });
+  if (!changed) return;
+
+  const next =
+    failures >= MAX_FAILED_CHARGES ? "cancelling" : `next try ${computeNextRetryAt(failures, now).toISOString()}`;
+  console.log(`[Keeper] ${sub.id} could not be charged (${reason}, failure ${failures}), ${next}`);
+  if (isFirst) {
+    void sendSubscriptionEmail({ kind: "past-due-reminder", subscriptionId: sub.id }).catch((err) =>
+      console.error(`[Keeper] Past due mail for ${sub.id} failed:`, errorText(err)),
+    );
+  }
+}
+
+/** Marks a subscription as past due that the chain already calls so. */
+export async function markPastDue(sub: Subscription) {
+  const row = await claim(sub.id, and(eq(subscriptions.status, "active"), leaseIsFree()));
+  if (row) await fail(row, "insufficient_funds");
+}
+
+/**
+ * Every cancel this server still owes the chain: the period is over, the last
+ * retry failed, or somebody asked and could not finish. The row follows the
+ * chain, so nobody reads "cancelled" while the merchant can still charge.
+ */
+export async function sweepLongPastDue(): Promise<void> {
+  await Promise.all(
+    getRoutes().map(async (route) => {
+      try {
+        const access = await getAccess(route);
+        if (!access) return;
+        await drain(
+          () => toCancel(route),
+          (sub) => cancelRow(route, access, sub.id),
+        );
+      } catch (err) {
+        console.error(`[Keeper] Cancelling on ${route.deployment.networkKey} failed:`, errorText(err));
+      }
+    }),
+  );
+}
+
+async function cancelRow(route: Route, access: Access, id: string) {
+  let sub: Subscription | null = null;
+  try {
+    sub = await claim(id, toCancel(route));
+    if (!sub) return;
+    const reason = sub.cancelRequestedAt
+      ? "requested"
+      : sub.cancelAtPeriodEnd
+        ? "scheduled"
+        : "past_due_dunning";
+    await cancelOnChain(route, access, sub, reason);
+  } catch (err) {
+    console.error(`[Keeper] Cancelling ${id} failed:`, errorText(err));
+    if (sub) await release(sub, OUR_FAULT_WAIT_MS).catch(() => {});
+  }
+}
+
+async function isPaidOrPending(route: Route, sub: Subscription): Promise<boolean> {
+  if (!sub.lastChargeTxHash) return false;
+  const sent = await lookUpTx(route, sub.lastChargeTxHash as `0x${string}`);
+  if (sent.state !== "landed") return sent.state === "pending";
+  return hasEvent(sent.logs, route.manager, "PaymentReceived", BigInt(sub.onChainId as string));
+}
+
+export async function cancelOnChain(route: Route, access: Access, sub: Subscription, reason: string) {
+  const id = BigInt(sub.onChainId as string);
+  const chain: ChainSubscription = await readSubscription(route, id);
+  if (chain.status === "active" || chain.status === "past_due") {
+    // getAccess has already said what is wrong.
+    if (!access.relayer) return release(sub, OUR_FAULT_WAIT_MS);
+    // Paid a moment ago and not recorded yet: then this period is not over.
+    if (reason !== "requested") {
+      if (await isPaidOrPending(route, sub)) return release(sub, MINUTE_MS / 2);
+      if (reason === "past_due_dunning" && chain.status === "active" && chain.nextChargeDate > new Date()) {
+        return release(sub, MINUTE_MS / 2);
+      }
+    }
+    const call = {
+      abi: SUBSCRIPTION_MANAGER_ABI,
+      functionName: "cancelSubscriptionByRelayerForSubscriber",
+      args: [id, chain.subscriber],
+    } as const;
+    await route.client.simulateContract({
+      ...call,
+      address: route.manager,
+      account: access.relayer.address,
+    });
+    const hash = await sendTx({
+      db,
+      route,
+      account: access.relayer,
+      data: encodeFunctionData(call),
+      // The customer may have taken it back, or paid, a second ago.
+      store: async () => {
+        const [row] = await db
+          .select({ id: subscriptions.id })
+          .from(subscriptions)
+          .where(
+            and(
+              ours(sub),
+              eq(subscriptions.status, sub.status),
+              eq(subscriptions.cancelAtPeriodEnd, sub.cancelAtPeriodEnd),
+              eq(subscriptions.chargeFailureCount, sub.chargeFailureCount),
+            ),
+          );
+        return row !== undefined;
+      },
+    });
+    if (!hash) return release(sub, 0);
+    // Without a receipt the next look at the chain tells.
+    const receipt = await waitForTx(route, hash);
+    if (!hasEvent(receipt.logs, route.manager, "SubscriptionCancelled", id)) {
+      throw new Error(`${hash} did not cancel subscription ${id}`);
+    }
+  }
+  await finishCancel(sub, reason);
+}
+
+/** Only after the chain says so. Whoever changes the row tells the merchant; the listener may be first. */
+export async function finishCancel(sub: Subscription, reason: string) {
+  const closed = {
+    status: "cancelled" as const,
+    cancelAtPeriodEnd: false,
+    // Done: the sweep must not find it again.
+    cancelRequestedAt: null,
+    nextChargeDate: null,
+    chargeLeaseUntil: null,
+    cancelledAt: sql`coalesce(${subscriptions.cancelledAt}, ${new Date().toISOString()}::timestamptz)`,
+  };
+  const wasOpen = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(subscriptions)
+      .set(closed)
+      .where(and(eq(subscriptions.id, sub.id), ne(subscriptions.status, "cancelled")))
+      .returning();
+    if (row) {
+      await emitSubscriptionEvent(tx, row, "subscription.cancelled", { status: "cancelled", reason });
+      return true;
+    }
+    await tx.update(subscriptions).set(closed).where(eq(subscriptions.id, sub.id));
+    return false;
+  });
+  if (!wasOpen) return;
+  console.log(`[Keeper] ${sub.id} is cancelled on chain (${reason})`);
+  void sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: sub.id }).catch((err) =>
+    console.error(`[Keeper] Cancelled mail for ${sub.id} failed:`, errorText(err)),
+  );
+}
+
+/** Gifts are not on the chain: their date only says when they end. */
+async function expireGifts() {
+  const now = new Date();
+  const due = and(
+    eq(subscriptions.isGift, true),
+    eq(subscriptions.status, "active"),
+    lte(sql`coalesce(${subscriptions.giftExpiresAt}, ${subscriptions.nextChargeDate})`, now.toISOString()),
+  );
+  await db.transaction(async (tx) => {
+    const ended = await tx
+      .update(subscriptions)
+      .set({ status: "cancelled", nextChargeDate: null, cancelledAt: now })
+      .where(due)
+      .returning();
+    for (const row of ended) {
+      await emitSubscriptionEvent(tx, row, "subscription.cancelled", {
+        status: "cancelled",
+        reason: "gift_expired",
+      });
+    }
+  });
 }
