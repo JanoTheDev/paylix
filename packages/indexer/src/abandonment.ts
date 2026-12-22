@@ -1,102 +1,149 @@
 /**
- * Keeper tick: emails a recovery link to buyers who reached the
- * checkout, submitted an email, and left without paying. Runs every
- * keeper cycle; idempotent via `recovery_email_sent_at`.
+ * Checkouts nobody finished: mails buyers who left after giving their address,
+ * and frees the ones whose transaction can no longer land.
  */
-
 import { createElement } from "react";
+import { createDb } from "@paylix/db/client";
+import { releaseRelay } from "@paylix/db/relay-state";
+import { checkoutSessions, customers, products } from "@paylix/db/schema";
+import { and, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { appUrl } from "./app-url";
+import { config } from "./config";
+import { isDisposableEmail, normalizeEmail } from "./email-normalize";
+import { CheckoutAbandonedEmail } from "./emails/checkout-abandoned";
+import { customerOptedIn, unsubscribeUrl } from "./emails/customer-prefs";
+import { loadEmailBranding } from "./emails/load-branding";
+import { isNotificationEnabled } from "./emails/notifications-enabled";
+import { enqueueEmail, registerEmailKind } from "./emails/outbox";
 
-// Same normalization + blocklist the checkout path enforces. The local copy
-// here had drifted to 6 domains against checkout's 148, so this mailer was
-// emailing disposable addresses that checkout itself refuses.
-import { normalizeEmail, isDisposableEmail } from "./email-normalize";
+const db = createDb(config.databaseUrl);
+
+const HOUR_MS = 60 * 60 * 1000;
+const ago = (hours: number) => new Date(Date.now() - hours * HOUR_MS);
+/** A payment signature lives one hour, so a transaction this old cannot succeed. */
+const RELAY_DEAD_HOURS = 2;
 
 export async function runCheckoutRecoveryTick(): Promise<{ scanned: number }> {
-  const { createDb } = await import("@paylix/db/client");
-  const { checkoutSessions, products } = await import("@paylix/db/schema");
-  const { and, eq, isNull, isNotNull, lte } = await import("drizzle-orm");
-  const { config } = await import("./config");
-  const { isNotificationEnabled } = await import("./emails/notifications-enabled");
-  const { sendMail } = await import("@paylix/mailer");
+  await releaseDeadRelays();
 
-  const db = createDb(config.databaseUrl);
-  const now = new Date();
-  // Only target sessions that went abandoned at least 60 minutes ago — gives
-  // the buyer a breather so we don't nudge someone who just closed a tab
-  // momentarily.
-  const minAgo = new Date(now.getTime() - 60 * 60 * 1000);
-
+  const isDue = and(
+    eq(checkoutSessions.status, "abandoned"),
+    isNotNull(checkoutSessions.buyerEmail),
+    isNull(checkoutSessions.recoveryEmailSentAt),
+    // Not somebody who closed the tab a moment ago, and not last month's.
+    lte(checkoutSessions.viewedAt, ago(1)),
+    gt(checkoutSessions.viewedAt, ago(72)),
+  );
   const rows = await db
-    .select({
-      id: checkoutSessions.id,
-      organizationId: checkoutSessions.organizationId,
-      buyerEmail: checkoutSessions.buyerEmail,
-      status: checkoutSessions.status,
-      expiresAt: checkoutSessions.expiresAt,
-      viewedAt: checkoutSessions.viewedAt,
-      createdAt: checkoutSessions.createdAt,
-      livemode: checkoutSessions.livemode,
-      productName: products.name,
-    })
+    .select({ id: checkoutSessions.id })
     .from(checkoutSessions)
-    .innerJoin(products, eq(products.id, checkoutSessions.productId))
+    .where(isDue)
+    .limit(50);
+  for (const { id } of rows) {
+    await db.transaction(async (tx) => {
+      const [session] = await tx
+        .update(checkoutSessions)
+        .set({ recoveryEmailSentAt: new Date() })
+        .where(and(eq(checkoutSessions.id, id), isDue))
+        .returning({
+          organizationId: checkoutSessions.organizationId,
+          buyerEmail: checkoutSessions.buyerEmail,
+        });
+      if (!session) return;
+      await enqueueEmail(tx, {
+        kind: "checkout-recovery",
+        dedupeKey: `checkout-recovery:${id}`,
+        organizationId: session.organizationId,
+        recipient: session.buyerEmail,
+        data: { sessionId: id },
+      });
+    });
+  }
+  return { scanned: rows.length };
+}
+
+async function releaseDeadRelays(): Promise<void> {
+  const dead = await db
+    .select({ id: checkoutSessions.id, hash: checkoutSessions.relayTxHash })
+    .from(checkoutSessions)
     .where(
       and(
-        eq(checkoutSessions.status, "abandoned"),
-        isNotNull(checkoutSessions.buyerEmail),
-        isNull(checkoutSessions.recoveryEmailSentAt),
-        lte(checkoutSessions.viewedAt, minAgo),
+        eq(checkoutSessions.status, "relaying"),
+        isNotNull(checkoutSessions.relayTxHash),
+        lte(checkoutSessions.relayedAt, ago(RELAY_DEAD_HOURS)),
       ),
     )
     .limit(50);
-
-  for (const row of rows) {
-    if (!row.buyerEmail) continue;
-    const normalized = normalizeEmail(row.buyerEmail);
-    if (isDisposableEmail(normalized)) {
-      await db
-        .update(checkoutSessions)
-        .set({ recoveryEmailSentAt: now })
-        .where(eq(checkoutSessions.id, row.id));
-      continue;
+  for (const { id, hash } of dead) {
+    if (hash && (await db.transaction((tx) => releaseRelay(tx, id, hash)))) {
+      console.warn(`[Checkout] ${id} released: ${hash} did not confirm in ${RELAY_DEAD_HOURS} h`);
     }
-    if (!(await isNotificationEnabled(row.organizationId, "checkoutRecovery"))) {
-      await db
-        .update(checkoutSessions)
-        .set({ recoveryEmailSentAt: now })
-        .where(eq(checkoutSessions.id, row.id));
-      continue;
-    }
-
-    const { CheckoutAbandonedEmail } = await import("./emails/checkout-abandoned");
-    const { loadEmailBranding } = await import("./emails/load-branding");
-    const restartUrl = `${config.publicAppUrl}/checkout/restart/${row.id}`;
-    const branding = await loadEmailBranding(row.organizationId);
-
-    try {
-      await sendMail({
-        to: row.buyerEmail,
-        from: config.defaultFromEmail,
-        subject: `Finish your ${row.productName} checkout`,
-        react: createElement(CheckoutAbandonedEmail, {
-          productName: row.productName,
-          restartUrl,
-          merchantName: branding.legalName,
-          branding,
-        }),
-      });
-    } catch (err) {
-      console.error("[CheckoutRecovery] send failed for", row.id, err);
-    }
-
-    // Stamp regardless of send outcome — we don't retry on transient
-    // failures here, matching the trial email ticks' behavior. The
-    // buyer can always receive a fresh nudge via a new checkout.
-    await db
-      .update(checkoutSessions)
-      .set({ recoveryEmailSentAt: new Date() })
-      .where(eq(checkoutSessions.id, row.id));
   }
-
-  return { scanned: rows.length };
 }
+
+registerEmailKind("checkout-recovery", {
+  async prepare(row) {
+    const [found] = await db
+      .select({ session: checkoutSessions, productName: products.name })
+      .from(checkoutSessions)
+      .innerJoin(products, eq(products.id, checkoutSessions.productId))
+      .where(eq(checkoutSessions.id, String(row.data.sessionId)));
+    if (!found || !row.recipient) return { skip: "checkout is gone" };
+    const { session, productName } = found;
+    const sameBuyer = sql`lower(${checkoutSessions.buyerEmail}) = lower(${row.recipient})`;
+
+    if (isDisposableEmail(normalizeEmail(row.recipient))) return { skip: "disposable address" };
+    if (!(await isNotificationEnabled(session.organizationId, "checkoutRecovery"))) {
+      return { skip: "switched off by the merchant" };
+    }
+    // They paid, or have started again.
+    const [other] = await db
+      .select({ id: checkoutSessions.id })
+      .from(checkoutSessions)
+      .where(
+        and(
+          eq(checkoutSessions.organizationId, session.organizationId),
+          eq(checkoutSessions.productId, session.productId),
+          eq(checkoutSessions.livemode, session.livemode),
+          ne(checkoutSessions.id, session.id),
+          sameBuyer,
+          or(
+            gt(checkoutSessions.createdAt, session.createdAt),
+            gt(checkoutSessions.completedAt, session.createdAt),
+          ),
+        ),
+      )
+      .limit(1);
+    if (session.status !== "abandoned" || other) return { skip: "buyer came back" };
+
+    const known = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.organizationId, session.organizationId),
+          eq(customers.livemode, session.livemode),
+          isNull(customers.deletedAt),
+          sql`lower(${customers.email}) = lower(${row.recipient})`,
+        ),
+      );
+    for (const { id } of known) {
+      if (!(await customerOptedIn(id, "abandonment"))) return { skip: "customer unsubscribed" };
+    }
+    const leave = known[0] ? unsubscribeUrl(known[0].id, "abandonment") : null;
+    const branding = await loadEmailBranding(session.organizationId);
+    return {
+      mail: {
+        to: row.recipient,
+        replyTo: branding.supportEmail,
+        unsubscribeUrl: leave,
+        subject: `Finish your ${productName} checkout`,
+        body: createElement(CheckoutAbandonedEmail, {
+          productName,
+          restartUrl: appUrl(`/checkout/restart/${session.id}`),
+          branding: { ...branding, unsubscribeUrl: leave },
+        }),
+      },
+    };
+  },
+});
