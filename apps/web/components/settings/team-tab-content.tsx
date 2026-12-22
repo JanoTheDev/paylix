@@ -12,6 +12,7 @@ import {
 } from "@/app/(dashboard)/settings/team/pending-invites-table";
 import { ErrorState, FormSection, LoadingState } from "@/components/paykit";
 import { DangerZone } from "@/components/settings/danger-zone";
+import { ConfirmAddressNotice } from "@/components/settings/security-section";
 import { errorMessage } from "@/lib/error-message";
 
 interface Team {
@@ -20,6 +21,7 @@ interface Team {
   currentUserId: string;
   role: string;
   mailIsSetUp: boolean;
+  addressToConfirm: string | null;
   org: { id: string; name: string; slug: string } | null;
 }
 
@@ -62,7 +64,14 @@ export function TeamTabContent() {
               : "This server cannot send mail. You get a link to pass on yourself."
           }
         >
-          <InviteForm mailIsSetUp={team.mailIsSetUp} onInvited={load} />
+          {team.addressToConfirm ? (
+            <ConfirmAddressNotice
+              email={team.addressToConfirm}
+              reason="Invitations are mailed in your name, so confirm your own address first."
+            />
+          ) : (
+            <InviteForm mailIsSetUp={team.mailIsSetUp} onInvited={load} />
+          )}
         </FormSection>
       )}
 

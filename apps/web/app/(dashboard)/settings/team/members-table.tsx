@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog, col, DataTable, EmptyState } from "@/components/paykit";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 import { errorMessage } from "@/lib/error-message";
@@ -31,18 +32,27 @@ export function TeamMembersTable({
 }) {
   const [removing, setRemoving] = useState<TeamMember | null>(null);
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirmPassword();
 
   // Owners change through "Transfer ownership" only.
   const editable = (m: TeamMember) => canManage && m.userId !== currentUserId && m.role !== "owner";
 
   async function setRole(m: TeamMember, role: TeamRole) {
     setBusy(true);
-    const { error } = await authClient.organization
-      .updateMemberRole({ memberId: m.memberId, role })
-      .catch((err: unknown) => ({ error: err }));
+    try {
+      await confirm(async (currentPassword) => {
+        const { error } = await authClient.organization.updateMemberRole({
+          memberId: m.memberId,
+          role,
+          ...{ currentPassword },
+        });
+        if (error) throw error;
+      });
+      toast.success(`${m.email} is now ${role === "admin" ? "an admin" : "a member"}`);
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not change the role. Please try again."));
+    }
     setBusy(false);
-    if (error) toast.error(errorMessage(error, "Could not change the role. Please try again."));
-    else toast.success(`${m.email} is now ${role === "admin" ? "an admin" : "a member"}`);
     onChanged();
   }
 
@@ -98,6 +108,7 @@ export function TeamMembersTable({
 
   return (
     <>
+      {dialog}
       <DataTable
         columns={columns}
         data={rows}

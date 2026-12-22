@@ -14,7 +14,13 @@ import { mailIsSetUp } from "@/lib/account-mail";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 
-export default async function UserSettingsPage() {
+export default async function UserSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
+  // The login library adds it when the link in a mail does not work.
+  const { error } = await searchParams;
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) redirect("/login");
   // Fresh from the table: the session may carry what was true when it began.
@@ -32,7 +38,16 @@ export default async function UserSettingsPage() {
   return (
     <PageShell>
       <PageHeader title="Account Settings" description="Manage your personal account." />
-      {mailIsSetUp() && !user.emailVerified && <ConfirmAddressNotice email={user.email} />}
+      {mailIsSetUp() && !user.emailVerified && (
+        <ConfirmAddressNotice
+          email={user.email}
+          reason={
+            error
+              ? "The link in our mail is too old. Have a new one sent to confirm your email address."
+              : "Your email address is not confirmed yet. You need that to invite people, to join teams and for two-step login."
+          }
+        />
+      )}
       <div className="space-y-6">
         <NameForm name={user.name} email={user.email} />
         <PasswordSection />

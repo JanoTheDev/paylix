@@ -9,11 +9,12 @@ import { authClient } from "@/lib/auth-client";
 import { ROLE_LABEL } from "./role-select";
 
 export type PendingInvite = {
-  id: string;
   email: string;
   role: string | null;
   expiresAt: Date;
-  link: string;
+  /** Both null when the server wants a fresh sign-in before it shows them. */
+  id: string | null;
+  link: string | null;
 };
 
 export function PendingInvitesTable({
@@ -26,7 +27,7 @@ export function PendingInvitesTable({
   const [cancelling, setCancelling] = useState<PendingInvite | null>(null);
 
   async function cancel() {
-    if (!cancelling) return;
+    if (!cancelling?.id) return;
     const { error } = await authClient.organization.cancelInvitation({ invitationId: cancelling.id });
     if (error) throw error;
     toast.success("Invitation cancelled");
@@ -46,19 +47,24 @@ export function PendingInvitesTable({
     {
       id: "actions",
       header: () => <span className="sr-only">Actions</span>,
-      cell: ({ row: { original: invite } }) => (
-        <div className="flex items-center justify-end gap-1">
-          <CopyIconButton value={invite.link} label={`Copy the link for ${invite.email}`} />
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Cancel the invitation for ${invite.email}`}
-            onClick={() => setCancelling(invite)}
-          >
-            Cancel
-          </Button>
-        </div>
-      ),
+      cell: ({ row: { original: invite } }) =>
+        invite.link ? (
+          <div className="flex items-center justify-end gap-1">
+            <CopyIconButton value={invite.link} label={`Copy the link for ${invite.email}`} />
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Cancel the invitation for ${invite.email}`}
+              onClick={() => setCancelling(invite)}
+            >
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <p className="text-right text-xs text-foreground-muted">
+            Sign in again to copy or cancel it
+          </p>
+        ),
     },
   ];
 

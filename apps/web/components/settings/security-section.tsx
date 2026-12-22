@@ -20,7 +20,7 @@ import { authClient, twoFactor } from "@/lib/auth-client";
 import { errorMessage } from "@/lib/error-message";
 
 /** Shown while the address is not confirmed. Only on servers that can send mail. */
-export function ConfirmAddressNotice({ email }: { email: string }) {
+export function ConfirmAddressNotice({ email, reason }: { email: string; reason: string }) {
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   async function send() {
     setState("busy");
@@ -31,12 +31,12 @@ export function ConfirmAddressNotice({ email }: { email: string }) {
     setState(error ? "idle" : "sent");
   }
   return (
-    <Alert className="mb-6">
+    <Alert>
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
         <span>
           {state === "sent"
             ? `We sent a link to ${email}. Open it to confirm the address.`
-            : "Your email address is not confirmed yet. You need that to join teams and for two-step login."}
+            : reason}
         </span>
         {state !== "sent" && (
           <Button size="sm" variant="outline" onClick={send} disabled={state === "busy"}>

@@ -57,7 +57,8 @@ export function PayoutForm({
     for (const n of networks) {
       if (n.usesDefault) {
         if (n.enabled && !wallet.trim()) return `Enter a payout wallet, or switch ${n.chainName} off.`;
-      } else if (!ADDRESS.test(n.overrideAddress?.trim() ?? "")) {
+      } else if (n.overrideAddress?.trim() ? !ADDRESS.test(n.overrideAddress.trim()) : n.enabled) {
+        // The field of a network that is off is not on screen, so it may stay empty.
         return `Enter the wallet for ${n.chainName}. ${HINT}`;
       }
     }
@@ -72,7 +73,7 @@ export function PayoutForm({
 
     const now = networks.map((n) => ({
       ...n,
-      overrideAddress: n.usesDefault ? null : (n.overrideAddress?.trim() ?? null),
+      overrideAddress: n.usesDefault ? null : n.overrideAddress?.trim() || null,
     }));
     const changed = now.filter((n, i) => {
       const before = saved.networks[i];

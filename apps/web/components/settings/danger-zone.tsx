@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import type { TeamMember } from "@/app/(dashboard)/settings/team/members-table";
 import { ConfirmDialog, FormRow } from "@/components/paykit";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,6 +31,7 @@ export function DangerZone({
   onChanged: () => void;
 }) {
   const { leaveTo } = useWorkspace();
+  const { confirm, dialog } = useConfirmPassword();
   const [transferTo, setTransferTo] = useState("");
   const [typed, setTyped] = useState("");
   const [asking, setAsking] = useState<"transfer" | "delete" | null>(null);
@@ -41,21 +43,22 @@ export function DangerZone({
   async function transfer() {
     const me = members.find((m) => m.userId === currentUserId);
     if (!next || !me) return;
-    const promoted = await authClient.organization.updateMemberRole({
-      memberId: next.memberId,
-      role: "owner",
+    const failed = await confirm(async (currentPassword) => {
+      const give = (memberId: string, role: "owner" | "member") =>
+        authClient.organization.updateMemberRole({ memberId, role, ...{ currentPassword } });
+      const promoted = await give(next.memberId, "owner");
+      if (promoted.error) throw promoted.error;
+      const stepped = await give(me.memberId, "member").catch((err: unknown) => ({ error: err }));
+      return stepped.error;
     });
-    if (promoted.error) throw promoted.error;
-    const stepped = await authClient.organization
-      .updateMemberRole({ memberId: me.memberId, role: "member" })
-      .catch((err: unknown) => ({ error: err }));
-    if (stepped.error) {
-      toast.warning(
-        `${next.email} is an owner now, but you still are one too: ${errorMessage(stepped.error, "your own role could not be changed.")}`,
-      );
-    } else {
-      toast.success(`${next.email} is the owner now`);
+    if (!failed) {
+      // Every page was made for an owner, so all of them load anew.
+      leaveTo("/settings");
+      return;
     }
+    toast.warning(
+      `${next.email} is an owner now, but you still are one too: ${errorMessage(failed, "your own role could not be changed.")}`,
+    );
     setTransferTo("");
     onChanged();
   }
@@ -138,6 +141,7 @@ export function DangerZone({
         variant="destructive"
         onConfirm={remove}
       />
+      {dialog}
     </div>
   );
 }
