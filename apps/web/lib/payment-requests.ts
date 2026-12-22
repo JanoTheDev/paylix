@@ -18,7 +18,12 @@ import {
 import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import type { z } from "zod/v4";
 import { baseUnitsPerCentFor } from "@/app/api/_shared/token-scale";
-import { OPEN_STATUSES, type Tx } from "@/app/api/checkout/[id]/edit-session";
+import {
+  isOpen,
+  isRelayInFlight,
+  OPEN_STATUSES,
+  type Tx,
+} from "@/app/api/checkout/[id]/edit-session";
 import { appUrl, mailIsSetUp } from "./account-mail";
 import type {
   createPaymentRequestSchema,
@@ -140,11 +145,34 @@ function productText(lines: PaymentRequestLine[]): { name: string; description: 
   };
 }
 
+/** Postgres does not keep the order of the fields, so they are compared one by one. */
+const sameLines = (a: PaymentRequestLine[], b: PaymentRequestLine[]) =>
+  a.length === b.length &&
+  a.every(
+    (line, i) =>
+      line.description === b[i].description &&
+      line.quantity === b[i].quantity &&
+      BigInt(line.unitAmount) === BigInt(b[i].unitAmount),
+  );
+
+/** A bill has one name, a customer two. Put together again they are what the merchant wrote. */
+function contactOf(bill: Pick<PaymentRequest, "recipientName" | "recipientEmail">) {
+  const [firstName, ...rest] = (bill.recipientName ?? "").split(" ");
+  return {
+    firstName: firstName || null,
+    lastName: rest.join(" ") || null,
+    email: bill.recipientEmail,
+  };
+}
+
 const requestMoney = ({ subtotalAmount, taxAmount, amount }: SessionPrice) => ({
   subtotalAmount,
   taxAmount,
   amount,
 });
+
+export const MAIL_OFF =
+  "Mails for payment requests are off, in your settings or on this server. Send the link yourself.";
 
 export type RequestResult =
   | { ok: true; bill: PaymentRequest; customerId: string | null }
@@ -162,6 +190,9 @@ export async function createPaymentRequest(
   const recipientEmail = input.recipientEmail ?? customer?.email ?? null;
   if (input.sendEmail && !recipientEmail) {
     return failure("validation_failed", "sendEmail needs a recipientEmail: the customer has none");
+  }
+  if (input.sendEmail && !(await canMailRequests(organizationId))) {
+    return failure("invalid_state", MAIL_OFF, 409);
   }
 
   const { networkKey, tokenSymbol, lines } = input;
@@ -287,8 +318,8 @@ async function changeOpenRequest(
   if (!found) return failure("not_found", "Payment request not found", 404);
   return db.transaction(async (tx) => {
     const attempts = eq(checkoutSessions.paymentRequestId, id);
-    await tx
-      .select({ id: checkoutSessions.id })
+    const sessions = await tx
+      .select()
       .from(checkoutSessions)
       .where(attempts)
       .orderBy(checkoutSessions.id)
@@ -301,11 +332,9 @@ async function changeOpenRequest(
     if (bill?.status !== "open") {
       return failure("invalid_state", `This payment request is ${bill?.status ?? "gone"}.`, 409);
     }
-    const [paying] = await tx
-      .select({ id: checkoutSessions.id })
-      .from(checkoutSessions)
-      .where(and(attempts, eq(checkoutSessions.status, "relaying")))
-      .limit(1);
+    const paying = sessions.some(
+      (s) => s.status === "relaying" || (isOpen(s.status) && isRelayInFlight(s)),
+    );
     if (paying) {
       return failure("invalid_state", "This payment request is being paid right now.", 409);
     }
@@ -314,9 +343,24 @@ async function changeOpenRequest(
     if (!changed.ok) return changed;
     const [updated] = await tx
       .update(paymentRequests)
-      .set(changed.patch)
+      .set({ ...changed.patch, updatedAt: new Date() })
       .where(eq(paymentRequests.id, id))
       .returning();
+    // Whom the receipt goes to. A restarted checkout can be a stranger's.
+    await tx
+      .update(checkoutSessions)
+      .set({
+        buyerEmail: updated.recipientEmail,
+        buyerFirstName: contactOf(updated).firstName,
+        buyerLastName: contactOf(updated).lastName,
+      })
+      .where(
+        and(
+          attempts,
+          inArray(checkoutSessions.status, [...OPEN_STATUSES]),
+          isNull(checkoutSessions.restartedFrom),
+        ),
+      );
     if (changed.endCheckouts) {
       // Only out of time: the indexer closes them and sends checkout.expired.
       const now = new Date();
@@ -367,9 +411,8 @@ export async function updatePaymentRequest(
     if (due?.getTime() !== bill.dueAt?.getTime()) {
       Object.assign(patch, { dueAt: due, dueReminderSentAt: null, overdueReminderSentAt: null });
     }
-    const newPrice =
-      lines !== undefined || input.taxRateBps !== undefined || input.taxLabel !== undefined;
-    if (newPrice) {
+    let newPrice = false;
+    if (lines !== undefined || input.taxRateBps !== undefined || input.taxLabel !== undefined) {
       const taxRateBps =
         (input.taxRateBps === undefined ? bill.taxRateBps : input.taxRateBps) || null;
       const terms = {
@@ -382,6 +425,12 @@ export async function updatePaymentRequest(
       };
       const priced = await priceOf(bill.organizationId, terms);
       if (!priced.ok) return priced;
+      // The form sends all it has. What is the same must not end a checkout.
+      newPrice =
+        taxRateBps !== bill.taxRateBps ||
+        priced.price.taxLabel !== bill.taxLabel ||
+        !sameLines(terms.lines, bill.lines);
+      if (!newPrice) return { ok: true, patch, endCheckouts: false };
       await tx
         .update(products)
         .set({ ...productText(terms.lines), taxRateBps, taxLabel: terms.taxLabel })
@@ -440,6 +489,8 @@ export async function openRequestCheckout(
         inArray(checkoutSessions.status, [...OPEN_STATUSES]),
         eq(checkoutSessions.amount, bill.amount),
         isNull(checkoutSessions.relayTxHash),
+        // Anybody with the old id can restart a checkout and then holds its key.
+        isNull(checkoutSessions.restartedFrom),
         // Enough time left to sign.
         gt(checkoutSessions.expiresAt, new Date(Date.now() + 5 * 60_000)),
       ),
@@ -460,7 +511,7 @@ export async function openRequestCheckout(
     productId: bill.id,
     currency: { networkKey: bill.networkKey, tokenSymbol: bill.tokenSymbol },
     customerId: customer?.customerId ?? null,
-    contact: { name: bill.recipientName, email: bill.recipientEmail },
+    contact: contactOf(bill),
     paymentRequestId: bill.id,
     ttlMs: SESSION_TTL_MS,
   });

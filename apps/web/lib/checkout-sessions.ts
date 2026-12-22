@@ -72,7 +72,7 @@ export interface CreateCheckoutSessionInput {
   couponId?: string | null;
   buyer?: { country: string | null; taxId: string | null };
   /** Whom the merchant billed; the buyer can still change it. */
-  contact?: { name: string | null; email: string | null };
+  contact?: { firstName: string | null; lastName: string | null; email: string | null };
   paymentLinkId?: string | null;
   paymentRequestId?: string | null;
   restartedFrom?: string | null;
@@ -566,7 +566,8 @@ export async function createCheckoutSession(
       collectTaxId: taxed && product.reverseChargeEligible,
       buyerCountry: buyer.country,
       buyerTaxId: buyer.taxId,
-      buyerFirstName: input.contact?.name ?? null,
+      buyerFirstName: input.contact?.firstName ?? null,
+      buyerLastName: input.contact?.lastName ?? null,
       buyerEmail: input.contact?.email ?? null,
       successUrl: input.successUrl ?? null,
       cancelUrl: input.cancelUrl ?? null,

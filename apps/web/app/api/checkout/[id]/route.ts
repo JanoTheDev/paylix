@@ -1,8 +1,10 @@
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import {
   type CheckoutSession,
   checkoutSessions,
   coupons,
   customers,
+  paymentRequests,
   payments,
   products,
   subscriptions,
@@ -12,7 +14,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
-import { priceFor } from "@/lib/checkout-sessions";
+import { failure, priceFor } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { signPortalToken } from "@/lib/portal-tokens";
@@ -26,6 +28,7 @@ import {
   editAnswer,
   editSession,
   hasExpired,
+  isOpen,
   moneyOf,
   notFound,
   openForEdit,
@@ -79,7 +82,9 @@ function portalTokenFor(customerUuid: string): string | null {
  * own, or this checkout made the record and there is nothing else in it.
  */
 async function mayOpenCustomer(session: CheckoutSession, customerUuid: string): Promise<boolean> {
-  if (session.customerId) return !session.paymentLinkId && !session.restartedFrom;
+  // Everybody who got the link of a bill can hold the key of its checkout.
+  if (session.paymentRequestId) return false;
+  if (session.customerId) return !isPublicCheckout(session);
   const [[customer], [payment], [subscription]] = await Promise.all([
     db
       .select({ createdAt: customers.createdAt })
@@ -149,13 +154,15 @@ export async function GET(
       checkoutFields: products.checkoutFields,
       billingInterval: products.billingInterval,
       customerUuid: payments.customerId,
+      billStatus: paymentRequests.status,
     })
     .from(checkoutSessions)
     .innerJoin(products, eq(checkoutSessions.productId, products.id))
     .leftJoin(payments, eq(checkoutSessions.paymentId, payments.id))
+    .leftJoin(paymentRequests, eq(checkoutSessions.paymentRequestId, paymentRequests.id))
     .where(eq(checkoutSessions.id, id));
   if (!row) return notFound();
-  const { session, customerUuid, ...product } = row;
+  const { session, customerUuid, billStatus, ...product } = row;
 
   if (
     caller &&
@@ -180,9 +187,14 @@ export async function GET(
       ? portalTokenFor(ownCustomer)
       : null;
 
+  // Paid through another checkout, or withdrawn: nothing is left to pay here.
+  const closedBill =
+    billStatus && billStatus !== "open" && isOpen(session.status) ? billStatus : null;
+
   const response = NextResponse.json({
     id: session.id,
-    status: hasExpired(session) ? "expired" : session.status,
+    status: closedBill || hasExpired(session) ? "expired" : session.status,
+    bill: closedBill,
     ...moneyOf(session),
     discountCents: session.discountCents,
     quantity: session.quantity,
@@ -246,6 +258,12 @@ export async function PATCH(
   };
 
   const edited = await editSession(id, async (session, tx) => {
+    if (
+      session.paymentRequestId &&
+      (form?.firstName || form?.lastName || form?.email || form?.phone)
+    ) {
+      return failure("not_supported", "The merchant wrote on the bill whom it is for.", 409);
+    }
     const buyer = {
       buyerFirstName: session.buyerFirstName,
       buyerLastName: session.buyerLastName,
@@ -308,7 +326,7 @@ export async function PATCH(
 
 /**
  * Buyer details also go to the merchant's customer record, but only when the
- * merchant made this session for that customer. A public link or a restart can
+ * merchant made this session for that customer. A public link, a bill or a restart can
  * be opened by anybody, who must not be able to change someone else's email.
  */
 async function updateCustomer(
@@ -316,7 +334,7 @@ async function updateCustomer(
   session: CheckoutSession,
   form: Record<string, string | null | undefined>,
 ): Promise<void> {
-  if (!session.customerId || session.paymentLinkId || session.restartedFrom) return;
+  if (!session.customerId || isPublicCheckout(session)) return;
   const values = Object.fromEntries(
     Object.entries(form).filter(([, value]) => !!value),
   );
