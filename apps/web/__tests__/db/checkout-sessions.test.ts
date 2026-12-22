@@ -1,5 +1,3 @@
-// First: it sets the database address before anything opens a connection.
-
 import { createHash } from "node:crypto";
 import {
   checkoutSessions,
@@ -13,6 +11,7 @@ import {
   user,
 } from "@paylix/db/schema";
 import { eq } from "drizzle-orm";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { __clearAllBuckets } from "@/lib/rate-limit";
 import {
@@ -791,13 +790,15 @@ describe.skipIf(!TEST_DB)("checkout sessions", () => {
 
     const restart = async (id: string, pageOf = id) => {
       const RestartPage = await restartPage();
-      const page = (await RestartPage({
+      const page = await RestartPage({
         params: Promise.resolve({ sessionId: pageOf }),
         searchParams: Promise.resolve({}),
-        // biome-ignore lint/suspicious/noExplicitAny: walks the rendered tree
-      })) as any;
-      // biome-ignore lint/suspicious/noExplicitAny: walks the rendered tree
-      const form = [page.props.children].flat().find((c: any) => c?.type === "form");
+      });
+      type Form = ReactElement<{ action: (data: FormData) => Promise<void> }>;
+      const form = Children.toArray(
+        (page as ReactElement<{ children: ReactNode }>).props.children,
+      ).find((child): child is Form => isValidElement(child) && child.type === "form");
+      if (!form) throw new Error("The page has no form");
       const data = new FormData();
       data.set("sessionId", id);
       redirected.to = "";

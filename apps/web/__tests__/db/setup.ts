@@ -171,14 +171,14 @@ export function signIn(session: { userId: string; organizationId: string; live?:
   if (session?.live) state.cookies.set("paylix_mode", "live");
 }
 
+/** `never` fits every route, whatever its own params are. */
 type Handler = (
   request: Request,
   context: { params: Promise<never> },
 ) => Promise<Response>;
 
 export async function call(
-  // biome-ignore lint/suspicious/noExplicitAny: every route has its own params type
-  handler: (request: Request, context: any) => Promise<Response>,
+  handler: Handler,
   options: {
     method?: string;
     path?: string;
@@ -196,7 +196,7 @@ export async function call(
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
-  return (handler as Handler)(request, {
+  return handler(request, {
     params: Promise.resolve(options.params ?? {}) as Promise<never>,
   });
 }
