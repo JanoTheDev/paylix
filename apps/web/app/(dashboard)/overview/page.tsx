@@ -19,7 +19,7 @@ export default async function OverviewPage() {
       exists (select 1 from merchant_payout_wallets where organization_id = ${organizationId}) as wallet,
       exists (select 1 from merchant_profiles
         where organization_id = ${organizationId} and legal_name <> '') as profile`);
-  if (!setup.product) return <OnboardingWizard hasWallet={setup.wallet} />;
+  if (!setup.product) return <OnboardingWizard />;
 
   const [sums, lost, revenue, subscriptions, recentPayments] = await Promise.all([
     totals(ctx),

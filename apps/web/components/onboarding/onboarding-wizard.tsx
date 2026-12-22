@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Rocket, CheckCircle2 } from "lucide-react";
@@ -18,7 +18,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CopyIconButton } from "@/components/paykit";
-import { useSaveSettings } from "@/components/settings/use-save-settings";
 import { errorMessage } from "@/lib/error-message";
 import { useMerchantNetworks } from "@/components/networks/use-merchant-networks";
 
@@ -30,11 +29,9 @@ const BILLING_INTERVALS = [
   { value: "yearly", label: "Yearly" },
 ] as const;
 
-export function OnboardingWizard({
-  hasWallet,
-}: {
-  hasWallet: boolean;
-}) {
+const STEPS = [1, 2, 3];
+
+export function OnboardingWizard() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
@@ -64,13 +61,9 @@ export function OnboardingWizard({
     error: networksError,
   } = useMerchantNetworks(productType);
 
-  // Step 3 — wallet
-  const [walletAddress, setWalletAddress] = useState("");
-
-  // Step 4 — result
+  // Step 3 — result
   const [productId, setProductId] = useState("");
   const [checkoutUrl, setCheckoutUrl] = useState("");
-  const { save, dialog } = useSaveSettings();
 
   async function createProduct() {
     setError("");
@@ -148,32 +141,10 @@ export function OnboardingWizard({
       const product = await res.json();
       setProductId(product.id);
 
-      if (hasWallet) {
-        await generateCheckoutLink(product.id);
-        setStep(4);
-      } else {
-        setStep(3);
-      }
+      await generateCheckoutLink(product.id);
+      setStep(3);
     } catch (err) {
       setError(errorMessage(err, "Could not create the product. Please try again."));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function saveWallet() {
-    setError("");
-    if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress.trim())) {
-      setError("Enter a valid 0x wallet address");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await save({ walletAddress: walletAddress.trim() });
-      await generateCheckoutLink(productId);
-      setStep(4);
-    } catch (err) {
-      setError(errorMessage(err, "Could not save the wallet. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -203,37 +174,21 @@ export function OnboardingWizard({
   }
 
   const noNetworks = !networksLoading && !networksError && enabledNetworks.length === 0;
-  const totalSteps = hasWallet ? 3 : 4;
-  const displayStep = hasWallet && step >= 3 ? step - 1 : step;
-  const stepDotIds = useMemo(
-    () => Array.from({ length: totalSteps }, () => crypto.randomUUID()),
-    [totalSteps],
-  );
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col items-center px-4 py-16">
-      {dialog}
       <div className="mb-8 flex items-center gap-2">
-        {stepDotIds.map((dotId, i) => {
-          const stepNum = i + 1;
-          const isCurrent = displayStep === stepNum;
-          const isPast = displayStep > stepNum;
-          return (
-            <div
-              key={dotId}
-              className={
-                "h-2 w-8 rounded-full transition-colors " +
-                (isCurrent
-                  ? "bg-primary"
-                  : isPast
-                    ? "bg-primary/40"
-                    : "bg-surface-3")
-              }
-            />
-          );
-        })}
+        {STEPS.map((n) => (
+          <div
+            key={n}
+            className={
+              "h-2 w-8 rounded-full transition-colors " +
+              (step === n ? "bg-primary" : step > n ? "bg-primary/40" : "bg-surface-3")
+            }
+          />
+        ))}
         <span className="ml-2 text-xs text-foreground-muted">
-          Step {displayStep} of {totalSteps}
+          Step {step} of {STEPS.length}
         </span>
       </div>
 
@@ -475,48 +430,7 @@ export function OnboardingWizard({
         </Card>
       )}
 
-      {step === 3 && !hasWallet && (
-        <Card className="w-full">
-          <CardContent className="space-y-4">
-            <div className="text-center">
-              <h2 className="text-lg font-semibold">Set up your payout wallet</h2>
-              <p className="mt-1 text-sm text-foreground-muted">
-                This is where your payments go.
-              </p>
-            </div>
-
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
-            <div className="space-y-1">
-              <Label htmlFor="onb-wallet">Wallet address</Label>
-              <Input
-                id="onb-wallet"
-                type="text"
-                placeholder="0x..."
-                className="font-mono"
-                value={walletAddress}
-                onChange={(e) => setWalletAddress(e.target.value)}
-              />
-              <p className="text-xs text-foreground-muted">
-                Paste the 0x address of a wallet you control.
-              </p>
-            </div>
-
-            {/* No way back: the product exists, and going back would create a second one. */}
-            <div className="flex justify-end pt-2">
-              <Button onClick={saveWallet} disabled={submitting}>
-                {submitting ? "Saving..." : "Save wallet"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {step === 4 && (
+      {step === 3 && (
         <div className="flex flex-col items-center text-center">
           <CheckCircle2 size={48} className="mb-4 text-primary" />
           <h2 className="text-xl font-semibold">You&apos;re all set!</h2>
