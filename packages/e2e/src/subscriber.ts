@@ -29,6 +29,16 @@ export const status = (shop: Merchant, wanted: string, timeoutMs = 20_000) =>
     return sub?.status === wanted && sub;
   }, timeoutMs);
 
+/**
+ * After a trial's first payment. The converter holds the row until it has its
+ * receipt, then for one more minute; a jump before that counts the minute from the new date.
+ */
+export const converted = (shop: Merchant) =>
+  waitFor("the converter to finish", async () => {
+    const [sub] = await shop.subscriptions();
+    return sub.status === "active" && (sub.charge_lease_until?.getTime() ?? 0) - shop.lab.now().getTime() <= 60_000;
+  });
+
 /** The subscription as the contract has it. */
 export async function onChain(shop: Merchant, id: string, chain: LabChain = shop.chain) {
   const sub = (await shop.subscriptions()).find((s) => s.id === id)!;
