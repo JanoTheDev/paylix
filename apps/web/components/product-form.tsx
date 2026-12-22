@@ -94,7 +94,7 @@ const schema = z
           .number()
           .int()
           .min(0, "Tax rate must be 0 or greater")
-          .max(10000, "Tax rate cannot exceed 10000 bps (100%)"),
+          .max(10000, "Tax rate cannot be more than 100 percent"),
         z.null(),
       ])
       .optional(),
@@ -839,8 +839,8 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
             <div>
               <h3 className="text-sm font-medium">Tax</h3>
               <p className="text-xs text-muted-foreground">
-                Optional. Applied to invoices issued for this product. Rate is
-                in basis points — e.g. 2000 = 20%.
+                Optional. Added to the price at the checkout and shown on the
+                invoice.
               </p>
             </div>
 
@@ -849,18 +849,18 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
               name="taxRateBps"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Tax rate (bps)</FormLabel>
+                  <FormLabel>Tax rate in percent</FormLabel>
                   <FormControl>
                     <Input
                       type="number"
                       min={0}
-                      max={10000}
-                      step={1}
-                      placeholder="2000"
-                      value={field.value ?? ""}
+                      max={100}
+                      step={0.01}
+                      placeholder="20"
+                      value={field.value == null ? "" : field.value / 100}
                       onChange={(e) => {
                         const v = e.target.value;
-                        field.onChange(v === "" ? null : Number(v));
+                        field.onChange(v === "" ? null : Math.round(Number(v) * 100));
                       }}
                     />
                   </FormControl>
