@@ -14,6 +14,7 @@ describe.skipIf(!TEST_DB)("audit log", () => {
     await db.insert(auditLogs).values([
       ...Array.from({ length: 53 }, (_, i) => ({ ...row, resourceId: `r${i}`, createdAt: at })),
       { ...row, action: "b", resourceId: "p", details: { apiKeyId: team.keyId } },
+      { ...row, action: "c", resourceType: "invitation", resourceId: "secret-link" },
       { ...row, action: "live", resourceId: "live", livemode: true },
       { ...row, action: "other", resourceId: "other", organizationId: other.id },
     ]);
@@ -28,17 +29,24 @@ describe.skipIf(!TEST_DB)("audit log", () => {
     const second = await read(Object.fromEntries(next));
     expect(second.paging.olderHref).toBeNull();
     const seen = [...first.rows, ...second.rows].map((r) => r.resourceId);
-    expect(new Set(seen).size).toBe(54);
-    expect(seen).toHaveLength(54);
+    expect(new Set(seen).size).toBe(55);
+    expect(seen).toHaveLength(55);
     expect(seen).not.toContain("live");
     expect(seen).not.toContain("other");
-    expect(first.actions).toEqual(["a", "b"]);
+    expect(first.actions).toEqual(["a", "b", "c"]);
   });
 
   it("names the API key that did it", async () => {
     const { rows } = await read({ action: "b" });
     expect(rows).toHaveLength(1);
     expect(rows[0].apiKeyName).toBe("test key");
+  });
+
+  it("never shows the link of an invitation, nor finds an entry by it", async () => {
+    const { rows } = await read({ action: "c" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].resourceId).toBeNull();
+    expect((await read({ q: "secret" })).rows).toHaveLength(0);
   });
 
   it("includes all of the last day, and finds an entry by its ID", async () => {

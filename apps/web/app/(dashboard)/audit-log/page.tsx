@@ -13,6 +13,8 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Sea
   const like = contains(list.q);
   const action = list.params.get("action");
   const about = list.params.get("about");
+  // The id of an invitation is its link: whoever has it can join.
+  const resourceId = sql<string | null>`case when ${auditLogs.resourceType} = 'invitation' then null else ${auditLogs.resourceId} end`;
   const [found, actions] = await Promise.all([
     db
       .select({
@@ -22,7 +24,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Sea
         userEmail: user.email,
         action: auditLogs.action,
         resourceType: auditLogs.resourceType,
-        resourceId: auditLogs.resourceId,
+        resourceId,
         details: auditLogs.details,
         ipAddress: auditLogs.ipAddress,
         createdAt: auditLogs.createdAt,
@@ -45,7 +47,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Sea
           about ? eq(auditLogs.resourceType, about) : undefined,
           list.q
             ? or(
-                ilike(auditLogs.resourceId, like),
+                ilike(resourceId, like),
                 ilike(sql`${auditLogs.details}::text`, like),
                 ilike(user.email, like),
                 ilike(user.name, like),
