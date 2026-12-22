@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { createDb } from "@paylix/db/client";
 import { merchantProfiles } from "@paylix/db/schema";
+import { appUrl } from "../app-url";
 import { config } from "../config";
 import { EMPTY_BRANDING, type EmailBranding } from "./branding";
 
@@ -28,7 +29,8 @@ export async function loadEmailBranding(
   if (!row) return EMPTY_BRANDING;
   return {
     legalName: row.legalName?.trim() ? row.legalName : null,
-    logoUrl: row.logoUrl?.trim() ? row.logoUrl : null,
+    // An uploaded logo is a path; a mail needs the whole address.
+    logoUrl: row.logoUrl?.startsWith("/") ? appUrl(row.logoUrl) : row.logoUrl?.trim() || null,
     supportEmail: row.supportEmail?.trim() ? row.supportEmail : null,
     invoiceFooter: row.invoiceFooter?.trim() ? row.invoiceFooter : null,
   };
