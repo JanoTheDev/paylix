@@ -10,7 +10,7 @@ export function DocTable({ children, className }: DocTableProps) {
   return (
     <div
       className={cn(
-        "my-6 overflow-hidden rounded-lg border border-border bg-surface-1",
+        "my-6 overflow-x-auto rounded-lg border border-border bg-surface-1",
         className,
       )}
     >

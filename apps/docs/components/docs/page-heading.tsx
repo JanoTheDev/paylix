@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { rich } from "./prose";
 
 interface PageHeadingProps {
   title: string;
@@ -11,7 +12,7 @@ export function PageHeading({ title, description }: PageHeadingProps) {
       <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
       {description && (
         <p className="text-base leading-relaxed text-foreground-muted">
-          {description}
+          {rich(description)}
         </p>
       )}
     </div>

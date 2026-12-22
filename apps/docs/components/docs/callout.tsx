@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { AlertCircle, Info, Lightbulb, AlertTriangle } from "lucide-react";
 import type { ReactNode } from "react";
+import { rich } from "./prose";
 
 type CalloutVariant = "info" | "tip" | "warning" | "danger";
 
@@ -53,7 +54,7 @@ export function Callout({
       <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", style.icon)} />
       <div className="flex-1 text-sm leading-relaxed text-foreground">
         {title && <div className="mb-1 font-semibold">{title}</div>}
-        <div className="text-foreground-muted">{children}</div>
+        <div className="text-foreground-muted">{rich(children)}</div>
       </div>
     </div>
   );

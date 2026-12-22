@@ -8,7 +8,9 @@ export {
   DocTableHeader,
   DocTableCell,
 } from "./doc-table";
-export { ParamRow } from "./param-row";
 export { Callout } from "./callout";
 export { PageHeading } from "./page-heading";
 export { SectionHeading, SubsectionHeading } from "./section-heading";
+export { List, P, Sample, Table } from "./prose";
+export { ApiGroup } from "./api-group";
+export { ParamRow } from "./param-row";
