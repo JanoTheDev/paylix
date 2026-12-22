@@ -15,8 +15,8 @@ export default function Page() {
       <List
         items={[
           "**Wallet**: the full address.",
-          "**Email**: one address, or a domain such as `spam.example` for everybody on it. Dots and `+tags` in Gmail addresses do not help to get around it.",
-          "**Country**: two letters, compared with the country the buyer enters.",
+          "**Email**: one address, or a domain such as `spam.example` for everybody on it. Dots and `+tags` in Gmail addresses do not help to get around it. It is compared with the address typed at the checkout.",
+          "**Country**: two letters, compared with the country the buyer enters. The checkout asks for one only when the product has a [tax rate](/tax): without it a blocked country stops nobody.",
         ]}
       />
       <SectionHeading>What a blocked buyer sees</SectionHeading>
@@ -26,7 +26,7 @@ export default function Page() {
       </P>
       <Callout variant="warning" title="It stops new payments only">
         Subscriptions that run go on until you cancel them. A country is what the buyer says it is, so this is no proof of
-        where somebody lives.
+        where somebody lives. Somebody who calls the contract without the checkout is not stopped either.
       </Callout>
     </>
   );

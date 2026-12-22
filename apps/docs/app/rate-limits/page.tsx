@@ -25,7 +25,7 @@ export default function Page() {
           ["`RateLimit-Limit`", "Requests allowed in this minute."],
           ["`RateLimit-Remaining`", "Requests left."],
           ["`RateLimit-Reset`", "Seconds until the count starts again."],
-          ["`Retry-After`", "With a 429 only: seconds to wait."],
+          ["`Retry-After`", "Seconds to wait, with a 429 for the limits per key. Some of the limits below answer without it: wait a minute then."],
         ]}
       />
       <SectionHeading>Other limits</SectionHeading>

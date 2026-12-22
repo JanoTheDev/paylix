@@ -14,7 +14,7 @@ export default function Page() {
       <List
         items={[
           "**Legal name**: at the top of mails and invoices.",
-          "**Logo**: the address of an image, starting with https.",
+          "**Logo**: an image you upload.",
           "**Support email**: where customers can ask questions.",
           "**Address, country and tax id**: on invoices. The country also decides about [reverse charge](/tax#businesses-in-other-eu-countries).",
           "**Invoice footer**: a line of your own, for example payment terms.",

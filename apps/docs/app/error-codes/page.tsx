@@ -42,7 +42,7 @@ try {
           ["`permission`", "403: the key may not do this."],
           ["`not_found`", "404: nothing with this id in this team and mode."],
           ["`invalid_request`", "Other 4xx: the request cannot work as it is. Look at `code`."],
-          ["`rate_limit`", "429: wait `retryAfterSeconds`."],
+          ["`rate_limit`", "429: wait `retryAfterSeconds`, or a minute when it is not set."],
           ["`api`", "5xx, or an answer that is not from Paylix. The SDK already tried again."],
           ["`connection`", "No connection: address, DNS or TLS."],
           ["`timeout`", "No complete answer within `timeoutMs`."],
@@ -50,7 +50,7 @@ try {
       />
       <List
         items={[
-          "`requestId` names the request in the log of the server. Give it to the operator when you ask for help.",
+          "`requestId` names the request. The log of the server has it for 5xx errors, so give it to the operator then.",
           "New codes are added over time. Treat an unknown one by its status.",
         ]}
       />

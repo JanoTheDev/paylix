@@ -39,7 +39,7 @@ export default function Page() {
         so fix the checkout to one.
       </P>
       <Callout title="Event">
-        `coupon.redeemed` is sent when a payment with a coupon is confirmed. See the
+        `coupon.redeemed` is sent when a payment with a coupon is confirmed, or when a [trial](/free-trials) with a coupon starts. See the
         [event](/webhook-events#coupon-redeemed).
       </Callout>
     </>

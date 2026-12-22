@@ -12,8 +12,8 @@ export default function Page() {
       />
       <SectionHeading>Before your first payment</SectionHeading>
       <P>
-        Fill in **Settings, Business Profile**: legal name, address, country, tax id, logo and the prefix of your
-        numbers. An invoice keeps what was true when it was made, so later changes count for new ones only. Live and
+        Fill in **Settings, Business Profile**: legal name, support email, address, country, tax id, logo and the prefix of your
+        numbers. Without a legal name and a support email the invoice is made but not mailed. An invoice keeps what was true when it was made, so later changes count for new ones only. Live and
         test invoices are numbered apart.
       </P>
       <SectionHeading>Where invoices are</SectionHeading>
@@ -33,7 +33,7 @@ export default function Page() {
       <SectionHeading>Mail that did not arrive</SectionHeading>
       <P>
         `emailStatus` is `sent`, `pending`, `failed` or `skipped`. Skipped means that the server sends no mail, the mail
-        is switched off or the customer has no address. You can send an invoice again from the dashboard, three times
+        is switched off, your legal name or support email is missing, or the customer has no address. You can send an invoice again from the dashboard, three times
         an hour.
       </P>
       <SectionHeading>Changes after the fact</SectionHeading>

@@ -14,10 +14,13 @@ export default function Page() {
         head={["Can", "Owner", "Admin", "Member"]}
         rows={[
           ["See payments, customers and subscriptions", "Yes", "Yes", "Yes"],
-          ["Manage products, checkout links and payment links", "Yes", "Yes", "Yes"],
-          ["Record refunds, decide refund requests, give gifts", "Yes", "Yes", "No"],
+          ["Manage products, coupons, checkout links, payment links and payment requests", "Yes", "Yes", "Yes"],
+          ["Pause and cancel subscriptions, make portal links", "Yes", "Yes", "Yes"],
+          ["Download the [CSV files](/csv-export), personal data of all customers included", "Yes", "Yes", "Yes"],
+          ["Record refunds, decide refund requests", "Yes", "Yes", "No"],
+          ["Give gifts and free periods, extend trials, move charge dates", "Yes", "Yes", "No"],
           ["Manage API keys, webhooks and the blocklist", "Yes", "Yes", "No"],
-          ["Delete customers or export their data", "Yes", "Yes", "No"],
+          ["Delete a customer, or download everything about one", "Yes", "Yes", "No"],
           ["Change the payout wallet and settings", "Yes", "Yes", "No"],
           ["Invite and remove people", "Yes", "Yes", "No"],
           ["Hand over or delete the team", "Yes", "No", "No"],

@@ -19,10 +19,11 @@ export default function Page() {
         items={[
           "API keys: created, rotated, revoked",
           "Webhook endpoints: created, changed, secret rotated, deleted",
-          "Products, payment links, checkout links and coupons",
+          "Products, payment links, checkout links, payment requests and coupons",
           "Subscriptions: cancelled, gifts, free periods, moved dates",
           "Refunds and refund requests",
-          "Customers: exported, deleted",
+          "Customers: deleted, and the download of everything about one. The [CSV files](/csv-export) are not written down",
+          "People: sign-ins, invitations and roles",
           "Blocklist entries",
           "Settings, the payout wallet included",
         ]}

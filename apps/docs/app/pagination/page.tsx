@@ -8,12 +8,12 @@ export default function Page() {
     <>
       <PageHeading
         title="Paging and filters"
-        description="Lists give at most 100 rows at a time, newest first. Products come oldest first."
+        description="Lists give at most 100 rows at a time, newest first. Products come oldest first, up to 200."
       />
       <Table
         head={["SDK", "Query", "Description"]}
         rows={[
-          ["`limit`", "`limit`", "Rows per page, 1 to 100."],
+          ["`limit`", "`limit`", "Rows per page, 1 to 100. For products 1 to 200."],
           ["`startingAfter`", "`starting_after`", "The id of the last row you have. The page starts after it."],
           ["`createdAfter`", "`created_after`", "From this moment on, the moment included. ISO 8601."],
           ["`createdBefore`", "`created_before`", "Before this moment."],
