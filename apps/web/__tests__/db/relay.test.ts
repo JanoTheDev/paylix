@@ -42,7 +42,7 @@ Object.assign(process.env, {
 });
 
 const { POST } = await import("@/app/api/checkout/[id]/relay/route");
-const { settleRelay } = await import("@/lib/relayer");
+const { safeMessage, settleRelay } = await import("@/lib/relayer");
 const typed = await import("@/lib/typed-data");
 const { clearContractVersionCache } = await import("@/lib/contract-version");
 const { clearPlatformFeeCache } = await import("@/app/api/_shared/platform-fee");
@@ -626,6 +626,17 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       });
       expect(await uses(coupon.id)).toBe(1);
     });
+  });
+
+  it("logs a failed query without its values", async () => {
+    const failed = await db
+      .select()
+      .from(checkoutSessions)
+      .where(eq(checkoutSessions.id, "signed-bytes"))
+      .catch((err: unknown) => err);
+    expect(String(failed)).toContain("params: signed-bytes");
+    expect(safeMessage(failed)).toMatch(/^Database: /);
+    expect(safeMessage(failed)).not.toMatch(/select|params/i);
   });
 
   it("offers a trial only where one can start", async () => {

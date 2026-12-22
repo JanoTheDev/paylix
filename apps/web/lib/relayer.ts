@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { NonceTakenError, withRelayerNonce } from "@paylix/db/relayer-queue";
 import { checkoutSessions } from "@paylix/db/schema";
@@ -195,9 +195,17 @@ async function isKnown(client: RelayerClient, hash: Hex): Promise<boolean> {
   }
 }
 
-/** RPC addresses carry the provider's key, so they never reach a log. */
+/**
+ * RPC addresses carry the provider's key, and a failed query repeats its values
+ * (signatures, signed transactions), so neither reaches a log.
+ */
 export function safeMessage(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
+  const text =
+    err instanceof DrizzleQueryError
+      ? `Database: ${err.cause?.message ?? "query failed"}`
+      : err instanceof Error
+        ? err.message
+        : String(err);
   return text.replace(/\b(https?|wss?):\/\/[^\s"')]+/gi, "[url]").slice(0, 1_000);
 }
 
