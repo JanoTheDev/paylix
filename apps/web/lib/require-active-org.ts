@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
@@ -5,6 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { member } from "@paylix/db/schema";
 import { auth } from "./auth";
 import { db } from "./db";
+import { authenticateApiKey, hasBearer } from "./api-auth";
 import { apiError } from "./api-error";
 import { getDashboardLivemode } from "./request-mode";
 
@@ -89,10 +91,23 @@ export interface ActiveOrgContext {
   session: NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 }
 
+/**
+ * The signed-in dashboard user. For routes an API key must never reach: keys,
+ * team, settings, payout wallets. Routes the SDK calls use `resolveCaller`.
+ */
 export async function resolveActiveOrg(): Promise<
   ActiveOrgContext | { ok: false; response: NextResponse }
 > {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const requestHeaders = await headers();
+  // The middleware skips its cross-site check for a request with an API key,
+  // so such a request must never act with the cookie it may also carry.
+  if (hasBearer(requestHeaders)) {
+    return {
+      ok: false,
+      response: apiError("unauthorized", "This endpoint does not accept API keys", 401),
+    };
+  }
+  const session = await auth.api.getSession({ headers: requestHeaders });
   try {
     const organizationId = requireActiveOrg(session);
     const userId = session!.user.id;
@@ -130,6 +145,73 @@ export async function resolveActiveOrg(): Promise<
     }
     throw e;
   }
+}
+
+export interface Caller {
+  ok: true;
+  organizationId: string;
+  livemode: boolean;
+  /** A secret key acts as an admin, never as an owner. */
+  role: OrgRole;
+  /** NULL when an API key is calling. */
+  userId: string | null;
+  /** NULL when a signed-in user is calling. */
+  apiKeyId: string | null;
+  /** Put these on the answer. Empty for a signed-in user. */
+  rateLimitHeaders: Record<string, string>;
+}
+
+/**
+ * Who is calling: a secret API key OR the signed-in user, never both.
+ *
+ * A request with a bearer header is judged by that key alone, including its
+ * mode; the cookie is ignored even when the key is wrong. Without `allowKey`
+ * a key is refused.
+ */
+export async function resolveCaller(
+  options: { allowKey?: boolean; roles?: readonly OrgRole[] } = {},
+): Promise<Caller | { ok: false; response: NextResponse }> {
+  const caller = await identifyCaller(options.allowKey ?? false);
+  if (!caller.ok) return caller;
+  const denied = options.roles ? requireRole(caller, options.roles) : null;
+  return denied ? { ok: false, response: denied } : caller;
+}
+
+async function identifyCaller(
+  allowKey: boolean,
+): Promise<Caller | { ok: false; response: NextResponse }> {
+  const requestHeaders = await headers();
+  if (allowKey && hasBearer(requestHeaders)) {
+    const key = await authenticateApiKey({ headers: requestHeaders }, "secret");
+    if (!key) {
+      return {
+        ok: false,
+        response: apiError("unauthorized", "Invalid API key. A secret key (sk_...) is required", 401),
+      };
+    }
+    if (key.rateLimitResponse) return { ok: false, response: key.rateLimitResponse };
+    return {
+      ok: true,
+      organizationId: key.organizationId,
+      livemode: key.livemode,
+      role: "admin",
+      userId: null,
+      apiKeyId: key.keyId,
+      rateLimitHeaders: key.rateLimitHeaders,
+    };
+  }
+
+  const user = await resolveActiveOrg();
+  if (!user.ok) return user;
+  return {
+    ok: true,
+    organizationId: user.organizationId,
+    livemode: user.livemode,
+    role: user.role,
+    userId: user.userId,
+    apiKeyId: null,
+    rateLimitHeaders: {},
+  };
 }
 
 /**
@@ -202,7 +284,8 @@ export function hasRole(
   return !!ctx.role && allowed.includes(ctx.role);
 }
 
-export async function getActiveOrgOrRedirect(): Promise<{
+/** Cached per page load: the layout and the page both ask. */
+export const getActiveOrgOrRedirect = cache(async function getActiveOrgOrRedirect(): Promise<{
   organizationId: string;
   userId: string;
   livemode: boolean;
@@ -224,4 +307,4 @@ export async function getActiveOrgOrRedirect(): Promise<{
     role,
     session,
   };
-}
+});

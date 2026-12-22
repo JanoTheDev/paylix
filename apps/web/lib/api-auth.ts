@@ -7,8 +7,11 @@ import { NextResponse } from "next/server";
 
 export type ApiKeyAuth = {
   organizationId: string;
+  keyId: string;
   keyType: "publishable" | "secret";
   livemode: boolean;
+  /** For the answer, so a client can slow down before it is refused. */
+  rateLimitHeaders: Record<string, string>;
   rateLimitResponse?: undefined;
 };
 
@@ -39,17 +42,47 @@ export function parseApiKeyPrefix(
   };
 }
 
+const LIMIT_WINDOW_MS = 60_000;
+
+async function limitKey(
+  bucket: string,
+  perMinute: number,
+  what: string,
+): Promise<{ headers: Record<string, string>; response?: NextResponse }> {
+  const rl = await checkRateLimitAsync(bucket, perMinute, LIMIT_WINDOW_MS);
+  // The limiter only knows the time left once it refuses; until then the full
+  // window is the safe answer.
+  const reset = String(Math.max(1, Math.ceil((rl.retryAfterMs ?? LIMIT_WINDOW_MS) / 1000)));
+  const headers = {
+    "RateLimit-Limit": String(perMinute),
+    "RateLimit-Remaining": String(rl.remaining),
+    "RateLimit-Reset": reset,
+  };
+  if (rl.ok) return { headers };
+  return {
+    headers,
+    response: NextResponse.json(
+      { error: { code: "rate_limited", message: `Rate limit exceeded${what}. Retry in ${reset}s` } },
+      { status: 429, headers: { ...headers, "Retry-After": reset } },
+    ),
+  };
+}
+
+/** True when the request presents an API key, valid or not. */
+export function hasBearer(headers: Headers): boolean {
+  return /^bearer\b/i.test(headers.get("authorization")?.trim() ?? "");
+}
+
 export async function authenticateApiKey(
-  request: Request,
+  request: { headers: Headers },
   // Fail closed: callers that genuinely want to accept a client-embeddable
   // publishable key must say so explicitly.
   requiredType: "publishable" | "secret" = "secret",
   routeLimit?: { key: string; perMinute: number },
 ): Promise<ApiKeyResult> {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) return null;
+  if (!hasBearer(request.headers)) return null;
 
-  const key = authHeader.slice(7).trim();
+  const key = request.headers.get("authorization")!.trim().slice(6).trim();
   const claimed = parseApiKeyPrefix(key);
   if (!claimed) return null; // unrecognised prefix → deny
   if (claimed.keyType !== requiredType) return null;
@@ -88,37 +121,18 @@ export async function authenticateApiKey(
   const livemode = found.livemode;
   const baseLimit = found.type === "publishable" ? 200 : 100;
   const maxPerMinute = livemode ? baseLimit : Math.floor(baseLimit * 2.5);
-  const rl = await checkRateLimitAsync(`api:${found.id}`, maxPerMinute, 60_000);
-  if (!rl.ok) {
-    const retryAfter = String(Math.ceil((rl.retryAfterMs ?? 0) / 1000));
-    return {
-      rateLimitResponse: NextResponse.json(
-        { error: { code: "rate_limited", message: `Rate limit exceeded. Retry in ${retryAfter}s` } },
-        { status: 429, headers: { "Retry-After": retryAfter } },
-      ),
-    };
-  }
+  const overall = await limitKey(`api:${found.id}`, maxPerMinute, "");
+  if (overall.response) return { rateLimitResponse: overall.response };
 
+  let rateLimitHeaders = overall.headers;
   if (routeLimit) {
-    const routeRl = await checkRateLimitAsync(
+    const route = await limitKey(
       `${routeLimit.key}:${found.id}`,
       routeLimit.perMinute,
-      60_000,
+      ` for ${routeLimit.key}`,
     );
-    if (!routeRl.ok) {
-      const retryAfter = String(Math.ceil((routeRl.retryAfterMs ?? 0) / 1000));
-      return {
-        rateLimitResponse: NextResponse.json(
-          {
-            error: {
-              code: "rate_limited",
-              message: `Rate limit exceeded for ${routeLimit.key}. Retry in ${retryAfter}s`,
-            },
-          },
-          { status: 429, headers: { "Retry-After": retryAfter } },
-        ),
-      };
-    }
+    if (route.response) return { rateLimitResponse: route.response };
+    rateLimitHeaders = route.headers;
   }
 
   // Fire-and-forget lastUsedAt update; don't block the request on it.
@@ -128,5 +142,11 @@ export async function authenticateApiKey(
     .where(eq(apiKeys.id, found.id))
     .catch(() => {});
 
-  return { organizationId: found.organizationId, keyType: found.type, livemode };
+  return {
+    organizationId: found.organizationId,
+    keyId: found.id,
+    keyType: found.type,
+    livemode,
+    rateLimitHeaders,
+  };
 }

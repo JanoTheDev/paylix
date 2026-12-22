@@ -53,6 +53,8 @@ export function redactAuditDetails(
 export async function recordAudit(args: {
   organizationId: string;
   userId?: string | null;
+  /** Set when an API key did it, so the log can say which. */
+  apiKeyId?: string | null;
   action: string;
   resourceType: string;
   resourceId?: string | null;
@@ -67,7 +69,10 @@ export async function recordAudit(args: {
       action: args.action,
       resourceType: args.resourceType,
       resourceId: args.resourceId ?? null,
-      details: redactAuditDetails(args.details),
+      details: {
+        ...redactAuditDetails(args.details),
+        ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
+      },
       ipAddress: args.ipAddress ?? null,
       livemode: args.livemode ?? false,
     });
