@@ -1,6 +1,6 @@
 {
   "name": "@paylix/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript SDK for accepting crypto payments and subscriptions with Paylix.",
   "license": "AGPL-3.0",
   "repository": {
@@ -23,6 +23,13 @@
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "webhooks": [
+        "./dist/webhooks.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
       "import": {
@@ -61,6 +68,7 @@
   "scripts": {
     "dev": "tsup --watch",
     "build": "tsup",
+    "prepack": "tsup",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
