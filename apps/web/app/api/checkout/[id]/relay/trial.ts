@@ -1,0 +1,291 @@
+import { and, eq } from "drizzle-orm";
+import type { Hex } from "viem";
+import {
+  customers,
+  subscriptions,
+  type CheckoutSession,
+  type Customer,
+  type PendingPermitSignature,
+} from "@paylix/db/schema";
+import { enqueueWebhook } from "@paylix/db/webhook-outbox";
+import { FLOW_EIP2612 } from "@/lib/contracts";
+import { db } from "@/lib/db";
+import type { WebDeployment } from "@/lib/deployment";
+import { isDisposableEmail, normalizeEmail } from "@/lib/email-normalize";
+import { signPortalToken } from "@/lib/portal-tokens";
+import { checkWalletActivity } from "@/lib/wallet-activity";
+import { baseUnitsPerCentFor, nativeUnitsToCentsSaturating } from "../../../_shared/token-scale";
+import type { Tx } from "../edit-session";
+import { checkExistingSubscription } from "./dedup";
+import { RelayError } from "./errors";
+import { completeTrialSession, holdLock } from "./store";
+import type { ProductTerms, Terms } from "./terms";
+import type { ValidatedRelayInput } from "./validation";
+
+/** Length of the free trial in seconds; 0 when the product has none. */
+export function trialSeconds(product: Pick<ProductTerms, "trialDays" | "trialMinutes">): number {
+  return (product.trialMinutes ?? 0) > 0
+    ? (product.trialMinutes ?? 0) * 60
+    : (product.trialDays ?? 0) * 24 * 60 * 60;
+}
+
+const trialUnavailable = () =>
+  new RelayError(
+    "trial_unavailable",
+    "The free trial is not available to you. Nothing was charged. You can subscribe at the normal price.",
+    409,
+  );
+
+/** Who may start a trial at all. Answers the normalized email address. */
+export async function requireTrialBuyer(
+  session: CheckoutSession,
+  buyer: Hex,
+  deployment: WebDeployment,
+): Promise<string> {
+  const email = session.buyerEmail?.trim();
+  if (!email) {
+    throw new RelayError(
+      "email_required",
+      "An email address is required to start a free trial.",
+      400,
+    );
+  }
+  if (isDisposableEmail(email)) {
+    throw new RelayError(
+      "disposable_email",
+      "Disposable email addresses are not allowed for free trials.",
+      400,
+    );
+  }
+  const wallet = await checkWalletActivity({
+    address: buyer,
+    networkKey: deployment.networkKey,
+    tokenSymbol: session.tokenSymbol!,
+    rpcUrl: deployment.rpcUrl,
+  });
+  if (!wallet.active) {
+    throw new RelayError(
+      "wallet_inactive",
+      "This wallet has no transaction history. Please use a wallet with on-chain activity to start a free trial.",
+      400,
+    );
+  }
+  return normalizeEmail(email);
+}
+
+export interface TrialStart {
+  session: CheckoutSession;
+  lock: Date;
+  terms: Terms;
+  input: ValidatedRelayInput;
+  /** Checked against the buyer's wallet, with the nonce appended. */
+  intentSignature: Hex;
+  trialEndsAt: Date;
+  email: string;
+}
+
+/**
+ * Records a trial. The signatures must have been verified before: they are
+ * what is charged when the trial ends, and they prove who the buyer is.
+ */
+export async function startTrial(start: TrialStart) {
+  const { session, terms, input, trialEndsAt } = start;
+  const { buyer } = input;
+
+  const started = await db.transaction(async (tx) => {
+    // One trial per buyer, also when two checkouts start one at the same time.
+    await holdLock(
+      tx,
+      `trial:${session.organizationId}:${session.livemode}:${session.productId}`,
+    );
+    const earlier = await checkExistingSubscription({
+      organizationId: session.organizationId,
+      livemode: session.livemode,
+      productId: session.productId,
+      buyerWallet: buyer,
+      customerIdentifier: session.customerId,
+      buyerEmail: start.email,
+      intent: "trial",
+      reader: tx,
+    });
+    if (earlier.exists) throw trialUnavailable();
+
+    const { customer, isBuyer } = await findOrCreateCustomer(tx, session, buyer, start.email);
+    const [subscription] = await tx
+      .insert(subscriptions)
+      .values({
+        productId: session.productId,
+        organizationId: session.organizationId,
+        livemode: session.livemode,
+        customerId: customer.id,
+        subscriberAddress: buyer,
+        contractAddress: terms.contract.toLowerCase(),
+        networkKey: session.networkKey!,
+        tokenSymbol: session.tokenSymbol!,
+        status: "trialing",
+        trialEndsAt,
+        pendingPermitSignature: signedTerms(start),
+        intervalSeconds: Number(terms.interval),
+        amount: terms.amount,
+        ...taxOf(session),
+        appliedCouponId: session.appliedCouponId,
+        quantity: session.quantity,
+        metadata: session.metadata ?? {},
+      })
+      .returning();
+    await completeTrialSession(tx, session, start.lock, buyer, subscription.id);
+
+    await enqueueWebhook(tx, {
+      organizationId: session.organizationId,
+      livemode: session.livemode,
+      event: "subscription.trial_started",
+      data: {
+        subscriptionId: subscription.id,
+        checkoutId: session.id,
+        productId: session.productId,
+        customerId: customer.customerId,
+        subscriberAddress: buyer,
+        trialEndsAt: trialEndsAt.toISOString(),
+        metadata: subscription.metadata ?? {},
+      },
+    });
+    return { subscriptionId: subscription.id, customerUuid: isBuyer ? customer.id : null };
+  });
+
+  return {
+    trial: true as const,
+    subscriptionId: started.subscriptionId,
+    trialEndsAt: trialEndsAt.toISOString(),
+    customerUuid: started.customerUuid,
+    portalToken: started.customerUuid && portalTokenFor(started.customerUuid),
+  };
+}
+
+/** A missing portal secret must not fail a trial that is already recorded. */
+function portalTokenFor(customerUuid: string): string | null {
+  try {
+    return signPortalToken(customerUuid);
+  } catch (err) {
+    console.error("[relay] portal token unavailable:", err);
+    return null;
+  }
+}
+
+/** Everything the first charge has to repeat exactly as it was signed. */
+function signedTerms({
+  session,
+  terms,
+  input,
+  intentSignature,
+}: TrialStart): PendingPermitSignature {
+  const deadline = Number(input.deadline);
+  return {
+    permit: {
+      value: input.permitValue!.toString(),
+      deadline,
+      v: input.v!,
+      r: input.r!,
+      s: input.s!,
+    },
+    intent: {
+      merchantId: terms.merchant,
+      amount: terms.amount.toString(),
+      interval: Number(terms.interval),
+      nonce: terms.nonce.toString(),
+      deadline,
+      signature: intentSignature,
+      productIdBytes: terms.productId,
+      customerIdBytes: terms.customerId,
+      maxFeeBps: terms.maxFeeBps.toString(),
+      flow: FLOW_EIP2612,
+      ...(terms.discount
+        ? {
+            discountAmount: terms.discount.amount.toString(),
+            discountCycles: Number(terms.discount.cycles),
+          }
+        : {}),
+    },
+    priceSnapshot: {
+      networkKey: session.networkKey!,
+      tokenSymbol: session.tokenSymbol!,
+      amount: terms.amount.toString(),
+    },
+  };
+}
+
+function taxOf(session: CheckoutSession) {
+  const perCent = baseUnitsPerCentFor(session.networkKey, session.tokenSymbol);
+  const cents = (value: bigint | null) =>
+    value === null || perCent === null ? null : nativeUnitsToCentsSaturating(value, perCent);
+  return {
+    subtotalCents: cents(session.amount - (session.taxAmount ?? 0n)),
+    taxCents: cents(session.taxAmount) ?? 0,
+    taxRateBps: session.taxRateBps,
+    taxLabel: session.taxLabel,
+  };
+}
+
+/**
+ * `isBuyer` is false when the record belonged to somebody before and the wallet
+ * that signed is not known to be theirs: that visitor gets no portal access.
+ */
+async function findOrCreateCustomer(
+  tx: Tx,
+  session: CheckoutSession,
+  buyer: Hex,
+  email: string,
+): Promise<{ customer: Customer; isBuyer: boolean }> {
+  const key = {
+    organizationId: session.organizationId,
+    livemode: session.livemode,
+    customerId: session.customerId ?? `anon_${buyer}`,
+  };
+  const details = {
+    walletAddress: buyer,
+    firstName: session.buyerFirstName,
+    lastName: session.buyerLastName,
+    email,
+    phone: session.buyerPhone,
+    country: session.buyerCountry,
+    taxId: session.buyerTaxId,
+  };
+  const [created] = await tx
+    .insert(customers)
+    .values({ ...key, ...details })
+    .onConflictDoNothing()
+    .returning();
+  if (created) return { customer: created, isBuyer: true };
+
+  const [existing] = await tx
+    .select()
+    .from(customers)
+    .where(
+      and(
+        eq(customers.organizationId, key.organizationId),
+        eq(customers.livemode, key.livemode),
+        eq(customers.customerId, key.customerId),
+      ),
+    )
+    .for("update");
+  const isBuyer =
+    existing.deletedAt === null &&
+    existing.walletAddress?.toLowerCase() === buyer.toLowerCase();
+
+  // Anybody can open a public link or a restart, so those never touch the
+  // record of a customer whose wallet they have not shown.
+  if (!isBuyer && (session.paymentLinkId || session.restartedFrom)) {
+    return { customer: existing, isBuyer };
+  }
+  const missing = Object.fromEntries(
+    Object.entries(details).filter(
+      ([field, value]) => value && !existing[field as keyof typeof details],
+    ),
+  );
+  if (Object.keys(missing).length === 0) return { customer: existing, isBuyer };
+  const [customer] = await tx
+    .update(customers)
+    .set(missing)
+    .where(eq(customers.id, existing.id))
+    .returning();
+  return { customer, isBuyer };
+}

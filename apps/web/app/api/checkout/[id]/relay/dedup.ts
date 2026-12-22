@@ -17,6 +17,8 @@ export async function checkExistingSubscription(args: {
   customerIdentifier: string | null;
   buyerEmail: string | null;
   intent: "trial" | "subscription";
+  /** The transaction to read in, when the answer has to hold until its end. */
+  reader?: Pick<typeof db, "select">;
 }): Promise<{ exists: boolean }> {
   const {
     organizationId,
@@ -26,13 +28,14 @@ export async function checkExistingSubscription(args: {
     customerIdentifier,
     buyerEmail,
     intent,
+    reader = db,
   } = args;
 
   const normalizedBuyerEmail = buyerEmail ? normalizeEmail(buyerEmail) : null;
 
   let matchedCustomer: { id: string; email: string | null } | null = null;
   if (customerIdentifier) {
-    const [c] = await db
+    const [c] = await reader
       .select({ id: customers.id, email: customers.email })
       .from(customers)
       .where(
@@ -80,13 +83,10 @@ export async function checkExistingSubscription(args: {
           eq(subscriptions.status, "trial_conversion_failed"),
           eq(subscriptions.status, "expired"),
         )
-      : or(
-          eq(subscriptions.status, "trialing"),
-          eq(subscriptions.status, "active"),
-          eq(subscriptions.status, "past_due"),
-        );
+      : // A past_due customer may buy again: it is how they fix it.
+        or(eq(subscriptions.status, "trialing"), eq(subscriptions.status, "active"));
 
-  const existing = await db
+  const existing = await reader
     .select({ id: subscriptions.id })
     .from(subscriptions)
     .where(
