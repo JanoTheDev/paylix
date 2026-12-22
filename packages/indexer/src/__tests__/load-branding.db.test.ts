@@ -7,7 +7,7 @@ describe.skipIf(!testServerUrl)("the logo in a mail", () => {
     process.env.PUBLIC_APP_URL = "https://pay.example.com/";
     database = await createTestDatabase();
   }, 60_000);
-  afterAll(() => database?.drop());
+  afterAll(() => database?.drop(), 60_000);
 
   it("has a whole address, also when it was uploaded here", async () => {
     const { loadEmailBranding } = await import("../emails/load-branding");
