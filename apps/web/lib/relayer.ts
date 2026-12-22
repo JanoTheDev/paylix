@@ -196,17 +196,23 @@ async function isKnown(client: RelayerClient, hash: Hex): Promise<boolean> {
 }
 
 /**
- * RPC addresses carry the provider's key, and a failed query repeats its values
- * (signatures, signed transactions), so neither reaches a log.
+ * RPC addresses carry the provider's key, and failed queries and contract calls
+ * repeat their values (signatures, signed transactions), so none of it reaches a log.
  */
 export function safeMessage(err: unknown): string {
   const text =
     err instanceof DrizzleQueryError
       ? `Database: ${err.cause?.message ?? "query failed"}`
-      : err instanceof Error
-        ? err.message
-        : String(err);
-  return text.replace(/\b(https?|wss?):\/\/[^\s"')]+/gi, "[url]").slice(0, 1_000);
+      : err instanceof BaseError
+        ? `${err.shortMessage} ${err.details ?? ""}`.trim()
+        : err instanceof Error
+          ? err.message
+          : String(err);
+  return text
+    .replace(/\b(https?|wss?):\/\/[^\s"')]+/gi, "[url]")
+    // Longer than a transaction hash.
+    .replace(/0x[0-9a-f]{65,}/gi, "[data]")
+    .slice(0, 1_000);
 }
 
 // ── What became of a relayed checkout ──────────────────────────────
