@@ -12,10 +12,12 @@ import {
   FormRow,
   FormActions,
 } from "@/components/paykit";
+import { useWorkspace } from "@/components/workspace";
 import { signOut } from "@/lib/auth-client";
 
 export default function UserSettingsPage() {
   const router = useRouter();
+  const { leaveTo } = useWorkspace();
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -56,6 +58,7 @@ export default function UserSettingsPage() {
         setError(body.error?.message ?? "Failed to save");
         return;
       }
+      router.refresh();
       setSuccess("Name updated.");
       setTimeout(() => setSuccess(""), 3000);
     } catch {
@@ -66,8 +69,12 @@ export default function UserSettingsPage() {
   }
 
   async function handleSignOut() {
-    await signOut();
-    router.push("/login");
+    const { error: failed } = await signOut().catch((error: unknown) => ({ error }));
+    if (failed) {
+      setError("Could not sign you out. Please try again.");
+      return;
+    }
+    leaveTo("/login");
   }
 
   if (loading) {
@@ -142,7 +149,7 @@ export default function UserSettingsPage() {
               try {
                 const res = await fetch("/api/user/delete", { method: "POST" });
                 if (res.ok) {
-                  router.push("/login");
+                  leaveTo("/login");
                 } else {
                   const body = await res.json().catch(() => ({}));
                   setError(body.error?.message ?? "Failed to delete account");

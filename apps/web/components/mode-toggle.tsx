@@ -1,59 +1,55 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Switch } from "@/components/ui/switch";
+import { useWorkspace } from "@/components/workspace";
+import { errorMessage } from "@/lib/error-message";
 import { cn } from "@/lib/utils";
 
-interface Props {
-  mode: "test" | "live";
+export async function saveMode(mode: "test" | "live") {
+  const res = await fetch("/api/mode", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(errorMessage(body, "Could not switch the mode. Please try again."));
+  }
 }
 
-export function ModeToggle({ mode }: Props) {
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
-  const [optimisticMode, setOptimisticMode] = useState(mode);
-
-  async function handleToggle(checked: boolean) {
-    const newMode = checked ? "live" : "test";
-    setOptimisticMode(newMode);
-    try {
-      const res = await fetch("/api/mode", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: newMode }),
-      });
-      if (!res.ok) {
-        setOptimisticMode(mode);
-        return;
-      }
-      startTransition(() => router.refresh());
-    } catch {
-      setOptimisticMode(mode);
-    }
-  }
-
-  const isLive = optimisticMode === "live";
-
+export function ModeToggle() {
+  const { mode, canSwitchMode, switching, switchTo } = useWorkspace();
+  const isLive = mode === "live";
   return (
     <div
       className={cn(
-        "flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+        "rounded-md border px-3 py-2 text-xs font-medium",
         isLive
           ? "border-primary/30 bg-primary/5 text-primary"
           : "border-warning/30 bg-warning/5 text-warning",
       )}
     >
-      <span className="font-mono uppercase tracking-wide">
-        {isLive ? "Live mode" : "Test mode"}
-      </span>
-      <Switch
-        checked={isLive}
-        onCheckedChange={handleToggle}
-        disabled={pending}
-        aria-label="Toggle test/live mode"
-        size="sm"
-      />
+      <div className="flex items-center justify-between">
+        <span className="font-mono uppercase tracking-wide">
+          {isLive ? "Live mode" : "Test mode"}
+        </span>
+        {canSwitchMode && (
+          <Switch
+            checked={isLive}
+            onCheckedChange={(live) => switchTo(() => saveMode(live ? "live" : "test"))}
+            disabled={switching}
+            aria-label="Live mode"
+            size="sm"
+          />
+        )}
+      </div>
+      {!canSwitchMode && (
+        <p className="mt-1 text-[11px] font-normal text-foreground-muted">
+          {isLive
+            ? "This server has no test network."
+            : "This server has no live network."}
+        </p>
+      )}
     </div>
   );
 }

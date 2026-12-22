@@ -48,6 +48,11 @@ vi.mock("next/headers", () => ({
     },
   }),
 }));
+// A server has one mode, that of its network. These tests want both on one server.
+vi.mock("@/lib/request-mode", async (original) => ({
+  ...(await original<typeof import("@/lib/request-mode")>()),
+  getDashboardLivemode: async () => state.cookies.get("paylix_mode") === "live",
+}));
 vi.mock("@/lib/auth", () => ({
   auth: { api: { getSession: async () => state.session } },
 }));

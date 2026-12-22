@@ -2,26 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import {
-  LayoutDashboard,
-  LineChart,
-  Package,
-  CreditCard,
-  Link2,
-  Tag,
-  UserCircle,
-  Key,
-  Webhook,
-  Settings,
-  Shield,
-  Ban,
-  RotateCcw,
-  LogOut,
-  ChevronUp,
-  User,
-} from "lucide-react";
-import { signOut, useSession } from "@/lib/auth-client";
+import { usePathname } from "next/navigation";
+import { ChevronUp, LogOut, Settings, User } from "lucide-react";
+import { toast } from "sonner";
+import { signOut } from "@/lib/auth-client";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,34 +16,13 @@ import {
 import { cn } from "@/lib/utils";
 import { TeamSwitcher } from "@/components/team-switcher";
 import { ModeToggle } from "@/components/mode-toggle";
+import { navItems } from "@/components/nav-items";
+import { useWorkspace } from "@/components/workspace";
 import { useSystemStatus } from "@/components/system-status/use-system-status";
 
-const navItems = [
-  { href: "/overview", label: "Overview", icon: LayoutDashboard },
-  { href: "/analytics", label: "Analytics", icon: LineChart },
-  { href: "/products", label: "Products", icon: Package },
-  { href: "/payments", label: "Payments", icon: CreditCard },
-  { href: "/refund-requests", label: "Refund Requests", icon: RotateCcw },
-  { href: "/checkout-links", label: "Checkout Links", icon: Link2 },
-  { href: "/payment-links", label: "Payment Links", icon: Link2 },
-  { href: "/coupons", label: "Coupons", icon: Tag },
-  { href: "/customers", label: "Customers", icon: UserCircle },
-  { href: "/webhooks", label: "Webhooks", icon: Webhook },
-  { href: "/api-keys", label: "API Keys", icon: Key },
-  { href: "/blocklist", label: "Blocklist", icon: Ban },
-  { href: "/audit-log", label: "Audit Log", icon: Shield },
-  { href: "/settings", label: "Settings", icon: Settings },
-];
-
-export function SidebarContent({
-  onNavigate,
-  mode = "test",
-}: {
-  onNavigate?: () => void;
-  mode?: "test" | "live";
-}) {
+export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const { leaveTo } = useWorkspace();
   // One shared poll for the whole app. `SidebarContent` renders twice on
   // mobile-capable viewports (desktop aside + MobileNav sheet); the store
   // keeps that to a single timer (UI-40).
@@ -67,8 +30,12 @@ export function SidebarContent({
     useSystemStatus();
 
   async function handleSignOut() {
-    await signOut();
-    router.push("/login");
+    const { error } = await signOut().catch((error: unknown) => ({ error }));
+    if (error) {
+      toast.error("Could not sign you out. Please try again.");
+      return;
+    }
+    leaveTo("/login");
   }
 
   return (
@@ -84,14 +51,17 @@ export function SidebarContent({
       </div>
 
       <div className="px-2 py-2">
-        <TeamSwitcher />
+        <TeamSwitcher onNavigate={onNavigate} />
       </div>
 
       <div className="px-2 pb-2">
-        <ModeToggle mode={mode} />
+        <ModeToggle />
       </div>
 
-      <nav className="flex-1 space-y-0.5 px-2 py-3">
+      <nav
+        aria-label="Main"
+        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3"
+      >
         {navItems.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(href + "/");
           return (
@@ -102,7 +72,7 @@ export function SidebarContent({
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex h-9 items-center gap-3 rounded-md px-3 text-sm transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 active
                   ? "bg-primary/10 text-primary [&_svg]:text-primary"
                   : "text-foreground-muted hover:bg-surface-1 hover:text-foreground",
@@ -202,11 +172,10 @@ function UserProfileMenu({
   onSignOut: () => void;
   onNavigate?: () => void;
 }) {
-  const { data: session } = useSession();
+  const { user } = useWorkspace();
   const [open, setOpen] = useState(false);
 
-  const userName = session?.user?.name ?? "Account";
-  const userEmail = session?.user?.email ?? "";
+  const userName = user.name || "Account";
   const initials = userName
     .split(" ")
     .map((w: string) => w[0])
@@ -231,7 +200,7 @@ function UserProfileMenu({
               {userName}
             </p>
             <p className="truncate text-[11px] text-foreground-muted">
-              {userEmail}
+              {user.email}
             </p>
           </div>
           <ChevronUp
@@ -265,10 +234,10 @@ function UserProfileMenu({
   );
 }
 
-export function Sidebar({ mode = "test" }: { mode?: "test" | "live" }) {
+export function Sidebar() {
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-sidebar-border lg:block">
-      <SidebarContent mode={mode} />
+      <SidebarContent />
     </aside>
   );
 }

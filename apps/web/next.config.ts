@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
   // hoisted node_modules at the repo root.
   outputFileTracingRoot: path.join(__dirname, "../../"),
   transpilePackages: ["@paylix/db"],
+  // Going back to a page within 30 seconds shows it at once. Signing out and
+  // switching team or mode load the site anew (components/workspace.tsx), so
+  // a kept page never outlives the person or team it was made for.
+  experimental: { staleTimes: { dynamic: 30 } },
   webpack: (config, { webpack }) => {
     config.externals.push("pino-pretty", "lokijs", "encoding");
     // @wagmi/connectors statically imports several optional peer deps

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +29,7 @@ export function DangerZoneActions({
   orgSlug: string;
 }) {
   const router = useRouter();
+  const { leaveTo } = useWorkspace();
   const [transferTo, setTransferTo] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +57,7 @@ export function DangerZoneActions({
     if (deleteConfirm !== `delete ${orgSlug}`) return;
     setBusy(true);
     await authClient.organization.delete({ organizationId: orgId });
-    router.push("/onboarding");
+    leaveTo("/onboarding");
   }
 
   return (

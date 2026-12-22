@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useWorkspace } from "@/components/workspace";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { slugify } from "@/lib/slug";
 
 export default function NewTeamPage() {
-  const router = useRouter();
+  const { leaveTo } = useWorkspace();
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,8 +23,13 @@ export default function NewTeamPage() {
       setSubmitting(false);
       return;
     }
-    await authClient.organization.setActive({ organizationId: res.data!.id });
-    router.push("/overview");
+    const active = await authClient.organization.setActive({ organizationId: res.data.id });
+    if (active.error) {
+      setError("The team was created, but we could not open it. Pick it in the menu.");
+      setSubmitting(false);
+      return;
+    }
+    leaveTo("/overview");
   }
 
   return (
