@@ -96,7 +96,7 @@ The following are in scope for security reports:
 - Social engineering attacks
 - Denial of service against public testnets
 - Findings that require an operator to have already leaked their own
-  `MAINNET_DEPLOYER_PRIVATE_KEY` or `.env`
+  deployer key or `.env`
 - Missing security headers or best-practice warnings with no demonstrated
   impact
 
