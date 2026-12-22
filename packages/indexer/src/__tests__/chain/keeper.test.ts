@@ -290,6 +290,9 @@ describe.skipIf(!canRun)("renewals on a real chain", () => {
     await keeper.sweepLongPastDue();
     expect((await lab.onChain(replaced.onChainId as string)).status).toBe("cancelled");
     expect((await lab.reload(replaced.id)).status).toBe("cancelled");
+    // Who has just paid for the new one has not cancelled anything.
+    expect((await lab.events(replaced.id)).map((e) => e.data.reason)).toEqual(["replaced"]);
+    expect(mails).toEqual([]);
     expect((await lab.onChain(waiting.onChainId as string)).status).toBe("active");
     expect((await lab.reload(waiting.id)).status).toBe("past_due");
   });

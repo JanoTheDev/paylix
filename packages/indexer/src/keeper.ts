@@ -528,8 +528,19 @@ export async function finishCancel(sub: Subscription, reason: string) {
       .where(and(eq(subscriptions.id, sub.id), ne(subscriptions.status, "cancelled")))
       .returning();
     if (row) {
-      await emitSubscriptionEvent(tx, row, "subscription.cancelled", { status: "cancelled", reason });
-      await sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: row.id }, tx);
+      const [successor] = await tx
+        .select({ id: subscriptions.id })
+        .from(subscriptions)
+        .where(eq(subscriptions.replacesSubscriptionId, row.id))
+        .limit(1);
+      await emitSubscriptionEvent(tx, row, "subscription.cancelled", {
+        status: "cancelled",
+        reason: successor ? "replaced" : reason,
+      });
+      // After a change of plan or wallet the customer still has a subscription.
+      if (!successor) {
+        await sendSubscriptionEmail({ kind: "subscription-cancelled", subscriptionId: row.id }, tx);
+      }
       return true;
     }
     await tx.update(subscriptions).set(closed).where(eq(subscriptions.id, sub.id));
