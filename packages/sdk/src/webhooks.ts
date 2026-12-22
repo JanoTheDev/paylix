@@ -4,7 +4,8 @@ import {
   timingSafeEqualHex,
   toBytes,
 } from "./hmac";
-import type { WebhookVerifyParams } from "./types";
+import type { PaylixEvent } from "./events";
+import type { WebhookSignParams, WebhookVerifyParams } from "./types";
 
 const DEFAULT_MAX_AGE = 300; // 5 minutes
 
@@ -24,47 +25,68 @@ function payloadString(payload: string | Uint8Array): string {
  */
 interface Challenge {
   input: string;
-  provided: string;
+  provided: string[];
 }
 
 function buildChallenge(params: WebhookVerifyParams): Challenge | null {
   const {
     payload,
     signature,
+    secret,
     maxAgeSeconds = DEFAULT_MAX_AGE,
     nowSeconds,
   } = params;
 
-  if (!signature) return null;
+  // Callers read these from headers and the environment, so the types are a
+  // hope. Above all an empty secret: anybody can compute that signature.
+  if (typeof secret !== "string" || secret === "") return null;
+  if (typeof signature !== "string") return null;
+  if (typeof payload !== "string" && !ArrayBuffer.isView(payload)) return null;
 
-  const body = payloadString(payload);
-  const now = nowSeconds ?? Math.floor(Date.now() / 1000);
-
-  // Timestamped format: t=<unix>,v1=<hex>
-  if (signature.includes("t=") && signature.includes("v1=")) {
-    const parts = signature.split(",").map((s) => s.trim());
-    let ts: string | null = null;
-    let v1: string | null = null;
-    for (const p of parts) {
-      if (p.startsWith("t=")) ts = p.slice(2);
-      else if (p.startsWith("v1=")) v1 = p.slice(3);
-    }
-    if (!ts || !v1) return null;
-
-    const t = Number(ts);
-    if (!Number.isFinite(t) || t <= 0) return null;
-    if (Math.abs(now - t) > maxAgeSeconds) return null;
-
-    return { input: `${ts}.${body}`, provided: v1 };
+  let ts: string | null = null;
+  // One per secret: while a secret is being rotated there are two.
+  const provided: string[] = [];
+  for (const part of signature.split(",").map((s) => s.trim())) {
+    if (part.startsWith("t=")) ts = part.slice(2);
+    else if (part.startsWith("v1=")) provided.push(part.slice(3));
   }
+  if (!ts || !/^\d+$/.test(ts) || provided.length === 0) return null;
 
-  // Legacy sha256= fallback
-  if (!signature.startsWith("sha256=")) return null;
-  return { input: body, provided: signature.slice(7) };
+  const now = nowSeconds ?? Math.floor(Date.now() / 1000);
+  // Written this way round so that NaN rejects.
+  if (!(Math.abs(now - Number(ts)) <= maxAgeSeconds)) return null;
+
+  return { input: `${ts}.${payloadString(payload)}`, provided };
+}
+
+function matches(digest: string, provided: string[]): boolean {
+  return provided.some((p) => timingSafeEqualHex(digest, p));
+}
+
+/**
+ * Like {@link WebhookVerifyParams}, but takes a header or variable that may be
+ * missing as it is; `parse` then throws.
+ */
+export type WebhookParseParams = Omit<WebhookVerifyParams, "signature" | "secret"> & {
+  signature: string | string[] | null | undefined;
+  secret: string | undefined;
+};
+
+/** Thrown by {@link webhooks.parse} for a delivery that must not be trusted. */
+export class WebhookVerificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WebhookVerificationError";
+    Object.setPrototypeOf(this, WebhookVerificationError.prototype);
+  }
 }
 
 /**
  * Webhook signature verification.
+ *
+ * {@link webhooks.parse} checks the signature and returns the typed event;
+ * most handlers need nothing else. {@link webhooks.sign} makes a signature for
+ * your own tests.
  *
  * Two entry points with identical arguments and results:
  * {@link webhooks.verifyAsync} (preferred — defers the HMAC to the
@@ -81,22 +103,19 @@ function buildChallenge(params: WebhookVerifyParams): Challenge | null {
  */
 export const webhooks = {
   /**
-   * Verifies a Paylix webhook signature. Supports two header formats:
+   * Verifies the `x-paylix-signature` header of a webhook:
    *
    *   t=<unix_seconds>,v1=<hmac of "t.body">
-   *     — replay-protected. Max age enforced via `maxAgeSeconds`
-   *       (default 300s). This is the format new Paylix deployments emit.
    *
-   *   sha256=<hmac of body>
-   *     — legacy format, accepted for backwards compatibility. Carries
-   *       no timestamp so cannot be replay-protected. Will be removed
-   *       in a future SDK major release.
+   * A signature older than `maxAgeSeconds` (default 300) is refused, so a
+   * recorded delivery cannot be sent again later. While you rotate a secret
+   * the header holds two `v1` values and either one is enough.
    *
    * Pass the **raw** body. Re-serializing a parsed object changes key
    * order and produces a different digest.
    *
-   * @returns `true` only when the signature is valid and, for the v1
-   * format, within the freshness window. Never throws.
+   * @returns `true` only when the signature is valid and fresh. Never throws:
+   * a missing secret, header or body gives `false`.
    *
    * @example
    * ```ts
@@ -111,7 +130,7 @@ export const webhooks = {
   verify(params: WebhookVerifyParams): boolean {
     const challenge = buildChallenge(params);
     if (!challenge) return false;
-    return timingSafeEqualHex(
+    return matches(
       hmacSha256Hex(params.secret, challenge.input),
       challenge.provided,
     );
@@ -141,11 +160,69 @@ export const webhooks = {
   async verifyAsync(params: WebhookVerifyParams): Promise<boolean> {
     const challenge = buildChallenge(params);
     if (!challenge) return false;
-    return timingSafeEqualHex(
+    return matches(
       await hmacSha256HexAsync(params.secret, challenge.input),
       challenge.provided,
     );
   },
+
+  /**
+   * Verifies a webhook and returns the event, typed by its name.
+   *
+   * @throws {WebhookVerificationError} when the signature is wrong or too old,
+   * or the body is not a Paylix event. Answer 400 and do nothing else.
+   *
+   * @example
+   * ```ts
+   * const event = webhooks.parse({
+   *   payload: await request.text(),
+   *   signature: request.headers.get('x-paylix-signature'),
+   *   secret: process.env.PAYLIX_WEBHOOK_SECRET,
+   * })
+   * if (event.event === 'payment.confirmed') {
+   *   await fulfil(event.data.checkoutId, event.data.metadata)
+   * }
+   * ```
+   */
+  parse(params: WebhookParseParams): PaylixEvent {
+    if (!params.secret) {
+      throw new WebhookVerificationError("Paylix: the webhook secret is not set");
+    }
+    if (!webhooks.verify(params as WebhookVerifyParams)) {
+      throw new WebhookVerificationError(
+        "Paylix: the webhook signature is missing, wrong or too old",
+      );
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(payloadString(params.payload));
+    } catch {
+      body = null;
+    }
+    const event = body as Partial<PaylixEvent> | null;
+    if (typeof event?.event !== "string" || typeof event.data !== "object" || !event.data) {
+      throw new WebhookVerificationError("Paylix: the webhook body is not a Paylix event");
+    }
+    // Without an id a handler that skips repeats would skip every event but
+    // the first, so say it instead of returning `undefined`.
+    if (typeof event.id !== "string") {
+      throw new WebhookVerificationError(
+        "Paylix: the webhook has no event id; update your Paylix server",
+      );
+    }
+    return event as PaylixEvent;
+  },
+
+  /**
+   * Makes the `x-paylix-signature` header for a body, so your tests can send
+   * your own handler a webhook that verifies.
+   */
+  sign({ payload, secret, timestampSeconds }: WebhookSignParams): string {
+    if (!secret) throw new Error("Paylix: secret is required");
+    const ts = timestampSeconds ?? Math.floor(Date.now() / 1000);
+    return `t=${ts},v1=${hmacSha256Hex(secret, `${ts}.${payloadString(payload)}`)}`;
+  },
 };
 
-export type { WebhookVerifyParams, WebhookEvent } from "./types";
+export type { WebhookSignParams, WebhookVerifyParams, WebhookEvent } from "./types";
+export type { PaylixEvent, WebhookEventMap, WebhookEventName } from "./events";

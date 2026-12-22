@@ -1,3 +1,5 @@
+import type { WebhookEventName } from "./events";
+
 /**
  * Lifecycle of a subscription.
  *
@@ -77,6 +79,7 @@ export type PaylixNetwork =
   | "polygon-amoy"
   | "bnb-testnet"
   | "avalanche-fuji"
+  // Not available yet: see `NetworkConfig.available`.
   | "solana"
   | "solana-devnet"
   | "bitcoin"
@@ -91,9 +94,8 @@ export interface PaylixConfig {
    * **Use an `sk_` secret key.** Every method on the `Paylix` class talks to
    * an authenticated merchant endpoint, so this SDK is server-side only —
    * load the key from an environment variable and never ship it in a
-   * browser bundle, a mobile app, or a client component. `pk_` publishable
-   * keys are the client-safe half of the pair, but they are rate-limited and
-   * rejected by the endpoints this SDK calls.
+   * browser bundle, a mobile app, or a client component. The constructor
+   * throws on a `pk_` key: no endpoint accepts one.
    */
   apiKey: string;
   /**
@@ -106,17 +108,17 @@ export interface PaylixConfig {
   /** Base URL of your Paylix deployment, e.g. `https://pay.example.com`. */
   backendUrl: string;
   /**
-   * Abort a request that has not responded within this many milliseconds.
-   * Default 30 000. Node's `fetch` has no timeout of its own, so without
-   * this a hung backend hangs your process.
+   * Give up on a request whose answer is not completely in after this many
+   * milliseconds. Default 30 000. Each attempt gets the full time.
    */
   timeoutMs?: number;
   /**
    * Extra attempts after the first failure. Default 2. Retries fire on 429,
    * on 5xx, and on network errors — but only for idempotent verbs and for
    * `POST`s, which the SDK sends with an auto-generated `Idempotency-Key`
-   * so a replay cannot double-charge. Backoff is exponential with jitter
-   * and honours `Retry-After`. Set to `0` to disable.
+   * so a replay cannot double-charge. Backoff is exponential with jitter.
+   * When the server asks for a wait longer than 8 seconds the SDK does not
+   * wait but throws, with `retryAfterSeconds` set. Set to `0` to disable.
    */
   maxRetries?: number;
   /**
@@ -124,6 +126,33 @@ export interface PaylixConfig {
    * agents, and tests. Defaults to `globalThis.fetch`.
    */
   fetch?: typeof fetch;
+}
+
+/** Last argument of every method that changes something with a `POST`. */
+export interface RequestConfig {
+  /**
+   * Your own idempotency key, at most 255 characters. Use something that
+   * names the job, such as `order-1234`: when your code crashes and runs
+   * again, the server returns the first result instead of doing it twice.
+   * Kept for 24 hours. Without it the SDK makes a new key for every call,
+   * which only protects its own retries.
+   */
+  idempotencyKey?: string;
+}
+
+/** Paging, newest first. */
+export interface ListParams {
+  /** Rows per page, 1-100. */
+  limit?: number;
+  /**
+   * Id of the last row you have; the page starts after it. There may be more
+   * as long as a page is full.
+   */
+  startingAfter?: string;
+  /** Only rows created after this ISO-8601 moment. */
+  createdAfter?: string;
+  /** Only rows created before this ISO-8601 moment. */
+  createdBefore?: string;
 }
 
 export interface CreateCheckoutParams {
@@ -175,7 +204,11 @@ export type CreateSubscriptionParams = CreateCheckoutParams;
 export interface CreateSubscriptionResult {
   checkoutUrl: string;
   checkoutId: string;
-  /** ISO-8601 timestamp if the underlying product has a trial period. */
+  /**
+   * When the product has a trial: the moment it ends if the customer signs
+   * now, ISO 8601. The final date is in the `subscription.trial_started`
+   * webhook. `null` without a trial.
+   */
   trialEndsAt: string | null;
 }
 
@@ -186,6 +219,46 @@ export interface CancelSubscriptionParams {
 export interface UpdateSubscriptionWalletParams {
   subscriptionId: string;
   newWallet: string;
+  successUrl?: string;
+  cancelUrl?: string;
+}
+
+export interface ChangeSubscriptionPlanParams {
+  subscriptionId: string;
+  /** The subscription product to move to. */
+  productId: string;
+  networkKey?: string;
+  tokenSymbol?: string;
+  successUrl?: string;
+  cancelUrl?: string;
+}
+
+/** A checkout, as returned by {@link Paylix.getCheckout}. */
+export interface Checkout {
+  id: string;
+  status:
+    | "awaiting_currency"
+    | "active"
+    | "viewed"
+    | "relaying"
+    | "abandoned"
+    | "completed"
+    | "expired";
+  type: ProductType;
+  productId: string;
+  customerId: string | null;
+  /** In the token's smallest unit. */
+  amount: string | null;
+  subtotalAmount: string | null;
+  taxAmount: string | null;
+  networkKey: string | null;
+  tokenSymbol: string | null;
+  /** Set once the payment is confirmed. */
+  paymentId: string | null;
+  subscriptionId: string | null;
+  metadata: Record<string, string>;
+  expiresAt: string;
+  livemode: boolean;
 }
 
 export interface VerifyPaymentParams {
@@ -233,7 +306,7 @@ export interface CreatePortalSessionResult {
   url: string;
 }
 
-export interface ListCustomerInvoicesParams {
+export interface ListCustomerInvoicesParams extends ListParams {
   customerId: string;
 }
 
@@ -257,6 +330,23 @@ export interface CustomerInvoice {
 
 export interface ListCustomerInvoicesResult {
   invoices: CustomerInvoice[];
+  has_more?: boolean;
+}
+
+/** An invoice in the list of all invoices. */
+export interface InvoiceSummary {
+  id: string;
+  number: string;
+  /** Integer cents. */
+  totalCents: number;
+  currency: string;
+  issuedAt: string;
+  emailStatus: InvoiceEmailStatus;
+}
+
+export interface ListInvoicesResult {
+  invoices: InvoiceSummary[];
+  has_more: boolean;
 }
 
 export interface CustomerPortalResult {
@@ -294,16 +384,14 @@ export interface CustomerInfo {
   walletAddress: string | null;
 }
 
-export interface ListPaymentsParams {
-  /** Filter by customer ID (the Paylix-generated customer identifier). */
+export interface ListPaymentsParams extends ListParams {
+  /** Filter by your own customer id. */
   customerId?: string;
   /** Filter by payment status. */
   status?: PaymentStatus;
   /** Filter by metadata key-value pairs. Only payments whose metadata
    *  contains all specified entries are returned (AND logic). */
   metadata?: Record<string, string>;
-  /** Max results (1-100, default 100). */
-  limit?: number;
 }
 
 /**
@@ -329,15 +417,13 @@ export interface PaymentSummary {
   customer: CustomerInfo;
 }
 
-export interface ListSubscriptionsParams {
-  /** Filter by customer ID (the Paylix-generated customer identifier). */
+export interface ListSubscriptionsParams extends ListParams {
+  /** Filter by your own customer id. */
   customerId?: string;
   /** Filter by subscription status. */
   status?: SubscriptionStatus;
   /** Filter by metadata key-value pairs (AND logic). */
   metadata?: Record<string, string>;
-  /** Max results (1-100, default 100). */
-  limit?: number;
 }
 
 export interface SubscriptionSummary {
@@ -372,12 +458,12 @@ export interface Webhook {
 
 export interface CreateWebhookParams {
   url: string;
-  events: string[];
+  events: (WebhookEventName | (string & {}))[];
 }
 
 export interface UpdateWebhookParams {
   url?: string;
-  events?: string[];
+  events?: (WebhookEventName | (string & {}))[];
   isActive?: boolean;
 }
 
@@ -398,8 +484,20 @@ export interface WebhookVerifyParams {
   nowSeconds?: number;
 }
 
+export interface WebhookSignParams {
+  /** The body you are going to send, byte for byte. */
+  payload: string | Uint8Array;
+  secret: string;
+  /** Defaults to now. */
+  timestampSeconds?: number;
+}
+
+/** Any webhook, untyped. `webhooks.parse` returns the typed `PaylixEvent`. */
 export interface WebhookEvent {
+  /** The same on every retry and replay. */
+  id?: string;
   event: string;
+  livemode?: boolean;
   timestamp: string;
   data: Record<string, unknown>;
 }
@@ -418,6 +516,11 @@ export interface WebhookEvent {
 export type NetworkConfig = {
   /** EVM chain ID. `0` for non-EVM chains (Solana, Bitcoin, Litecoin). */
   chainId: number;
+  /**
+   * `false` for Solana, Bitcoin and Litecoin: no Paylix server can take
+   * payments on them yet.
+   */
+  available: boolean;
   /** Whether the chain speaks EVM JSON-RPC. Narrow on this before using `chainId`. */
   isEvm: boolean;
   /** Public RPC endpoint. Empty string where the SDK has no default. */
@@ -469,6 +572,11 @@ export interface Customer {
   createdAt: string;
 }
 
+export interface ListCustomersResult {
+  customers: Customer[];
+  has_more: boolean;
+}
+
 export interface CustomerDetail {
   customer: Customer;
   payments: Array<{
@@ -510,6 +618,10 @@ export interface CreateProductParams {
   prices: Array<{
     networkKey: string;
     tokenSymbol: string;
+    /**
+     * Whole number in the token's smallest unit: `"10000000"` is 10 USDC on
+     * a network where USDC has 6 decimals, on BNB it has 18.
+     */
     amount: string;
   }>;
   trialDays?: number;
@@ -523,6 +635,10 @@ export interface CreateProductParams {
     email?: boolean;
     phone?: boolean;
   };
+  /** Let buyers order more than one. Default `false`. */
+  allowQuantity?: boolean;
+  minQuantity?: number;
+  maxQuantity?: number | null;
   metadata?: Record<string, string>;
 }
 
@@ -534,6 +650,10 @@ export interface UpdateProductParams {
   prices?: Array<{
     networkKey: string;
     tokenSymbol: string;
+    /**
+     * Whole number in the token's smallest unit: `"10000000"` is 10 USDC on
+     * a network where USDC has 6 decimals, on BNB it has 18.
+     */
     amount: string;
   }>;
   trialDays?: number | null;
@@ -547,6 +667,9 @@ export interface UpdateProductParams {
     email?: boolean;
     phone?: boolean;
   };
+  allowQuantity?: boolean;
+  minQuantity?: number;
+  maxQuantity?: number | null;
   metadata?: Record<string, string>;
 }
 
@@ -563,6 +686,9 @@ export interface Product {
   taxRateBps: number | null;
   taxLabel: string | null;
   reverseChargeEligible: boolean;
+  allowQuantity: boolean;
+  minQuantity: number;
+  maxQuantity: number | null;
   checkoutFields: Record<string, boolean>;
   metadata: Record<string, string>;
   createdAt: string;

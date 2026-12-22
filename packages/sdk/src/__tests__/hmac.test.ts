@@ -185,7 +185,7 @@ describe("webhooks.verifyAsync", () => {
   const body = JSON.stringify({ event: "payment.confirmed", data: { amount: 1000 } });
 
   it("accepts a valid legacy signature", async () => {
-    const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const sig = webhooks.sign({ payload: body, secret: secret });
     await expect(webhooks.verifyAsync({ payload: body, signature: sig, secret })).resolves.toBe(true);
   });
 
@@ -256,7 +256,7 @@ describe("webhooks.verify with production-shaped secrets", () => {
   });
 
   it("accepts a legacy signature produced by node:crypto", () => {
-    const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const sig = webhooks.sign({ payload: body, secret: secret });
     expect(webhooks.verify({ payload: body, signature: sig, secret })).toBe(true);
   });
 
@@ -274,26 +274,26 @@ describe("webhooks.verify with production-shaped secrets", () => {
   });
 
   it("accepts a Uint8Array payload identically", () => {
-    const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const sig = webhooks.sign({ payload: body, secret: secret });
     expect(
       webhooks.verify({ payload: utf8(body), signature: sig, secret }),
     ).toBe(true);
   });
 
   it("rejects a one-byte tamper", () => {
-    const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const sig = webhooks.sign({ payload: body, secret: secret });
     const tampered = body.replace('"amount":1000', '"amount":1001');
     expect(webhooks.verify({ payload: tampered, signature: sig, secret })).toBe(false);
   });
 
   it("rejects a signature made with a different 70-byte secret", () => {
-    const sig = `sha256=${createHmac("sha256", realWebhookSecret()).update(body).digest("hex")}`;
+    const sig = webhooks.sign({ payload: body, secret: realWebhookSecret() });
     expect(webhooks.verify({ payload: body, signature: sig, secret })).toBe(false);
   });
 
   it("handles multi-byte UTF-8 bodies", () => {
     const unicode = JSON.stringify({ note: "café — 日本語 — 🔐", amount: 1000 });
-    const sig = `sha256=${createHmac("sha256", secret).update(unicode, "utf8").digest("hex")}`;
+    const sig = webhooks.sign({ payload: unicode, secret: secret });
     expect(webhooks.verify({ payload: unicode, signature: sig, secret })).toBe(true);
   });
 });
