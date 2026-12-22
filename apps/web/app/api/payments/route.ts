@@ -1,5 +1,6 @@
 import { customers, payments } from "@paylix/db/schema";
 import { and, eq, type SQL, sql } from "drizzle-orm";
+import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
 import { paymentStatusSchema } from "@/lib/api-schemas/payments";
 import { db } from "@/lib/db";
@@ -7,6 +8,8 @@ import { customerIdFilter } from "@/lib/find-customer";
 import { orgScope } from "@/lib/org-scope";
 import { listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
 import { paymentMetadata } from "./metadata";
+
+const MAX_METADATA_FILTERS = 10;
 
 export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
   const params = new URL(request.url).searchParams;
@@ -20,11 +23,22 @@ export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
   if (status.value) filters.push(eq(payments.status, status.value));
   const customerId = params.get("customerId");
   if (customerId) filters.push(customerIdFilter(customerId));
+  const wanted = new Map<string, string>();
   for (const [name, value] of params) {
     const key = /^metadata\[(.+)]$/.exec(name)?.[1];
-    if (key) {
-      filters.push(sql`${paymentMetadata} @> ${JSON.stringify({ [key]: value })}::jsonb`);
+    if (!key) continue;
+    if (wanted.has(key) || wanted.size === MAX_METADATA_FILTERS) {
+      return apiError(
+        "validation_failed",
+        `Filter on each metadata key once, and on ${MAX_METADATA_FILTERS} at most`,
+      );
     }
+    wanted.set(key, value);
+  }
+  if (wanted.size > 0) {
+    // One comparison for all: the metadata is worked out per row.
+    const json = JSON.stringify(Object.fromEntries(wanted));
+    filters.push(sql`${paymentMetadata} @> ${json}::jsonb`);
   }
 
   const rows = await db

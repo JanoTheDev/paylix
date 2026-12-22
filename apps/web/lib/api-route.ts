@@ -1,3 +1,4 @@
+import { apiError } from "./api-error";
 import { type Caller, type OrgRole, resolveCaller } from "./require-active-org";
 
 /**
@@ -13,10 +14,24 @@ export function apiRoute<P = Record<string, never>>(
   return async (request: Request, context: { params: Promise<P> }): Promise<Response> => {
     const caller = await resolveCaller(options);
     if (!caller.ok) return caller.response;
-    const response = await handler(request, caller, await context.params);
+    const params = await context.params;
+    const response =
+      refuseNul(request, params as Record<string, string>) ??
+      (await handler(request, caller, params));
     for (const [name, value] of Object.entries(caller.rateLimitHeaders)) {
       response.headers.set(name, value);
     }
     return response;
   };
+}
+
+/** Postgres cannot take a NUL, so no id has one and no filter can match one. */
+function refuseNul(request: Request, params: Record<string, string>): Response | null {
+  if (Object.values(params).some((value) => value.includes("\0"))) {
+    return apiError("not_found", "Not found", 404);
+  }
+  if (new URL(request.url).search.includes("%00")) {
+    return apiError("validation_failed", "The query holds a character that is not allowed");
+  }
+  return null;
 }

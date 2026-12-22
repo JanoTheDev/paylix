@@ -64,6 +64,7 @@ describe.skipIf(!TEST_DB)("products", () => {
     expect(await get(id)).toMatchObject({ minQuantity: 2, maxQuantity: null });
 
     expect(await code(await post({ minQuantity: 5, maxQuantity: 2 }))).toEqual([400, "validation_failed"]);
+    expect(await code(await post({ minQuantity: 3_000_000_000 }))).toEqual([400, "validation_failed"]);
     // Checked against what is stored, not only what is sent.
     expect(await code(await patch(id, { maxQuantity: 1 }))).toEqual([400, "validation_failed"]);
   });

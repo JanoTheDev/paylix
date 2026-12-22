@@ -21,6 +21,8 @@ interface Shape {
   maxQuantity?: number | null;
 }
 
+const MAX_QUANTITY = 1_000_000;
+
 export function hasTrial(product: Shape): boolean {
   return (
     product.type === "subscription" &&
@@ -35,6 +37,9 @@ export function checkProduct(product: Shape): NextResponse | null {
       "validation_failed",
       "billingInterval is required for subscription products",
     );
+  }
+  if (Math.max(product.minQuantity ?? 1, product.maxQuantity ?? 1) > MAX_QUANTITY) {
+    return apiError("validation_failed", `A quantity can be ${MAX_QUANTITY} at most`);
   }
   if (product.maxQuantity != null && product.maxQuantity < (product.minQuantity ?? 1)) {
     return apiError("validation_failed", "maxQuantity must not be below minQuantity");

@@ -1,5 +1,5 @@
-import { refundRequests } from "@paylix/db/schema";
-import { and, eq } from "drizzle-orm";
+import { customers, refundRequests } from "@paylix/db/schema";
+import { and, eq, getTableColumns } from "drizzle-orm";
 import { apiRoute } from "@/lib/api-route";
 import { refundRequestStatusSchema } from "@/lib/api-schemas/payments";
 import { db } from "@/lib/db";
@@ -19,8 +19,10 @@ export const GET = apiRoute({ allowKey: true }, async (request, caller) => {
   if (!page.ok) return page.response;
 
   const rows = await db
-    .select()
+    // The merchant's own customer id, as in every other list.
+    .select({ ...getTableColumns(refundRequests), customerId: customers.customerId })
     .from(refundRequests)
+    .innerJoin(customers, eq(customers.id, refundRequests.customerId))
     .where(
       and(
         scope,

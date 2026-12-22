@@ -36,15 +36,30 @@ export async function readJsonBody(
  *  `withIdempotency` hands to its callback. */
 export function parseJsonBody(rawBody: string): BodyResult<unknown> {
   if (rawBody.length === 0) return { ok: true, data: null };
+  let data: unknown;
   try {
-    return { ok: true, data: JSON.parse(rawBody) };
+    data = JSON.parse(rawBody);
   } catch {
     return {
       ok: false,
       response: apiError("invalid_body", "Request body must be valid JSON.", 400),
     };
   }
+  if (UNSTORABLE.test(JSON.stringify(data))) {
+    return {
+      ok: false,
+      response: apiError("invalid_body", "Request body holds a character that cannot be stored.", 400),
+    };
+  }
+  return { ok: true, data };
 }
+
+/**
+ * NUL and half a surrogate pair, which Postgres refuses. JSON.stringify always
+ * writes them as an escape; the backslashes before it must be pairs, or it is
+ * plain text that only looks like one.
+ */
+const UNSTORABLE = /(?<!\\)(?:\\\\)*\\u(?:0000|d[89a-f])/;
 
 interface Issues {
   issues: readonly { message: string }[];

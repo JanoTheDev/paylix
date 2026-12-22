@@ -76,5 +76,7 @@ export const POST = apiRoute<{ id: string }>({}, async (_request, caller, { id }
     )
     .where(eq(invoices.id, invoice.id));
 
-  return NextResponse.json({ ok: result.ok, error: result.error });
+  return NextResponse.json(
+    result.ok ? { ok: true } : { ok: false, error: "The mail could not be sent. Try again later." },
+  );
 });

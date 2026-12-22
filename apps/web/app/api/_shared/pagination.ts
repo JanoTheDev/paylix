@@ -92,7 +92,9 @@ export async function readPage(
     const raw = params.get(name);
     if (raw === null) continue;
     const date = /^\d{4}-\d{2}-\d{2}(T.*)?$/.test(raw) ? new Date(raw) : null;
-    if (!date || Number.isNaN(date.getTime())) {
+    const year = date?.getUTCFullYear() ?? Number.NaN;
+    // Postgres reads other years differently, or not at all.
+    if (!date || !(year >= 1 && year <= 9999)) {
       return refuse(`${name} must be a date such as 2026-01-31 or 2026-01-31T12:00:00Z`);
     }
     filters.push(compare(by, date));

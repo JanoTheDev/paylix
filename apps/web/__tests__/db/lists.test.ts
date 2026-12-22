@@ -3,6 +3,7 @@ import {
   call,
   db,
   makeCustomer,
+  makeMember,
   makePayment,
   makeProduct,
   makeTeam,
@@ -24,10 +25,12 @@ import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GET as listBlocklist } from "@/app/api/blocklist/route";
 import { GET as listCustomerInvoices } from "@/app/api/customers/[id]/invoices/route";
-import { GET as listCustomers } from "@/app/api/customers/route";
+import { GET as readCustomer } from "@/app/api/customers/[id]/route";
+import { POST as createCustomer, GET as listCustomers } from "@/app/api/customers/route";
 import { GET as readInvoice } from "@/app/api/invoices/[id]/route";
 import { GET as listInvoices } from "@/app/api/invoices/route";
 import { GET as readPayment } from "@/app/api/payments/[id]/route";
+import { GET as exportPayments } from "@/app/api/payments/export/route";
 import { GET as listPayments } from "@/app/api/payments/route";
 import { GET as readProduct } from "@/app/api/products/[id]/route";
 import { GET as listProducts } from "@/app/api/products/route";
@@ -171,6 +174,9 @@ describe.skipIf(!TEST_DB)("lists", () => {
         `starting_after=${foreign}`,
         "created_after=yesterday",
         "created_before=2026-13-45",
+        "created_after=0000-01-01",
+        "created_after=9999-12-31T23:59:59-12:00",
+        "limit=5&note=%00",
       ]) {
         expect([query, (await get(list, query)).status]).toEqual([query, 400]);
       }
@@ -229,6 +235,42 @@ describe.skipIf(!TEST_DB)("lists", () => {
       expect(rows).toMatchObject([{ id: payment.id, metadata: expected }]);
     }
     expect((await get(paymentList, "metadata[order]=old", mine)).rows).toEqual([]);
+    const all = Object.entries(expected).map(([key, value]) => `metadata[${key}]=${value}`);
+    expect((await get(paymentList, all.join("&"), mine)).rows).toHaveLength(1);
+    expect((await get(paymentList, `${all.join("&")}&metadata[own]=2`, mine)).status).toBe(400);
+    const many = Array.from({ length: 11 }, (_, i) => `metadata[k${i}]=1`).join("&");
+    expect((await get(paymentList, many, mine)).status).toBe(400);
+
+    signIn({ userId: await makeMember(mine.id, "owner"), organizationId: mine.id });
+    const csv = await (await call(exportPayments)).text();
+    expect(csv).toContain("metadata.cart");
+  });
+
+  it("shows the merchant's own customer id on refund requests", async () => {
+    const [, , , , requestList] = LISTS;
+    expect((await get(requestList, "limit=1")).rows).toMatchObject([{ customerId: "alice" }]);
+  });
+
+  it("keeps the mail server's words out of an invoice", async () => {
+    const [invoice] = await db.select().from(invoices).where(eq(invoices.organizationId, team.id)).limit(1);
+    const read = await call(readInvoice, { key: team.key, params: { id: invoice.id } });
+    expect(Object.keys((await read.json()).invoice)).not.toContain("emailError");
+  });
+
+  it("answers 400 or 404 to characters Postgres cannot store", async () => {
+    const [, , paymentList] = LISTS;
+    expect((await get(paymentList, "customerId=a%00b")).status).toBe(400);
+    expect((await get(paymentList, "metadata[a]=%00")).status).toBe(400);
+    expect((await call(readCustomer, { key: team.key, params: { id: "a\0b" } })).status).toBe(404);
+    for (const bad of ["a\0b", "a\ud800b"]) {
+      for (const body of [{ firstName: bad }, { firstName: "A", metadata: { [bad]: "x" } }]) {
+        expect((await call(createCustomer, { key: team.key, body })).status).toBe(400);
+      }
+    }
+    // Text that only looks like the escape, and a real pair, are fine.
+    const fine = { firstName: "a\\u0000 😀" };
+    const created = await call(createCustomer, { key: team.key, body: fine });
+    expect((await created.json()).customer).toMatchObject(fine);
   });
 
   it("keeps the old offset on products", async () => {

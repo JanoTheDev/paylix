@@ -103,6 +103,14 @@ describe.skipIf(!TEST_DB)("blocklist, invoices and payment details", () => {
     expect(sendMail).toHaveBeenCalledTimes(3);
   });
 
+  it("does not repeat what the mail server said", async () => {
+    const { id } = await invoice();
+    sendMail.mockResolvedValue({ ok: false, error: "connect ECONNREFUSED mail.internal:25" });
+    const text = await (await call(resend, { method: "POST", params: { id } })).text();
+    expect(text).toContain('"ok":false');
+    expect(text).not.toContain("mail.internal");
+  });
+
   it("sends no invoice to a deleted customer, or for another team", async () => {
     const { id } = await invoice();
     await db.update(customers).set({ deletedAt: new Date() }).where(eq(customers.id, customer.id));

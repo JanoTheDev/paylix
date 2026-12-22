@@ -11,6 +11,7 @@ import {
 } from "@/lib/csv";
 import { paymentStatusSchema } from "@/lib/api-schemas/payments";
 import { readChoice } from "../../_shared/pagination";
+import { paymentMetadata } from "../metadata";
 import { CSV_MAX_ROWS, csvFilename, csvResponse } from "@/lib/csv-response";
 
 export async function GET(request: Request) {
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
       productId: payments.productId,
       fromAddress: payments.fromAddress,
       toAddress: payments.toAddress,
-      metadata: payments.metadata,
+      metadata: paymentMetadata,
       customerExternalId: customers.customerId,
       customerEmail: customers.email,
       createdAt: payments.createdAt,
