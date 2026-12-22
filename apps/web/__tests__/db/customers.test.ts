@@ -364,6 +364,28 @@ describe.skipIf(!TEST_DB)("customers", () => {
       expect(await acquireRelayLock(db, locked.id).then(() => load())).toMatchObject({ status: "expired" });
     });
 
+    // A trial locks the customer first and its checkout last, so waiting for
+    // the customer while holding the checkout would end in a deadlock.
+    it("does not wait for a customer whose trial is starting", async () => {
+      await openCheckout({ status: "viewed", relayInFlightAt: new Date() });
+      let done!: () => void;
+      const held = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      const trial = db.transaction(async (tx) => {
+        await tx.select().from(customers).where(eq(customers.organizationId, team.id)).for("update");
+        await held;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const answer = await Promise.race([
+        erase().then(code),
+        new Promise((resolve) => setTimeout(resolve, 2_000, "still waiting")),
+      ]);
+      done();
+      await trial;
+      expect(answer).toEqual([409, "relay_in_flight"]);
+    });
+
     it("lets either the erasure or a payment start, not both", async () => {
       const load = await openCheckout({ status: "viewed" });
       const { id } = await load();

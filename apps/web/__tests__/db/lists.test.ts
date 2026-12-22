@@ -23,6 +23,7 @@ import {
 } from "@paylix/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readJsonBody } from "@/app/api/_shared/http";
 import { GET as listBlocklist } from "@/app/api/blocklist/route";
 import { GET as listCustomerInvoices } from "@/app/api/customers/[id]/invoices/route";
 import { GET as readCustomer } from "@/app/api/customers/[id]/route";
@@ -267,6 +268,12 @@ describe.skipIf(!TEST_DB)("lists", () => {
         expect((await call(createCustomer, { key: team.key, body })).status).toBe(400);
       }
     }
+    const deep = new Request("http://test/api/customers", {
+      method: "POST",
+      body: "[".repeat(100_000) + "]".repeat(100_000),
+    });
+    const parsed = await readJsonBody(deep);
+    expect(parsed.ok ? 200 : parsed.response.status).toBe(400);
     // Text that only looks like the escape, and a real pair, are fine.
     const fine = { firstName: "a\\u0000 😀" };
     const created = await call(createCustomer, { key: team.key, body: fine });

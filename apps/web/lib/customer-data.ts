@@ -193,14 +193,17 @@ export async function eraseCustomer({ id }: Customer): Promise<{
       .where(sessionsOf(tx, found))
       .orderBy(checkoutSessions.id)
       .for("update");
-    const [customer] = await tx.select().from(customers).where(byId).for("update");
-
     const paying = sessions.some(
       (session) =>
         session.status === "relaying" || (isOpen(session.status) && isRelayInFlight(session)),
     );
+    // Before the customer is locked: a starting trial holds that lock and waits
+    // for its checkout, which is locked here.
+    if (paying) return { paying, live: [] };
+
+    const [customer] = await tx.select().from(customers).where(byId).for("update");
     const live = await liveSubscriptions(tx, id);
-    if (paying || live.length > 0) return { paying, live };
+    if (live.length > 0) return { paying, live };
 
     const sessionIds = sessions.map((session) => session.id);
     if (sessionIds.length > 0) {

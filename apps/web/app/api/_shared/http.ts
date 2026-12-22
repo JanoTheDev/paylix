@@ -37,15 +37,18 @@ export async function readJsonBody(
 export function parseJsonBody(rawBody: string): BodyResult<unknown> {
   if (rawBody.length === 0) return { ok: true, data: null };
   let data: unknown;
+  let text: string;
   try {
     data = JSON.parse(rawBody);
+    // Throws on a body nested too deeply.
+    text = JSON.stringify(data);
   } catch {
     return {
       ok: false,
       response: apiError("invalid_body", "Request body must be valid JSON.", 400),
     };
   }
-  if (UNSTORABLE.test(JSON.stringify(data))) {
+  if (UNSTORABLE.test(text)) {
     return {
       ok: false,
       response: apiError("invalid_body", "Request body holds a character that cannot be stored.", 400),
