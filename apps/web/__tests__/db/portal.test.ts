@@ -11,6 +11,7 @@ import {
   merchantPayoutWallets,
   type PendingPermitSignature,
   productPrices,
+  products,
   refundRequests,
   subscriptions,
   webhookDeliveries,
@@ -459,6 +460,16 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
       expect((await startChange(customer, sub)).status).toBe(200);
       const first = await makeSub(customer, { ...stamp, status: "trialing", onChainId: null, trialEndsAt: inDays(3) });
       expect((await startChange(customer, first)).status).toBe(409);
+    });
+
+    it.each(["active", "past_due"] as const)("signs a plan again that is no longer sold (%s)", async (status) => {
+      const customer = await makeCustomer(team);
+      const plan = await makePlan();
+      const sub = await makeSub(customer, { status, productId: plan.id });
+      await db.update(products).set({ isActive: false }).where(eq(products.id, plan.id));
+      expect((await startChange(customer, sub)).status).toBe(200);
+      const other = await makeSub(customer);
+      expect((await startChange(customer, other, plan.id)).body.error.code).toBe("not_found");
     });
 
     it("keeps a discount without redeeming it again", async () => {
