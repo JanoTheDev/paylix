@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
-import { checkoutSessions, products } from "@paylix/db/schema";
+import { checkoutSessions, productPrices, products } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { apiError } from "@/lib/api-error";
@@ -8,6 +8,7 @@ import { recordAudit } from "@/lib/audit";
 import { checkoutUrl, createCheckoutSession } from "@/lib/checkout-sessions";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
+import { isServedNetwork } from "@/lib/deployment";
 import { clientIp } from "../_shared/client-ip";
 import { parseWith, readJsonBody } from "../_shared/http";
 import { listResponse, pageOf, readPage } from "../_shared/pagination";
@@ -86,11 +87,24 @@ export async function POST(request: Request) {
   const parsed = parseWith(createCheckoutLinkSchema, body.data);
   if (!parsed.ok) return parsed.response;
 
+  const offered = (
+    await db
+      .select({ networkKey: productPrices.networkKey })
+      .from(productPrices)
+      .where(
+        and(
+          eq(productPrices.productId, parsed.data.productId),
+          eq(productPrices.livemode, livemode),
+          eq(productPrices.isActive, true),
+        ),
+      )
+  ).filter((price) => isServedNetwork(price.networkKey, livemode)).length;
   const created = await createCheckoutSession({
     ...parsed.data,
     organizationId,
     livemode,
-    currency: "first",
+    // With several prices the buyer picks: a fixed one cannot be changed later.
+    currency: offered > 1 ? null : "first",
     ttlMs: LINK_TTL_MS,
   });
   if (!created.ok) return apiError(created.code, created.message, created.status);
