@@ -5918,6 +5918,26 @@
           "format": "email",
           "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
          },
+         "taxRateBps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "taxLabel": {
+          "type": "string",
+          "maxLength": 64
+         },
+         "note": {
+          "type": "string",
+          "maxLength": 2000
+         },
+         "dueAt": {
+          "type": "string",
+          "format": "date-time"
+         },
+         "remindersEnabled": {
+          "type": "boolean"
+         },
          "lines": {
           "minItems": 1,
           "maxItems": 50,
@@ -5956,26 +5976,6 @@
          "tokenSymbol": {
           "type": "string",
           "minLength": 1
-         },
-         "taxRateBps": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000
-         },
-         "taxLabel": {
-          "type": "string",
-          "maxLength": 64
-         },
-         "note": {
-          "type": "string",
-          "maxLength": 2000
-         },
-         "dueAt": {
-          "type": "string",
-          "format": "date-time"
-         },
-         "remindersEnabled": {
-          "type": "boolean"
          },
          "sendEmail": {
           "type": "boolean"
