@@ -49,7 +49,6 @@ const NOT_YET: ReadonlySet<Method["group"]> = new Set([
   "payment-links",
   "payment-requests",
   "coupons",
-  "webhooks",
   "test",
 ] as const);
 
@@ -223,6 +222,8 @@ describe.skipIf(!TEST_DB)("every SDK method", () => {
         expect(response.status).toBeLessThan(500);
         expect(Object.keys(API_ERROR_CODES)).toContain((await response.json()).error.code);
       },
+      // A replay waits 12 seconds for the indexer, which does not run here.
+      20_000,
     );
   });
 

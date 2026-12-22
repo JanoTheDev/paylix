@@ -5,18 +5,17 @@ import { and } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { validateWebhookUrl } from "@paylix/db/url-safety";
 import { createWebhookSchema } from "@/lib/api-schemas/webhooks";
-import { PRIVILEGED_ROLES, resolveCaller } from "@/lib/require-active-org";
+import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import { recordAudit } from "@/lib/audit";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
 import { withIdempotency } from "@/lib/idempotency";
 import { clientIp } from "../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../_shared/http";
 import { listResponse, pageOf, readPage } from "../_shared/pagination";
 
-export async function GET(request: Request) {
-  const ctx = await resolveCaller({ allowKey: true });
-  if (!ctx.ok) return ctx.response;
+export const GET = apiRoute({ allowKey: true }, async (request, ctx) => {
   const scope = orgScope(webhooks, ctx);
   const page = await readPage(request, webhooks, scope);
   if (!page.ok) return page.response;
@@ -39,14 +38,12 @@ export async function GET(request: Request) {
 
   const { rows, hasMore } = pageOf(found, page.value);
   return listResponse(rows, hasMore);
-}
+});
 
-export async function POST(request: Request) {
-  // Registering an endpoint means receiving every payment event for the org
-  // — customer emails, amounts, wallet addresses. Same blast radius as
-  // minting an API key, so the same gate.
-  const ctx = await resolveCaller({ allowKey: true, roles: PRIVILEGED_ROLES });
-  if (!ctx.ok) return ctx.response;
+// Registering an endpoint means receiving every payment event for the org
+// — customer emails, amounts, wallet addresses. Same blast radius as
+// minting an API key, so the same gate.
+export const POST = apiRoute({ allowKey: true, roles: PRIVILEGED_ROLES }, async (request, ctx) => {
   const { organizationId, userId, apiKeyId, livemode } = ctx;
 
   return withIdempotency(request, ctx, async (rawBody) => {
@@ -99,4 +96,4 @@ export async function POST(request: Request) {
 
     return NextResponse.json(row, { status: 201 });
   }, { secretResponse: true });
-}
+});

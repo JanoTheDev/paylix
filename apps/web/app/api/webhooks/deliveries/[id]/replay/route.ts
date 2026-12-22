@@ -2,11 +2,11 @@ import { webhookDeliveries, webhooks } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
 import { db } from "@/lib/db";
 import { withIdempotency } from "@/lib/idempotency";
 import { orgScope } from "@/lib/org-scope";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
-import { resolveCaller } from "@/lib/require-active-org";
 import { sendAndWait } from "@/lib/webhook-dispatch";
 import { isUuid } from "../../../../_shared/pagination";
 
@@ -14,13 +14,7 @@ import { isUuid } from "../../../../_shared/pagination";
  * Sends a past delivery again, with the same event id, as a new delivery.
  * Answers 200 with what the endpoint did.
  */
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const ctx = await resolveCaller({ allowKey: true });
-  if (!ctx.ok) return ctx.response;
-  const { id } = await params;
+export const POST = apiRoute<{ id: string }>({ allowKey: true }, async (request, ctx, { id }) => {
   if (!isUuid(id)) return apiError("not_found", "Delivery not found", 404);
 
   return withIdempotency(request, ctx, async () => {
@@ -51,4 +45,4 @@ export async function POST(
     }
     return NextResponse.json(await sendAndWait(delivery));
   });
-}
+});

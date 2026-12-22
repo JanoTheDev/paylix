@@ -4,23 +4,18 @@ import { webhooks } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { validateWebhookUrl } from "@paylix/db/url-safety";
 import { updateWebhookSchema } from "@/lib/api-schemas/webhooks";
-import { PRIVILEGED_ROLES, resolveCaller } from "@/lib/require-active-org";
+import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { orgScope } from "@/lib/org-scope";
 import { recordAudit } from "@/lib/audit";
 import { apiError } from "@/lib/api-error";
+import { apiRoute } from "@/lib/api-route";
 import { clientIp } from "../../_shared/client-ip";
 import { readJsonBody, parseWith } from "../../_shared/http";
 import { isUuid } from "../../_shared/pagination";
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const ctx = await resolveCaller({ allowKey: true });
-  if (!ctx.ok) return ctx.response;
+export const GET = apiRoute<{ id: string }>({ allowKey: true }, async (_request, ctx, { id }) => {
   const { organizationId, livemode } = ctx;
 
-  const { id } = await params;
   if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
   // Explicit projection — `.select()` returned `secret`, the HMAC key that
@@ -45,18 +40,12 @@ export async function GET(
   }
 
   return NextResponse.json(row);
-}
+});
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  // Repointing an existing endpoint redirects the org's whole event stream.
-  const ctx = await resolveCaller({ allowKey: true, roles: PRIVILEGED_ROLES });
-  if (!ctx.ok) return ctx.response;
+// Repointing an existing endpoint redirects the org's whole event stream.
+export const PATCH = apiRoute<{ id: string }>({ allowKey: true, roles: PRIVILEGED_ROLES }, async (request, ctx, { id }) => {
   const { organizationId, userId, apiKeyId, livemode } = ctx;
 
-  const { id } = await params;
   if (!isUuid(id)) return apiError("not_found", "Not found", 404);
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -106,17 +95,11 @@ export async function PATCH(
   });
 
   return NextResponse.json(updated);
-}
+});
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const ctx = await resolveCaller({ allowKey: true, roles: PRIVILEGED_ROLES });
-  if (!ctx.ok) return ctx.response;
+export const DELETE = apiRoute<{ id: string }>({ allowKey: true, roles: PRIVILEGED_ROLES }, async (request, ctx, { id }) => {
   const { organizationId, userId, apiKeyId, livemode } = ctx;
 
-  const { id } = await params;
   if (!isUuid(id)) return apiError("not_found", "Not found", 404);
 
   const [deleted] = await db
@@ -140,4 +123,4 @@ export async function DELETE(
   });
 
   return NextResponse.json({ success: true });
-}
+});

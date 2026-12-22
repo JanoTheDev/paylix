@@ -4,17 +4,15 @@ import type { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { db } from "@/lib/db";
 import { orgScope } from "@/lib/org-scope";
-import { resolveCaller } from "@/lib/require-active-org";
+import type { Caller } from "@/lib/require-active-org";
 import { isUuid, listResponse, pageOf, readChoice, readPage } from "../_shared/pagination";
 
 /** What was sent to an endpoint, or to all endpoints of the team, newest first. */
 export async function listDeliveries(
   request: Request,
+  ctx: Caller,
   webhookId: string | undefined,
 ): Promise<NextResponse> {
-  const ctx = await resolveCaller({ allowKey: true });
-  if (!ctx.ok) return ctx.response;
-
   if (webhookId && !isUuid(webhookId)) return apiError("not_found", "Webhook not found", 404);
   const endpoints = db
     .select({ id: webhooks.id })
