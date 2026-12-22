@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const mode = (body as { mode?: unknown }).mode;
+  const mode = (body as { mode?: unknown } | null)?.mode;
   if (mode !== "test" && mode !== "live") {
     return NextResponse.json(
       { error: { code: "invalid_mode", message: "mode must be 'test' or 'live'" } },

@@ -5,6 +5,7 @@ import { auditLogs, member, user } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Person, TEST_DB, db, someone } from "./accounts-setup";
+import { POST as MODE } from "@/app/api/mode/route";
 import { GET as TEAM } from "@/app/api/settings/team/route";
 import { POST as DELETE_ACCOUNT } from "@/app/api/user/delete/route";
 import { GET as PAGE_DATA } from "@/app/api/settings/route";
@@ -35,6 +36,10 @@ describe.skipIf(!TEST_DB)("a team and its people", () => {
     expect(seen).toMatchObject({ role: "member", isOwner: false, pending: [] });
     expect(JSON.stringify(seen)).not.toContain(invited.id);
     expect(seen.members).toHaveLength(3);
+  });
+
+  it("refuses a switch of mode that names none", async () => {
+    expect((await owner.call(MODE, { body: null })).status).toBe(400);
   });
 
   it("shuts a removed member out at once", async () => {
