@@ -9,7 +9,9 @@
     "./schema": "./src/schema/index.ts",
     "./notification-kinds": "./src/notification-kinds.ts",
     "./webhook-outbox": "./src/webhook-outbox.ts",
-    "./url-safety": "./src/url-safety.ts"
+    "./url-safety": "./src/url-safety.ts",
+    "./relayer-queue": "./src/relayer-queue.ts",
+    "./relay-state": "./src/relay-state.ts"
   },
   "scripts": {
     "lint": "biome lint .",
