@@ -1,4 +1,4 @@
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type { PaylixConfig, VerifyPaymentParams, VerifyPaymentResult } from "./types";
 
 export async function verifyPayment(
@@ -8,6 +8,6 @@ export async function verifyPayment(
   return request<VerifyPaymentResult>(
     config,
     "GET",
-    `/api/payments/${encodeURIComponent(params.paymentId)}`,
+    `/api/payments/${pathId(params.paymentId)}`,
   );
 }

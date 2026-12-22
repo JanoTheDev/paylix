@@ -9,7 +9,7 @@ major version is `0`, breaking changes ship in minor releases.
 
 ### Migrating from 0.1.0
 
-Method names and arguments are the same. Check these four points:
+Method names and arguments are the same. Check these five points:
 
 1. **A `pk_` key throws in `new Paylix()`.** No endpoint ever accepted one, so
    such a client could not work. Use an `sk_` key, on your server.
@@ -21,6 +21,10 @@ Method names and arguments are the same. Check these four points:
 4. **A 200 that is not JSON throws** `PaylixError` with code `invalid_response`.
    It used to return `undefined`. The usual cause is a `backendUrl` that points
    at another site.
+
+5. **Empty values throw** instead of being ignored: an id, the `customerId` filter,
+   and `networkKey` or `tokenSymbol` of a checkout. An empty filter used to list
+   the rows of every customer. `limit: 0` is refused by the server.
 
 `testFaucet({ amount })` did not change, but its description did: it is whole USDC,
 not cents. If you passed `5000` for $50, pass `50`.

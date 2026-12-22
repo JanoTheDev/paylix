@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 /**
@@ -59,7 +59,7 @@ export async function createCoupon(
   return request<Coupon>(config, "POST", "/api/coupons", { body: params, idempotencyKey: options?.idempotencyKey });
 }
 
-/** Lists every coupon on the organization, archived ones included. */
+/** Lists coupons, archived ones included. */
 export async function listCoupons(
   config: PaylixConfig,
   params?: ListParams,
@@ -80,7 +80,7 @@ export async function archiveCoupon(
   await request<void>(
     config,
     "DELETE",
-    `/api/coupons/${encodeURIComponent(id)}`,
+    `/api/coupons/${pathId(id)}`,
   );
 }
 
@@ -114,7 +114,7 @@ export async function applyCouponToCheckout(
   return request<ApplyCouponResult>(
     config,
     "POST",
-    `/api/checkout/${encodeURIComponent(sessionId)}/apply-coupon`,
+    `/api/checkout/${pathId(sessionId)}/apply-coupon`,
     { body: { code }, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -127,6 +127,6 @@ export async function removeCouponFromCheckout(
   await request<void>(
     config,
     "DELETE",
-    `/api/checkout/${encodeURIComponent(sessionId)}/apply-coupon`,
+    `/api/checkout/${pathId(sessionId)}/apply-coupon`,
   );
 }

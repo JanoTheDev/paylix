@@ -140,7 +140,9 @@ try {
 - A request fails when its answer is not completely in after `timeoutMs`
   (default 30s). Each attempt gets the full time.
 - Failures are tried again `maxRetries` times (default 2), waiting longer each
-  time. That covers **429**, **5xx** and network errors.
+  time. That covers **429**, **5xx** and network errors. A `PATCH` (the `update…`
+  methods for products, customers, payment links and webhooks) carries no key and
+  is only tried again after a 429.
 - When the server asks for a wait of more than 8 seconds (`Retry-After`), the SDK
   throws at once and leaves the wait to you: see `err.retryAfterSeconds`.
 - Every `POST` carries an `Idempotency-Key`, the same one on every attempt, so
@@ -158,7 +160,9 @@ it as its last argument:
 await paylix.createCheckout(params, { idempotencyKey: `order-${order.id}` })
 ```
 
-Within 24 hours the same key with the same request returns the first answer. The
+Within 24 hours the same key with the same request returns the first answer, also
+when that was an error such as `tx_not_found`. To try again after such an answer,
+use a new key. The
 same key with another request is refused (`idempotency_key_reused`). An answer
 that held a secret (`createWebhook`, `rotateWebhookSecret`) is not kept, so a repeat of it is refused too.
 
@@ -177,6 +181,9 @@ for (;;) {
   startingAfter = page.at(-1)?.id
 }
 ```
+
+Without a `limit` you still get one page, 100 rows for most lists, so do not take
+the first answer for everything.
 
 `listCustomers`, `listInvoices`, `listCustomerInvoices`, `listRefunds`,
 `listPaymentRequests` and `listWebhookDeliveries` return an object with the rows
@@ -200,6 +207,10 @@ export async function POST(request: Request) {
     throw err
   }
 
+  // Test events are signed like real ones, "Send test" on a live endpoint too.
+  // Set the variable where you work in test mode, never where you deliver goods.
+  if (!event.livemode && process.env.ACCEPT_TEST_EVENTS !== 'true') return new Response('ok')
+
   // Retries and replays keep the same id.
   if (await alreadyHandled(event.id)) return new Response('ok')
 
@@ -211,6 +222,9 @@ export async function POST(request: Request) {
       await endAccess(event.data.customerId)
       break
   }
+
+  // After the work: if it failed, Paylix has to send the event again.
+  await markHandled(event.id)
   return new Response('ok')
 }
 ```
@@ -226,8 +240,9 @@ const payload = JSON.stringify(event)
 const signature = webhooks.sign({ payload, secret })
 ```
 
-`webhooks.verify` and `webhooks.verifyAsync` only return `true` or `false` and
-never throw. Prefer `verifyAsync`: it uses the platform's `crypto.subtle`.
+`webhooks.verify` and `webhooks.verifyAsync` only return `true` or `false`; bad
+input never makes them throw. Prefer `verifyAsync`: it uses the platform's
+`crypto.subtle`, and rejects on a runtime that has none.
 All of them run in Node, Cloudflare Workers, Next.js edge routes, Deno and Bun.
 
 `createWebhook` returns `secret` exactly once — store it when you create

@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type {
   ListInvoicesResult,
   ListParams,
@@ -16,7 +16,7 @@ export async function createPortalSession(
   return request<CreatePortalSessionResult>(
     config,
     "GET",
-    `/api/customers/${encodeURIComponent(params.customerId)}/portal-url`,
+    `/api/customers/${pathId(params.customerId)}/portal-url`,
   );
 }
 
@@ -28,7 +28,7 @@ export async function listCustomerInvoices(
   return request<ListCustomerInvoicesResult>(
     config,
     "GET",
-    `/api/customers/${encodeURIComponent(customerId)}/invoices`,
+    `/api/customers/${pathId(customerId)}/invoices`,
     { query: buildQuery(paging) },
   );
 }

@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type { ListParams, PaylixConfig, PaymentStatus, RequestConfig } from "./types";
 
 export interface RefundPaymentParams {
@@ -42,7 +42,7 @@ export async function refundPayment(
   return request<Refund>(
     config,
     "POST",
-    `/api/payments/${encodeURIComponent(paymentId)}/refund`,
+    `/api/payments/${pathId(paymentId)}/refund`,
     { body, idempotencyKey: options?.idempotencyKey },
   );
 }

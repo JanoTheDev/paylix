@@ -179,6 +179,8 @@ export const webhooks = {
    *   signature: request.headers.get('x-paylix-signature'),
    *   secret: process.env.PAYLIX_WEBHOOK_SECRET,
    * })
+   * // A test event is signed like a real one: do not deliver goods for it.
+   * if (!event.livemode && process.env.ACCEPT_TEST_EVENTS !== 'true') return
    * if (event.event === 'payment.confirmed') {
    *   await fulfil(event.data.checkoutId, event.data.metadata)
    * }

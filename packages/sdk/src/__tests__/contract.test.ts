@@ -80,4 +80,29 @@ describe("the SDK against the server's list of methods", () => {
       created_before: PAGE.createdBefore,
     });
   });
+
+  it.each(methods.filter(([, op]) => op.path.includes("{id}")))(
+    "%s refuses an id that would become another route",
+    async (name) => {
+      const args = ARGS[name] ?? [ID];
+      for (const bad of ["", " ", ".", ".."]) {
+        const [first, ...rest] = args;
+        const wrong =
+          typeof first === "string"
+            ? bad
+            : Object.fromEntries(
+                Object.entries(first as object).map(([k, v]) => [k, v === ID ? bad : v]),
+              );
+        await expect(send(name, [wrong, ...rest]), `"${bad}"`).rejects.toThrow("is not an id");
+      }
+    },
+  );
+
+  it.each(["listPayments", "listSubscriptions"])("%s refuses an empty customer", async (name) => {
+    await expect(send(name, [{ customerId: "" }])).rejects.toThrow("customerId must not be empty");
+  });
+
+  it.each(["networkKey", "tokenSymbol"])("a checkout refuses an empty %s", async (field) => {
+    await expect(send("createCheckout", [{ productId: ID, [field]: "" }])).rejects.toThrow(field);
+  });
 });

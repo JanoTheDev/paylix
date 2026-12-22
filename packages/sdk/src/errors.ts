@@ -6,8 +6,7 @@
  * | type              | typical cause                                       |
  * |-------------------|-----------------------------------------------------|
  * | `authentication`  | 401 — missing / revoked / malformed API key         |
- * | `permission`      | 403 — key lacks the capability (e.g. `pk_` on a     |
- * |                   |   secret-only route), or livemode mismatch          |
+ * | `permission`      | 403 — the key may not do this                       |
  * | `invalid_request` | 400 / 409 / 422 — your parameters were rejected     |
  * | `not_found`       | 404 / 405 — no such resource, or no such route      |
  * | `rate_limit`      | 429 — slow down; see `retryAfterSeconds`            |

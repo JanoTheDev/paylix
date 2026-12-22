@@ -1,4 +1,4 @@
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type { Checkout, PaylixConfig, CreateCheckoutParams, CreateCheckoutResult, RequestConfig } from "./types";
 
 /**
@@ -9,6 +9,10 @@ export function buildCheckoutBody(
   params: CreateCheckoutParams,
   type?: "subscription",
 ): Record<string, unknown> {
+  // Dropping it would open a checkout that is not locked as the caller meant.
+  for (const name of ["networkKey", "tokenSymbol"] as const) {
+    if (params[name] === "") throw new Error(`Paylix: ${name} must not be empty`);
+  }
   const body: Record<string, unknown> = { productId: params.productId };
   if (type) body.type = type;
   if (params.customerId) body.customerId = params.customerId;
@@ -40,6 +44,6 @@ export async function getCheckout(
   return request<Checkout>(
     config,
     "GET",
-    `/api/checkout/${encodeURIComponent(id)}`,
+    `/api/checkout/${pathId(id)}`,
   );
 }

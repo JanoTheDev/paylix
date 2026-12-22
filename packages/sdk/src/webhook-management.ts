@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type {
   ListParams,
   PaylixConfig,
@@ -32,7 +32,7 @@ export async function getWebhook(
   return request<Webhook>(
     config,
     "GET",
-    `/api/webhooks/${encodeURIComponent(id)}`,
+    `/api/webhooks/${pathId(id)}`,
   );
 }
 
@@ -44,7 +44,7 @@ export async function updateWebhook(
   return request<Webhook>(
     config,
     "PATCH",
-    `/api/webhooks/${encodeURIComponent(id)}`,
+    `/api/webhooks/${pathId(id)}`,
     { body: params },
   );
 }
@@ -56,7 +56,7 @@ export async function deleteWebhook(
   return request<{ success: true }>(
     config,
     "DELETE",
-    `/api/webhooks/${encodeURIComponent(id)}`,
+    `/api/webhooks/${pathId(id)}`,
   );
 }
 
@@ -76,13 +76,17 @@ export async function replayWebhookDelivery(
   return request<ReplayWebhookDeliveryResult>(
     config,
     "POST",
-    `/api/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+    `/api/webhooks/deliveries/${pathId(deliveryId)}/replay`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
 
 export interface SendTestWebhookResult {
   deliveryId: string;
+  /**
+   * Marks this test, `evt_test_…`. Not the `id` your endpoint receives; find
+   * that with `deliveryId` in `listWebhookDeliveries`.
+   */
   eventId: string;
   /** `pending`: queued, but not sent within the time the server waits. */
   status: "delivered" | "failed" | "pending";
@@ -99,7 +103,7 @@ export async function sendTestWebhook(
   return request<SendTestWebhookResult>(
     config,
     "POST",
-    `/api/webhooks/${encodeURIComponent(webhookId)}/send-test`,
+    `/api/webhooks/${pathId(webhookId)}/send-test`,
     { body: { event }, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -141,7 +145,7 @@ export async function listWebhookDeliveries(
   return request<ListWebhookDeliveriesResult>(
     config,
     "GET",
-    `/api/webhooks/${encodeURIComponent(webhookId)}/deliveries`,
+    `/api/webhooks/${pathId(webhookId)}/deliveries`,
     { query: buildQuery(params) },
   );
 }
@@ -162,7 +166,7 @@ export async function rotateWebhookSecret(
   return request<RotateWebhookSecretResult>(
     config,
     "POST",
-    `/api/webhooks/${encodeURIComponent(id)}/rotate-secret`,
+    `/api/webhooks/${pathId(id)}/rotate-secret`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }

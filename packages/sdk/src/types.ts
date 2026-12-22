@@ -269,10 +269,8 @@ export interface VerifyPaymentParams {
  * Payload of `GET /api/payments/{id}` — the shape returned by both
  * {@link Paylix.verifyPayment} and {@link Paylix.getPayment}.
  *
- * This is deliberately narrower than {@link PaymentSummary}, which the
- * *list* endpoint returns: there is no `id`, `token`, `fromAddress`,
- * `toAddress`, `createdAt`, or `customer` object here. Use `listPayments`
- * when you need those.
+ * It has everything of a {@link PaymentSummary} but the customer's name, email
+ * and wallet.
  */
 export interface VerifyPaymentResult {
   id: string;
@@ -397,7 +395,7 @@ export interface CustomerInfo {
 }
 
 export interface ListPaymentsParams extends ListParams {
-  /** Filter by your own customer id. */
+  /** Filter by your own customer id. Left out: the rows of every customer. */
   customerId?: string;
   /** Filter by payment status. */
   status?: PaymentStatus;
@@ -408,9 +406,6 @@ export interface ListPaymentsParams extends ListParams {
 
 /**
  * A row from `listPayments`. Amounts are integer cents (`1000` = $10.00).
- *
- * Note that the single-payment endpoint returns the narrower
- * {@link VerifyPaymentResult}, not this type.
  */
 export interface PaymentSummary {
   id: string;
@@ -432,7 +427,7 @@ export interface PaymentSummary {
 }
 
 export interface ListSubscriptionsParams extends ListParams {
-  /** Filter by your own customer id. */
+  /** Filter by your own customer id. Left out: the rows of every customer. */
   customerId?: string;
   /** Filter by subscription status. */
   status?: SubscriptionStatus;

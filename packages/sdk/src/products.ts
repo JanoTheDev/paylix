@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type {
   ListParams,
   PaylixConfig,
@@ -24,7 +24,7 @@ export async function updateProduct(
   return request<Product>(
     config,
     "PATCH",
-    `/api/products/${encodeURIComponent(id)}`,
+    `/api/products/${pathId(id)}`,
     { body: params },
   );
 }
@@ -45,6 +45,6 @@ export async function getProduct(
   return request<Product>(
     config,
     "GET",
-    `/api/products/${encodeURIComponent(id)}`,
+    `/api/products/${pathId(id)}`,
   );
 }

@@ -1,5 +1,5 @@
 import { buildCheckoutBody } from "./checkout";
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type {
   ChangeSubscriptionPlanParams,
   CreateCheckoutResult,
@@ -40,7 +40,7 @@ export async function cancelSubscription(
   await request<void>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(params.subscriptionId)}/cancel-gasless`,
+    `/api/subscriptions/${pathId(params.subscriptionId)}/cancel-gasless`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -54,7 +54,7 @@ export async function updateSubscriptionWallet(
   return request<CreateCheckoutResult>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/update-wallet`,
+    `/api/subscriptions/${pathId(subscriptionId)}/update-wallet`,
     { body, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -68,7 +68,7 @@ export async function changeSubscriptionPlan(
   return request<CreateCheckoutResult>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/change-plan`,
+    `/api/subscriptions/${pathId(subscriptionId)}/change-plan`,
     { body, idempotencyKey: options?.idempotencyKey },
   );
 }

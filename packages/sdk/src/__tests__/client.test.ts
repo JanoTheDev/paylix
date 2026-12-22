@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { inspect } from "node:util";
+import { describe, expect, it, vi } from "vitest";
 import { Paylix } from "../client";
 
 describe("Paylix", () => {
@@ -19,6 +20,27 @@ describe("Paylix", () => {
 
   it.each(["pk_test_1", "pk_live_1"])("throws on the publishable key %s", (apiKey) => {
     expect(() => new Paylix({ ...validConfig, apiKey })).toThrow("publishable key");
+  });
+
+  it("never shows the key", () => {
+    const broken = "sk_live_SECRET\nX=1";
+    let message = "";
+    try {
+      new Paylix({ ...validConfig, apiKey: broken });
+    } catch (err) {
+      message = String(err);
+    }
+    expect(message).toContain("line break");
+    expect(message).not.toContain("SECRET");
+
+    const paylix = new Paylix({ ...validConfig, apiKey: "sk_test_SECRET" });
+    expect(inspect(paylix, { depth: 5 }) + JSON.stringify(paylix)).not.toContain("SECRET");
+  });
+
+  it("takes a key that ends in a line break", async () => {
+    const spy = vi.fn(async (_url: string, _init: RequestInit) => new Response("[]"));
+    await new Paylix({ ...validConfig, apiKey: "sk_test_1\n", fetch: spy as unknown as typeof fetch }).listPayments();
+    expect(spy.mock.calls[0][1].headers).toMatchObject({ Authorization: "Bearer sk_test_1" });
   });
 
   it("throws if backendUrl is missing", () => {

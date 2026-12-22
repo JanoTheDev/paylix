@@ -176,13 +176,19 @@ import {
  * ```
  */
 export class Paylix {
-  private config: PaylixConfig;
+  private declare readonly config: PaylixConfig;
   /** Webhook signature verification. Isomorphic; no Node builtins. */
   public webhooks = webhooks;
 
   constructor(config: PaylixConfig) {
     if (!config.apiKey) throw new Error("Paylix: apiKey is required");
-    if (config.apiKey.startsWith("pk_")) {
+    // A key read from a file often ends in a line break.
+    const apiKey = config.apiKey.trim();
+    // Checked here because fetch would quote the whole key in its error.
+    if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+      throw new Error("Paylix: apiKey holds a space, a line break or another character no key has");
+    }
+    if (apiKey.startsWith("pk_")) {
       throw new Error(
         "Paylix: this is a publishable key (pk_), which no endpoint accepts. Use a secret key (sk_), on your server only.",
       );
@@ -191,7 +197,8 @@ export class Paylix {
     if (config.network !== undefined && !NETWORKS[config.network]) {
       throw new Error(`Paylix: unsupported network "${config.network}"`);
     }
-    this.config = config;
+    // Not enumerable, so that logging the client does not print the key.
+    Object.defineProperty(this, "config", { value: { ...config, apiKey } });
   }
 
   /**
@@ -423,7 +430,7 @@ export class Paylix {
     return updateProduct(this.config, id, params);
   }
 
-  /** Lists every product on the organization, with its prices. */
+  /** Lists products with their prices, oldest first, 100 at a time unless `limit` says otherwise. */
   async listProducts(params?: ListParams): Promise<Product[]> {
     return listProducts(this.config, params);
   }
@@ -435,7 +442,7 @@ export class Paylix {
     return createPaymentLink(this.config, params, options);
   }
 
-  /** Lists every payment link, archived ones included. */
+  /** Lists payment links, archived ones too, newest first, 100 at a time unless `limit` says otherwise. */
   async listPaymentLinks(params?: ListParams): Promise<PaymentLink[]> {
     return listPaymentLinks(this.config, params);
   }
@@ -487,7 +494,7 @@ export class Paylix {
     return createCoupon(this.config, params, options);
   }
 
-  /** Lists every coupon, archived ones included. */
+  /** Lists coupons, archived ones too, newest first, 100 at a time unless `limit` says otherwise. */
   async listCoupons(params?: ListParams): Promise<Coupon[]> {
     return listCoupons(this.config, params);
   }
@@ -512,7 +519,7 @@ export class Paylix {
 
   // ── Blocklist ─────────────────────────────────────────────────────
 
-  /** Lists every blocklist entry for the current mode. */
+  /** Lists blocklist entries of the current mode, newest first, one page at a time. */
   async listBlocklist(params?: ListParams): Promise<BlocklistEntry[]> {
     return listBlocklist(this.config, params);
   }
@@ -529,7 +536,7 @@ export class Paylix {
 
   // ── Webhooks ──────────────────────────────────────────────────────
 
-  /** Lists every webhook endpoint on the organization. */
+  /** Lists webhook endpoints, newest first, 100 at a time unless `limit` says otherwise. */
   async listWebhooks(params?: ListParams): Promise<Webhook[]> {
     return listWebhooks(this.config, params);
   }

@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type {
   PaylixConfig,
   SubscriptionSummary,
@@ -22,6 +22,6 @@ export async function getSubscription(
   return request<SubscriptionSummary>(
     config,
     "GET",
-    `/api/subscriptions/${encodeURIComponent(id)}`,
+    `/api/subscriptions/${pathId(id)}`,
   );
 }

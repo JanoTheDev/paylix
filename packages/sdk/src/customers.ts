@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type {
   DeleteCustomerOptions,
   DeleteCustomerResult,
@@ -33,7 +33,7 @@ export async function getCustomer(
   return request<CustomerDetail>(
     config,
     "GET",
-    `/api/customers/${encodeURIComponent(id)}`,
+    `/api/customers/${pathId(id)}`,
   );
 }
 
@@ -45,7 +45,7 @@ export async function updateCustomer(
   const data = await request<{ customer: Customer }>(
     config,
     "PATCH",
-    `/api/customers/${encodeURIComponent(id)}`,
+    `/api/customers/${pathId(id)}`,
     { body: params },
   );
   return data.customer;
@@ -59,7 +59,7 @@ export async function deleteCustomer(
   return request<DeleteCustomerResult>(
     config,
     "POST",
-    `/api/customers/${encodeURIComponent(id)}/delete`,
+    `/api/customers/${pathId(id)}/delete`,
     {
       ...(options?.erase ? { body: { erase: true } } : {}),
       idempotencyKey: options?.idempotencyKey,

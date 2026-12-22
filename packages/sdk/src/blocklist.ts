@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 /**
@@ -29,7 +29,7 @@ export interface AddBlocklistEntryParams {
   reason?: string;
 }
 
-/** Lists every blocklist entry for the current mode (test or live). */
+/** Lists blocklist entries of the current mode (test or live). */
 export async function listBlocklist(
   config: PaylixConfig,
   params?: ListParams,
@@ -63,6 +63,6 @@ export async function removeBlocklistEntry(
   await request<void>(
     config,
     "DELETE",
-    `/api/blocklist/${encodeURIComponent(id)}`,
+    `/api/blocklist/${pathId(id)}`,
   );
 }

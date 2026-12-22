@@ -1,4 +1,4 @@
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type { PaylixConfig, SubscriptionStatus, RequestConfig } from "./types";
 
 export interface GiftSubscriptionParams {
@@ -58,7 +58,7 @@ export async function scheduleSubscriptionCancellation(
   return request<{ cancelAt: string }>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+    `/api/subscriptions/${pathId(subscriptionId)}/cancel`,
     { body: { when: "period_end" satisfies CancelWhen }, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -75,7 +75,7 @@ export async function resumeSubscriptionSchedule(
   await request<void>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/resume-schedule`,
+    `/api/subscriptions/${pathId(subscriptionId)}/resume-schedule`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }

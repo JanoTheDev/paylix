@@ -273,8 +273,8 @@ describe("idempotency keys", () => {
     expect(mockFetch.mock.calls[0][1].headers["Idempotency-Key"]).toBe("job-7");
   });
 
-  it("refuses an empty one", async () => {
-    await expect(client().compCharge("sub-1", { idempotencyKey: "" })).rejects.toThrow("must not be empty");
+  it.each(["", " ", "order-日本", "a\nb", "x".repeat(256)])("refuses %j", async (key) => {
+    await expect(client().compCharge("sub-1", { idempotencyKey: key })).rejects.toThrow("idempotencyKey must be");
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 export interface PaymentRequestLine {
@@ -89,7 +89,7 @@ export async function getPaymentRequest(
   return request<PaymentRequest>(
     config,
     "GET",
-    `/api/payment-requests/${encodeURIComponent(id)}`,
+    `/api/payment-requests/${pathId(id)}`,
   );
 }
 
@@ -113,7 +113,7 @@ export async function voidPaymentRequest(
   return request<PaymentRequest>(
     config,
     "POST",
-    `/api/payment-requests/${encodeURIComponent(id)}/void`,
+    `/api/payment-requests/${pathId(id)}/void`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }

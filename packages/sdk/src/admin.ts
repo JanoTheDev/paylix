@@ -1,4 +1,4 @@
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type { PaylixConfig, RequestConfig } from "./types";
 
 /**
@@ -17,7 +17,7 @@ export async function extendTrial(
   return request<{ success: true; trialEndsAt: string }>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/extend-trial`,
+    `/api/subscriptions/${pathId(subscriptionId)}/extend-trial`,
     { body: { days }, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -36,7 +36,7 @@ export async function compCharge(
   return request<{ success: true; paymentId: string; nextChargeDate: string }>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/comp-charge`,
+    `/api/subscriptions/${pathId(subscriptionId)}/comp-charge`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -56,7 +56,7 @@ export async function rescheduleSubscription(
   return request<{ success: true; nextChargeDate: string }>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/reschedule`,
+    `/api/subscriptions/${pathId(subscriptionId)}/reschedule`,
     { body: { nextChargeDate }, idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -70,7 +70,7 @@ export async function pauseSubscription(
   await request<unknown>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/pause`,
+    `/api/subscriptions/${pathId(subscriptionId)}/pause`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -87,7 +87,7 @@ export async function resumeSubscription(
   await request<unknown>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/resume`,
+    `/api/subscriptions/${pathId(subscriptionId)}/resume`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -101,7 +101,7 @@ export async function cancelTrial(
   await request<unknown>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/cancel-trial`,
+    `/api/subscriptions/${pathId(subscriptionId)}/cancel-trial`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }
@@ -115,7 +115,7 @@ export async function retryTrial(
   await request<unknown>(
     config,
     "POST",
-    `/api/subscriptions/${encodeURIComponent(subscriptionId)}/retry-trial`,
+    `/api/subscriptions/${pathId(subscriptionId)}/retry-trial`,
     { idempotencyKey: options?.idempotencyKey },
   );
 }

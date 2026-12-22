@@ -161,10 +161,15 @@ export async function request<T>(
   }
 
   const hasBody = options.body !== undefined;
-  // An empty key would be dropped on the way, and with it the protection the
-  // caller asked for.
-  if (options.idempotencyKey === "") {
-    throw new Error("Paylix: idempotencyKey must not be empty");
+  // A blank key is dropped on the way, and with it the protection the caller
+  // asked for. Other characters cannot be sent in a header.
+  if (
+    options.idempotencyKey !== undefined &&
+    !/^(?=.*\S)[\x20-\x7e]{1,255}$/.test(options.idempotencyKey)
+  ) {
+    throw new Error(
+      "Paylix: idempotencyKey must be 1 to 255 plain letters, digits or signs (ASCII), and not blank",
+    );
   }
   const idempotencyKey =
     options.idempotencyKey ?? (method === "POST" ? randomId() : undefined);
@@ -272,6 +277,17 @@ export async function request<T>(
   }
 }
 
+/**
+ * An id as part of a path. An empty one, "." or ".." would silently become
+ * another route: a list of everything instead of one row.
+ */
+export function pathId(id: string): string {
+  if (typeof id !== "string" || /^\s*$|^\.{1,2}$/.test(id)) {
+    throw new Error(`Paylix: ${JSON.stringify(id)} is not an id`);
+  }
+  return encodeURIComponent(id);
+}
+
 /** Serializes the filters and paging of the list methods. */
 export function buildQuery(
   params: (ListParams & {
@@ -281,6 +297,10 @@ export function buildQuery(
     metadata?: Record<string, string>;
   }) = {},
 ): string {
+  // Dropping it would list everybody's rows.
+  if (params.customerId !== undefined && !params.customerId) {
+    throw new Error("Paylix: customerId must not be empty; leave it out to list every customer");
+  }
   const qs = new URLSearchParams();
   const set = (name: string, value: string | number | undefined) => {
     if (value !== undefined && value !== "") qs.set(name, String(value));

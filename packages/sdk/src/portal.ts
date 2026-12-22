@@ -1,4 +1,4 @@
-import { request } from "./request";
+import { pathId, request } from "./request";
 import type { PaylixConfig, CustomerPortalParams, CustomerPortalResult } from "./types";
 
 export async function getCustomerPortal(
@@ -8,6 +8,6 @@ export async function getCustomerPortal(
   return request<CustomerPortalResult>(
     config,
     "GET",
-    `/api/customers/${encodeURIComponent(params.customerId)}`,
+    `/api/customers/${pathId(params.customerId)}`,
   );
 }

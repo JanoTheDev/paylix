@@ -1,4 +1,4 @@
-import { buildQuery, request } from "./request";
+import { buildQuery, pathId, request } from "./request";
 import type { ListParams, PaylixConfig, RequestConfig } from "./types";
 
 export interface CreatePaymentLinkParams {
@@ -65,7 +65,7 @@ export async function createPaymentLink(
   };
 }
 
-/** Lists every payment link on the organization, archived ones included. */
+/** Lists payment links, archived ones included. */
 export async function listPaymentLinks(
   config: PaylixConfig,
   params?: ListParams,
@@ -86,7 +86,7 @@ export async function archivePaymentLink(
   await request<void>(
     config,
     "DELETE",
-    `/api/payment-links/${encodeURIComponent(id)}`,
+    `/api/payment-links/${pathId(id)}`,
   );
 }
 
@@ -98,7 +98,7 @@ export async function getPaymentLink(
   return request<PaymentLink>(
     config,
     "GET",
-    `/api/payment-links/${encodeURIComponent(id)}`,
+    `/api/payment-links/${pathId(id)}`,
   );
 }
 
@@ -119,7 +119,7 @@ export async function updatePaymentLink(
   return request<PaymentLink>(
     config,
     "PATCH",
-    `/api/payment-links/${encodeURIComponent(id)}`,
+    `/api/payment-links/${pathId(id)}`,
     { body: params },
   );
 }
