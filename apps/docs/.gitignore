@@ -1,0 +1,4 @@
+# Written by scripts/build-search-index.mjs before every dev start and build
+public/llms.txt
+public/llms-full.txt
+public/search-index.json
