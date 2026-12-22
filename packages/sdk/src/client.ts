@@ -67,7 +67,10 @@ import {
   replayWebhookDelivery,
   sendTestWebhook,
   listWebhookDeliveries,
+  rotateWebhookSecret,
+  type ListWebhookDeliveriesParams,
   type ListWebhookDeliveriesResult,
+  type RotateWebhookSecretResult,
   type ReplayWebhookDeliveryResult,
   type SendTestWebhookResult,
 } from "./webhook-management";
@@ -549,6 +552,14 @@ export class Paylix {
     return updateWebhook(this.config, id, params);
   }
 
+  /**
+   * Gives an endpoint a new secret, shown only in this answer. For 24 hours
+   * events are signed with both, so you can switch without missing one.
+   */
+  async rotateWebhookSecret(id: string, options?: RequestConfig): Promise<RotateWebhookSecretResult> {
+    return rotateWebhookSecret(this.config, id, options);
+  }
+
   /** Permanently deletes a webhook endpoint. */
   async deleteWebhook(id: string): Promise<{ success: true }> {
     return deleteWebhook(this.config, id);
@@ -565,7 +576,7 @@ export class Paylix {
   }
 
   /** Lists what was sent to a webhook endpoint, newest first. */
-  async listWebhookDeliveries(webhookId: string, params?: ListParams): Promise<ListWebhookDeliveriesResult> {
+  async listWebhookDeliveries(webhookId: string, params?: ListWebhookDeliveriesParams): Promise<ListWebhookDeliveriesResult> {
     return listWebhookDeliveries(this.config, webhookId, params);
   }
 

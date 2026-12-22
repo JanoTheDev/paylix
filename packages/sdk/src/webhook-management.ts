@@ -62,7 +62,8 @@ export async function deleteWebhook(
 
 export interface ReplayWebhookDeliveryResult {
   deliveryId: string;
-  status: "delivered" | "failed";
+  /** `pending`: queued, but not sent within the time the server waits. */
+  status: "delivered" | "failed" | "pending";
   httpStatus?: number | null;
   error?: string;
 }
@@ -83,7 +84,8 @@ export async function replayWebhookDelivery(
 export interface SendTestWebhookResult {
   deliveryId: string;
   eventId: string;
-  status: "delivered" | "failed";
+  /** `pending`: queued, but not sent within the time the server waits. */
+  status: "delivered" | "failed" | "pending";
   httpStatus?: number | null;
   error?: string;
 }
@@ -104,12 +106,26 @@ export async function sendTestWebhook(
 
 export interface WebhookDelivery {
   id: string;
+  webhookId: string;
+  /** The `id` inside the payload; the same on every retry and replay. */
+  eventId: string;
   event: string;
+  payload: Record<string, unknown>;
   status: "pending" | "delivered" | "failed";
   /** What your endpoint answered; `null` when it did not answer. */
   httpStatus: number | null;
+  /** The start of what your endpoint answered. */
+  responseBody: string | null;
+  lastError: string | null;
   attempts: number;
+  /** `null` when delivered or given up. */
+  nextRetryAt: string | null;
   createdAt: string;
+}
+
+export interface ListWebhookDeliveriesParams extends ListParams {
+  status?: WebhookDelivery["status"];
+  event?: string;
 }
 
 export interface ListWebhookDeliveriesResult {
@@ -120,12 +136,33 @@ export interface ListWebhookDeliveriesResult {
 export async function listWebhookDeliveries(
   config: PaylixConfig,
   webhookId: string,
-  params?: ListParams,
+  params?: ListWebhookDeliveriesParams,
 ): Promise<ListWebhookDeliveriesResult> {
   return request<ListWebhookDeliveriesResult>(
     config,
     "GET",
     `/api/webhooks/${encodeURIComponent(webhookId)}/deliveries`,
     { query: buildQuery(params) },
+  );
+}
+
+export interface RotateWebhookSecretResult {
+  id: string;
+  /** The new secret; not shown again. */
+  secret: string;
+  /** Until then events are signed with the old secret too. */
+  previousSecretExpiresAt: string;
+}
+
+export async function rotateWebhookSecret(
+  config: PaylixConfig,
+  id: string,
+  options?: RequestConfig,
+): Promise<RotateWebhookSecretResult> {
+  return request<RotateWebhookSecretResult>(
+    config,
+    "POST",
+    `/api/webhooks/${encodeURIComponent(id)}/rotate-secret`,
+    { idempotencyKey: options?.idempotencyKey },
   );
 }

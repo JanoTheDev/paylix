@@ -28,16 +28,33 @@ export const createdWebhookSchema = webhookSchema.extend({ secret: z.string() })
 
 export const webhookDeliverySchema = z.object({
   id: uuidSchema,
+  webhookId: uuidSchema,
+  /** The `id` inside the payload; the same on every retry and replay. */
+  eventId: uuidSchema,
   event: z.string(),
+  payload: z.record(z.string(), z.unknown()),
   status: z.enum(["pending", "delivered", "failed"]),
   httpStatus: z.number().int().nullable(),
+  /** The start of what the endpoint answered. */
+  responseBody: z.string().nullable(),
+  lastError: z.string().nullable(),
   attempts: z.number().int(),
+  /** Null when delivered or given up. */
+  nextRetryAt: dateSchema.nullable(),
   createdAt: dateSchema,
+});
+
+export const rotatedSecretSchema = z.object({
+  id: uuidSchema,
+  secret: z.string(),
+  /** Until then events are signed with the old secret too. */
+  previousSecretExpiresAt: dateSchema,
 });
 
 export const replayResultSchema = z.object({
   deliveryId: uuidSchema,
-  status: z.enum(["delivered", "failed"]),
+  /** `pending`: not sent yet, the sender did not answer in time. */
+  status: z.enum(["delivered", "failed", "pending"]),
   httpStatus: z.number().int().nullish(),
   error: z.string().optional(),
 });

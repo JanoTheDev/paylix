@@ -31,7 +31,7 @@ not cents. If you passed `5000` for $50, pass `50`.
   `changeSubscriptionPlan`, `cancelTrial`, `retryTrial`, `listRefunds`,
   `listRefundRequests`, `listInvoices`, `listCustomers`, `getProduct`,
   `createPaymentRequest`, `getPaymentRequest`, `listPaymentRequests`,
-  `voidPaymentRequest` and `listWebhookDeliveries`. They need a server with
+  `voidPaymentRequest`, `listWebhookDeliveries` and `rotateWebhookSecret`. They need a server with
   these routes.
 - `webhooks.parse` checks a webhook and returns a typed event, `webhooks.sign`
   makes a signature for your tests. New types `PaylixEvent`, `WebhookEventMap`

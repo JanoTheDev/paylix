@@ -24,24 +24,6 @@ function fail(status: number, body: unknown) {
   return { ok: false, status, statusText: "", json: async () => body };
 }
 
-/**
- * A `fetch` stand-in that never settles until its `AbortSignal` fires,
- * mirroring what a real hung connection does. Written defensively — it
- * must not throw synchronously, because the test runner itself touches
- * the patched global `fetch` after a test ends and an exception raised in
- * the executor would surface as an unhandled rejection.
- */
-function hangUntilAborted(..._args: unknown[]): Promise<never> {
-  const init = _args[1] as { signal?: AbortSignal } | undefined;
-  return new Promise((_resolve, reject) => {
-    const signal = init?.signal;
-    if (!signal) return; // not a call we made; leave it pending
-    const abort = () => reject(new DOMException("aborted", "AbortError"));
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort);
-  });
-}
-
 function call(index = 0) {
   const [url, init] = mockFetch.mock.calls[index];
   return {

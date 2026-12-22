@@ -46,7 +46,9 @@ export type {
   ReplayWebhookDeliveryResult,
   SendTestWebhookResult,
   WebhookDelivery,
+  ListWebhookDeliveriesParams,
   ListWebhookDeliveriesResult,
+  RotateWebhookSecretResult,
 } from "./webhook-management";
 export type {
   GiftSubscriptionParams,

@@ -1,4 +1,6 @@
-import { SDK_METHODS } from "@paylix/config/api-contract";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { API_ERROR_CODES, SDK_METHODS } from "@paylix/config/api-contract";
 import { describe, expect, it } from "vitest";
 import { GET } from "@/app/api/openapi.json/route";
 import { buildOpenApi } from "../openapi";
@@ -27,6 +29,17 @@ describe("OpenAPI file", () => {
     const { required, properties } = body.content["application/json"].schema;
     expect([...required].sort()).toEqual(["name", "prices", "type"]);
     expect(properties.name).toEqual({ type: "string", minLength: 1, maxLength: 100 });
+  });
+
+  it("knows every error code the routes send", () => {
+    const web = join(__dirname, "../..");
+    const sent = ["app/api", "lib"]
+      .flatMap((dir) => readdirSync(join(web, dir), { recursive: true, encoding: "utf8" }).map((f) => join(web, dir, f)))
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/apiError\(\s*"(\w+)"/g)])
+      .map((match) => match[1]);
+    expect(sent.length).toBeGreaterThan(50);
+    expect([...new Set(sent)].filter((code) => !(code in API_ERROR_CODES))).toEqual([]);
   });
 
   it("is served as JSON to any site", async () => {

@@ -277,6 +277,7 @@ export function buildQuery(
   params: (ListParams & {
     customerId?: string;
     status?: string;
+    event?: string;
     metadata?: Record<string, string>;
   }) = {},
 ): string {
@@ -286,6 +287,7 @@ export function buildQuery(
   };
   set("customerId", params.customerId);
   set("status", params.status);
+  set("event", params.event);
   set("limit", params.limit);
   set("starting_after", params.startingAfter);
   set("created_after", params.createdAfter);

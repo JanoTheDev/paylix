@@ -111,8 +111,12 @@ const SHAPES: Record<SdkMethod, Shapes> = {
   getWebhook: { result: webhooks.webhookSchema },
   listWebhooks: { result: webhooks.webhookSchema },
   updateWebhook: { body: webhooks.updateWebhookSchema, result: webhooks.webhookSchema },
+  rotateWebhookSecret: { result: webhooks.rotatedSecretSchema },
   deleteWebhook: { result: successSchema },
-  listWebhookDeliveries: { result: webhooks.webhookDeliverySchema },
+  listWebhookDeliveries: {
+    result: webhooks.webhookDeliverySchema,
+    filters: { status: webhooks.webhookDeliverySchema.shape.status, event: z.string() },
+  },
   sendTestWebhook: { body: webhooks.sendTestWebhookSchema, result: webhooks.sendTestResultSchema },
   replayWebhookDelivery: { result: webhooks.replayResultSchema },
 

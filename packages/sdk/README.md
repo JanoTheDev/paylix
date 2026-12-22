@@ -160,7 +160,7 @@ await paylix.createCheckout(params, { idempotencyKey: `order-${order.id}` })
 
 Within 24 hours the same key with the same request returns the first answer. The
 same key with another request is refused (`idempotency_key_reused`). An answer
-that held a secret (`createWebhook`) is not kept, so a repeat of it is refused too.
+that held a secret (`createWebhook`, `rotateWebhookSecret`) is not kept, so a repeat of it is refused too.
 
 ## Lists
 
@@ -314,6 +314,7 @@ show the details inline.
 |---|---|
 | `listWebhooks()` / `createWebhook(params)` / `getWebhook(id)` | Manage endpoints. |
 | `updateWebhook(id, params)` / `deleteWebhook(id)` | Modify endpoints. |
+| `rotateWebhookSecret(id)` | New secret; the old one keeps working for 24 hours. |
 | `sendTestWebhook(webhookId, event)` | Send a synthetic event. |
 | `replayWebhookDelivery(deliveryId)` | Re-send a past delivery. |
 | `listWebhookDeliveries(webhookId, params?)` | What was sent to an endpoint. |

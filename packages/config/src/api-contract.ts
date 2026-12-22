@@ -456,7 +456,18 @@ export const API_ERROR_CODES = {
     "The first request with this Idempotency-Key is still running. Try again shortly.",
   ),
 
+  idempotency_response_not_stored: api(
+    409,
+    "The request already succeeded. Its answer held a secret and was not kept.",
+  ),
+  chain_unavailable: api(503, "The network could not be reached. Try again."),
+
   // Checkout, products, links and coupons
+  type_mismatch: api(400, "The product is of the other type: one-time or subscription."),
+  token_not_accepted: api(409, "The contract on this network does not accept this token."),
+  link_exhausted: api(409, "The payment link was used as often as it allows."),
+  coupon_makes_free: api(409, "The coupon reduces the order to zero, which cannot be paid."),
+  coupon_exhausted: api(409, "The coupon was used as often as it allows."),
   product_inactive: api(400, "The product is archived."),
   no_active_prices: api(400, "The product has no active price."),
   price_not_available: api(400, "The product has no price for this network and token."),
@@ -505,6 +516,7 @@ export const API_ERROR_CODES = {
   unsupported_token: api(409, "The token is not known on this network."),
 
   // Webhooks, portal links and the test faucet
+  webhook_inactive: api(409, "The endpoint is switched off."),
   event_not_subscribed: api(409, "The endpoint is not subscribed to this event."),
   portal_not_configured: api(500, "The server has no secret to sign portal links with."),
   live_mode_not_supported: api(400, "Only possible with a test key."),
@@ -533,7 +545,17 @@ export const API_ERROR_CODES = {
   fee_ceiling_invalid: internal("checkout", 409, "Start the checkout again."),
   fee_above_signed_max: internal("checkout", 409, "The fee changed. Start the checkout again."),
   max_fee_bps_mismatch: internal("checkout", 409, "The fee changed. Start the checkout again."),
-  wallet_inactive: internal("checkout", 400, "The merchant cannot receive on this network."),
+  wallet_inactive: internal("checkout", 400, "The wallet has no history, so it cannot start a trial."),
+  trial_unavailable: internal("checkout", 409, "The free trial is not available to this buyer."),
+  trial_signature_too_short: internal("checkout", 400, "The signature ends before the trial can be charged."),
+  invalid_signature: internal("checkout", 400, "The signature does not fit the wallet or the amount."),
+  insufficient_balance: internal("checkout", 409, "The wallet does not hold enough of the token."),
+  approval_required: internal("checkout", 409, "Approve the token first."),
+  country_required: internal("checkout", 409, "Pick a country first."),
+  gasless_unavailable: internal("checkout", 503, "Payments are paused. Nothing was charged."),
+  contracts_outdated: internal("checkout", 503, "The server's contracts are too old for this payment."),
+  network_unreachable: internal("checkout", 503, "The network could not be reached. Nothing was charged."),
+  faucet_unavailable: internal("checkout", 503, "The test faucet is not set up."),
   relay_failed: internal("checkout", 502, "The payment could not be sent. Nothing was charged."),
 
   // The customer portal
@@ -679,6 +701,7 @@ export const SDK_METHODS = {
   getWebhook: { verb: "GET", path: "/api/webhooks/{id}", group: "webhooks", summary: "Read an endpoint." },
   listWebhooks: { verb: "GET", path: "/api/webhooks", group: "webhooks", summary: "List endpoints, newest first.", list: "array" },
   updateWebhook: { verb: "PATCH", path: "/api/webhooks/{id}", group: "webhooks", summary: "Change the fields you send." },
+  rotateWebhookSecret: { verb: "POST", path: "/api/webhooks/{id}/rotate-secret", group: "webhooks", summary: "Get a new secret. The old one signs along for 24 hours.", idempotent: true },
   deleteWebhook: { verb: "DELETE", path: "/api/webhooks/{id}", group: "webhooks", summary: "Delete an endpoint." },
   listWebhookDeliveries: { verb: "GET", path: "/api/webhooks/{id}/deliveries", group: "webhooks", summary: "List what was sent to an endpoint, newest first.", list: "deliveries" },
   sendTestWebhook: { verb: "POST", path: "/api/webhooks/{id}/send-test", group: "webhooks", summary: "Send an example event to an endpoint.", idempotent: true },
