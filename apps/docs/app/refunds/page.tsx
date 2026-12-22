@@ -1,105 +1,49 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, List, P, PageHeading, Sample, SectionHeading } from "@/components/docs";
 
 export const metadata: Metadata = { title: "Refunds" };
 
-export default function RefundsPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
         title="Refunds"
-        description="Return USDC to a buyer and record the refund on the payment. Paylix is non-custodial — the merchant's own wallet sends the funds, and Paylix verifies the transfer on-chain before logging it."
+        description="Paylix never holds your money, so you send the refund from your own wallet. Paylix checks it on chain and records it."
       />
-
-      <Callout variant="warning" title="Merchant covers the platform fee">
-        Paylix does <strong>not</strong> refund the 0.5% platform fee paid
-        on the original charge. A full $100 refund means the merchant
-        sends $100 from their wallet — they absorb the $0.50 fee they
-        already paid.
+      <SectionHeading>From the dashboard</SectionHeading>
+      <List
+        ordered
+        items={[
+          "Open **Payments**, find the payment and choose **Refund**.",
+          "Send the token back to the buyer's wallet, on the same network.",
+          "Paylix finds the transfer, checks it and records the refund.",
+        ]}
+      />
+      <SectionHeading>From your server</SectionHeading>
+      <Sample file="api/payments.ts#refundPayment" />
+      <P>`amount` is in cents, `txHash` is the transfer you made. Paylix accepts it when:</P>
+      <List
+        items={[
+          "the transaction succeeded on the network of the payment;",
+          "it moved the payment's token from the wallet that received the payment to the wallet that paid;",
+          "it moved at least the amount of the refund;",
+          "all refunds together stay within the payment (`over_refund`);",
+          "the transfer was not used for another refund (`duplicate`).",
+        ]}
+      />
+      <P>
+        `tx_not_found` means the network does not have it yet: try again in a few seconds. Part of a payment can be
+        refunded, more than once.
+      </P>
+      <Callout variant="warning" title="The platform fee is not returned">
+        A full refund of 100 USDC costs you 100 USDC, while you received 99.50 at a fee of 0.5%.
       </Callout>
-
-      <SectionHeading>How it works</SectionHeading>
-      <ol className="ml-5 list-decimal space-y-2 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          Merchant initiates a USDC transfer from the wallet that
-          originally received the payment (<code>toAddress</code> on the
-          payment row) to the original buyer (<code>fromAddress</code>).
-          Any wallet tool works — MetaMask, Safe, a script, etc.
-        </li>
-        <li>
-          Merchant opens{" "}
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            /dashboard/payments
-          </code>
-          , clicks the row&apos;s menu → <strong>Refund</strong>, fills
-          the amount, pastes the tx hash, and confirms.
-        </li>
-        <li>
-          Paylix fetches the receipt via RPC, decodes ERC20 Transfer
-          logs, and verifies the merchant → buyer transfer is present
-          for at least the refund amount in USDC.
-        </li>
-        <li>
-          On success, Paylix inserts a refund row, increments{" "}
-          <code>payments.refunded_cents</code>, and fires{" "}
-          <code>payment.refunded</code>.
-        </li>
-      </ol>
-
-      <SectionHeading>SDK</SectionHeading>
-      <CodeBlock language="ts">{`await paylix.refundPayment({
-  paymentId: "pay_abc",
-  amount: 1000,          // integer cents
-  txHash: "0x…",         // merchant → buyer USDC transfer
-  reason: "Customer requested refund",
-});`}</CodeBlock>
-
-      <SectionHeading>Validation</SectionHeading>
-      <ul className="ml-5 list-disc space-y-1.5 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          Tx receipt must have <code>status: "success"</code>.
-        </li>
-        <li>
-          At least one <code>Transfer</code> log on USDC, from{" "}
-          <code>payment.toAddress</code>, to <code>payment.fromAddress</code>,
-          for a value {">="} the refund amount in base units.
-        </li>
-        <li>
-          Cumulative refunds cannot exceed the original payment amount.
-        </li>
-        <li>
-          Tx hash is globally unique across the refund ledger — the same
-          transfer cannot be used for two refund rows.
-        </li>
-      </ul>
-
-      <SectionHeading>Webhook</SectionHeading>
-      <CodeBlock language="json">{`{
-  "event": "payment.refunded",
-  "timestamp": "2026-04-22T14:00:00.000Z",
-  "data": {
-    "paymentId": "pay_abc",
-    "refundId": "rfd_xyz",
-    "amount": 1000,
-    "reason": "Customer requested refund",
-    "txHash": "0x…",
-    "metadata": { "orderId": "42" }
-  }
-}`}</CodeBlock>
-
-      <SubsectionHeading>Partial refunds</SubsectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Submit a smaller <code>amount</code> to refund part of the
-        payment. Subsequent refunds on the same payment can reclaim the
-        remainder up to the original charge. Each partial refund records
-        its own row.
-      </p>
+      <SectionHeading>When a customer asks</SectionHeading>
+      <P>
+        Customers can ask for a refund in the [portal](/customer-portal). You get `refund.requested` and find it under
+        **Refund Requests**, where an owner or admin approves it with the transfer or declines it with a reason. The
+        customer can have one open request per payment.
+      </P>
     </>
   );
 }

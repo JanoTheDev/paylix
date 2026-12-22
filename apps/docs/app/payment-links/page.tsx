@@ -1,88 +1,32 @@
 import type { Metadata } from "next";
-import {
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, List, P, PageHeading, Sample, SectionHeading } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Payment Links" };
+export const metadata: Metadata = { title: "Payment links" };
 
-export default function PaymentLinksPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Payment Links"
-        description="Permanent URLs you can share anywhere. Every visit spawns a fresh checkout session — no per-buyer API call required."
+        title="Payment links"
+        description="One address that many people can pay. Put it in a bio, a mail or a QR code; every visitor gets a checkout of their own."
       />
-
-      <SectionHeading>When to use them</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Use payment links for socials, link-in-bio, QR codes on flyers, or any
-        place you'd otherwise hardcode a single checkout URL. Each visitor
-        gets their own checkout session so nothing collides.
-      </p>
-
-      <SectionHeading>Create from the dashboard</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Open <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">/dashboard/payment-links</code>,
-        click <strong>New Link</strong>, and pick a product. Optionally cap
-        redemptions. The generated URL is{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          /pay/:linkId
-        </code>.
-      </p>
-
-      <SectionHeading>Create via the SDK</SectionHeading>
-      <CodeBlock language="ts">{`import { Paylix } from "@paylix/sdk";
-
-const paylix = new Paylix({
-  apiKey: "sk_test_...",
-  network: "base-sepolia",
-  backendUrl: "https://pay.example.com",
-});
-
-const { link, url } = await paylix.createPaymentLink({
-  productId: "prod_abc",
-  name: "Twitter bio",
-  maxRedemptions: 100,
-});
-
-console.log(url);
-// https://pay.example.com/pay/<linkId>`}</CodeBlock>
-
-      <SubsectionHeading>Available methods</SubsectionHeading>
-      <ul className="ml-5 list-disc space-y-2 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">paylix.createPaymentLink(params)</code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">paylix.listPaymentLinks()</code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">paylix.archivePaymentLink(id)</code>
-        </li>
-      </ul>
-
-      <SectionHeading>Runtime behavior</SectionHeading>
-      <ul className="ml-5 list-disc space-y-2 text-sm leading-relaxed text-foreground-muted">
-        <li>
-          Inactive product or archived link → renders "Link expired".
-        </li>
-        <li>
-          Max redemptions is enforced with a single atomic UPDATE, so two
-          concurrent visitors can never push the count past the cap.
-        </li>
-        <li>
-          IP rate-limited at 60 requests / minute / IP.
-        </li>
-        <li>
-          Pre-locked currency: if you set <code>networkKey</code> +{" "}
-          <code>tokenSymbol</code> on the link, spawned sessions start in{" "}
-          <code>active</code> status. Otherwise they start in{" "}
-          <code>awaiting_currency</code> and the buyer picks on the checkout.
-        </li>
-      </ul>
+      <P>
+        Open **Payment Links** in the dashboard, choose a product and share the address. With the API:
+      </P>
+      <Sample file="api/payment-links.ts#createPaymentLink" />
+      <SectionHeading>Limits and currency</SectionHeading>
+      <List
+        items={[
+          "`maxRedemptions` counts payments, not visits. A used-up link says so to the next visitor.",
+          "With `networkKey` and `tokenSymbol` the link has one fixed price. Without them the buyer picks.",
+          "A link needs an active product with a price on this server's network. Otherwise creating it fails.",
+          "Switch a link off with [archivePaymentLink](/sdk-reference/payment-links#archivePaymentLink), and on again with `isActive`.",
+        ]}
+      />
+      <Callout title="Links, checkout links and payment requests">
+        **Checkout Links** in the dashboard make a single checkout for one buyer. To bill one person for something
+        that is not a product, send a [payment request](/payment-requests).
+      </Callout>
     </>
   );
 }

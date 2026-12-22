@@ -1,162 +1,53 @@
 import type { Metadata } from "next";
-import {
-  Callout,
-  CodeBlock,
-  PageHeading,
-  SectionHeading,
-  SubsectionHeading,
-} from "@/components/docs";
+import { Callout, CodeBlock, List, P, PageHeading, Sample, SectionHeading, Table } from "@/components/docs";
 
-export const metadata: Metadata = { title: "Products API" };
+export const metadata: Metadata = { title: "Products and prices" };
 
-export default function ProductsPage() {
+export default function Page() {
   return (
     <>
       <PageHeading
-        title="Products API"
-        description="Products define what you sell. Each product has a type, price, and optional billing interval. Create and manage them via the SDK or the dashboard."
+        title="Products and prices"
+        description="A product says what you sell and what it costs in each token. Create them in the dashboard or with the API."
       />
-
-      <SectionHeading>Product types</SectionHeading>
-      <ul className="mt-4 space-y-1.5 pl-5 text-sm leading-relaxed text-foreground-muted [&>li]:list-disc">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            one_time
-          </code>{" "}
-          — a single payment with no recurrence
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            subscription
-          </code>{" "}
-          — recurring charges on a billing interval
-        </li>
-      </ul>
-
-      <SectionHeading>Billing intervals</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Subscription products support the following intervals:
-      </p>
-      <ul className="mt-4 space-y-1.5 pl-5 text-sm leading-relaxed text-foreground-muted [&>li]:list-disc">
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            minutely
-          </code>{" "}
-          — for testing only
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            weekly
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            biweekly
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            monthly
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            quarterly
-          </code>
-        </li>
-        <li>
-          <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-            yearly
-          </code>
-        </li>
-      </ul>
-
+      <Sample file="api/products.ts#createProduct" />
       <SectionHeading>Prices</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Products support multi-currency pricing via a{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          prices
-        </code>{" "}
-        array. Each entry specifies a network, token, and amount in native
-        token units.
-      </p>
-      <CodeBlock language="ts">{`prices: [
-  { networkKey: "base", tokenSymbol: "USDC", amount: "10.00" },
-  { networkKey: "base-sepolia", tokenSymbol: "USDC", amount: "10.00" },
-]`}</CodeBlock>
-
-      <Callout variant="info" title="Product prices are decimal strings">
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          prices[].amount
-        </code>{" "}
-        is a decimal string in the token&apos;s own units, not cents. For USDC,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          &quot;10.00&quot;
-        </code>{" "}
-        means 10 USDC. Integer cents apply to other surfaces — payment amounts,
-        refunds, and coupon discounts — but not to product prices.
+      <P>One product can have a price per network and token. The buyer picks, unless the checkout is fixed to one.</P>
+      <Callout variant="warning" title="A price is a whole number in the token's smallest unit">
+        `"10000000"` is 10 USDC, because USDC has 6 decimals. `"10.00"` is refused, and `"10"` would be 0.00001 USDC.
+        Decimals differ per token: see [amounts and decimals](/supported-chains#amounts-and-decimals).
       </Callout>
-
-      <SectionHeading>Trial support</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Set{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          trialDays
-        </code>{" "}
-        or{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          trialMinutes
-        </code>{" "}
-        (testing) on subscription products to enable free trials. Email
-        collection is automatically required for trial-enabled products.
-      </p>
-
-      <SectionHeading>Checkout fields</SectionHeading>
-      <p className="text-sm leading-relaxed text-foreground-muted">
-        Configure which fields to collect from the buyer at checkout:{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          firstName
-        </code>
-        ,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          lastName
-        </code>
-        ,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          email
-        </code>
-        ,{" "}
-        <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-primary">
-          phone
-        </code>
-        .
-      </p>
-
-      <SectionHeading>SDK methods</SectionHeading>
-
-      <SubsectionHeading>Create a product</SubsectionHeading>
-      <CodeBlock language="ts">{`const product = await paylix.createProduct({
-  name: "Pro Plan",
-  type: "subscription",
-  billingInterval: "monthly",
-  prices: [
-    { networkKey: "base", tokenSymbol: "USDC", amount: "20.00" },
-  ],
-  trialDays: 14,
-  checkoutFields: { email: true, firstName: true, lastName: true },
-});`}</CodeBlock>
-
-      <SubsectionHeading>Update a product</SubsectionHeading>
-      <CodeBlock language="ts">{`const updated = await paylix.updateProduct("prod_abc123", {
-  name: "Pro Plan v2",
-  trialDays: 7,
-});`}</CodeBlock>
-
-      <SubsectionHeading>List products</SubsectionHeading>
-      <CodeBlock language="ts">{`const products = await paylix.listProducts();
-
-// There is no getProduct — find the one you need from the list.
-const product = products.find((p) => p.id === "prod_abc123");`}</CodeBlock>
+      <CodeBlock language="ts">{`prices: [
+  { networkKey: "base", tokenSymbol: "USDC", amount: "10000000" }, // 10 USDC, 6 decimals
+  { networkKey: "base", tokenSymbol: "DAI", amount: "10000000000000000000" }, // 10 DAI, 18 decimals
+]`}</CodeBlock>
+      <P>
+        Payments, refunds, invoices and coupons are in cents instead: `1000` is 10.00. A changed price counts for new
+        checkouts. Running subscriptions keep the amount the customer signed.
+      </P>
+      <SectionHeading>Billing intervals</SectionHeading>
+      <P>A product of type `subscription` needs a `billingInterval`. Periods have a fixed length:</P>
+      <Table
+        head={["Interval", "Length"]}
+        rows={[
+          ["`weekly`", "7 days"],
+          ["`biweekly`", "14 days"],
+          ["`monthly`", "30 days, not a calendar month"],
+          ["`quarterly`", "90 days"],
+          ["`yearly`", "365 days"],
+          ["`minutely`", "1 minute, for tests"],
+        ]}
+      />
+      <SectionHeading>Options</SectionHeading>
+      <List
+        items={[
+          "**Quantity.** Set `allowQuantity`, with `minQuantity` and `maxQuantity` if you like, and pass `quantity` to the checkout. Otherwise more than one is refused with `quantity_not_allowed`.",
+          "**Buyer details.** `checkoutFields` asks for `firstName`, `lastName`, `email` or `phone`.",
+          "**Trial.** `trialDays`, or `trialMinutes` for tests: see [free trials](/free-trials).",
+          "**Tax.** `taxRateBps` and `taxLabel`: see [tax](/tax).",
+        ]}
+      />
+      <P>Archive a product in the dashboard to stop selling it. Its subscriptions go on.</P>
     </>
   );
 }
