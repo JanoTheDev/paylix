@@ -33,7 +33,7 @@ import { isUuid } from "../../../_shared/pagination";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { checkPaymentOnChain, checkTrialOnChain, paymentCall, permitCall } from "./chain";
 import { settleEarlierPayments } from "./dedup";
-import { RelayError, unavailable, unreachable } from "./errors";
+import { chargeRunning, RelayError, unavailable, unreachable } from "./errors";
 import { acquireRelayLock, releaseRelayLock } from "./lock";
 import { replaceRelay, storeRelay } from "./store";
 import { termsOf, verifyIntent, type ProductTerms, type Terms } from "./terms";
@@ -177,15 +177,11 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
   if (change) await limitChanges(change.old.customerId);
   const held = change && (await holdOldCharge(change, input.deadline));
   if (change && !held) {
-    throw new RelayError(
-      "invalid_state",
-      "The overdue payment is being taken right now. Try again in a few minutes.",
-      409,
-    );
+    throw chargeRunning();
   }
   try {
     const paid = change ? withoutKeptCoupon(session, change) : session;
-    return { txHash: await send(paid, lock, input.buyer, terms, { data, gas }, deployment) };
+    return { txHash: await send(paid, lock, input, terms, { data, gas }, deployment) };
   } catch (err) {
     if (change && held) await releaseOldCharge(change, held);
     throw err;
@@ -218,7 +214,7 @@ async function approveNow(
 async function send(
   session: CheckoutSession,
   lock: Date,
-  buyer: Hex,
+  { buyer, deadline }: ValidatedRelayInput,
   terms: Terms,
   call: { data: Hex; gas: bigint },
   deployment: WebDeployment,
@@ -232,7 +228,7 @@ async function send(
         const previous = stored;
         await db.transaction(async (tx) => {
           if (previous) return replaceRelay(tx, session.id, previous.hash, signed);
-          await storeRelay(tx, session, lock, buyer, signed);
+          await storeRelay(tx, session, lock, buyer, signed, deadline);
           // Last, so that a refused checkout uses up nothing.
           await requireGasAllowance(session);
         });

@@ -1,6 +1,8 @@
 import { type NetworkKey, getToken } from "@paylix/config/networks";
+import { isPublicCheckout } from "@paylix/db/public-checkout";
 import {
   type CheckoutSession,
+  checkoutSessions,
   type Customer,
   customers,
   productPrices,
@@ -8,7 +10,7 @@ import {
   type Subscription,
   subscriptions,
 } from "@paylix/db/schema";
-import { and, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 import { cancelOnChain } from "./cancel-on-chain";
 import {
   type CheckoutFailure,
@@ -161,14 +163,30 @@ async function findCurrency(
   return onNetwork.find(canWait) ?? onNetwork[0];
 }
 
+/**
+ * Anybody could start such a subscription in the customer's name, so it counts
+ * for the wallet that signed it only.
+ */
+export const startedByAnybody = sql`exists (
+  select 1 from ${checkoutSessions}
+  where ${checkoutSessions.subscriptionId} = ${subscriptions.id}
+    and ${checkoutSessions.customerId} is not null
+    and (${checkoutSessions.paymentLinkId} is not null or ${checkoutSessions.restartedFrom} is not null)
+)`;
+
 /** The plans of this customer's other subscriptions: moving to one would charge it twice. */
 async function otherPlansHeld(old: Subscription): Promise<Set<string>> {
   const rows = await db
     .select({ productId: subscriptions.productId })
     .from(subscriptions)
+    .innerJoin(customers, eq(subscriptions.customerId, customers.id))
     .where(
       and(
         eq(subscriptions.customerId, old.customerId),
+        or(
+          not(startedByAnybody),
+          sql`lower(${subscriptions.subscriberAddress}) in (lower(${old.subscriberAddress}), lower(${customers.walletAddress}))`,
+        ),
         ne(subscriptions.id, old.id),
         inArray(subscriptions.status, [
           "trialing",
@@ -305,6 +323,61 @@ export async function holdOldCharge(
     )
     .returning({ id: subscriptions.id });
   return held.length > 0 ? until : null;
+}
+
+/**
+ * The same for a buyer who buys the plan again instead of changing it: holds
+ * what the indexer ends once the payment is recorded (`unpaidOf` in
+ * packages/indexer/src/handlers.ts). False when a charge has been sent already.
+ *
+ * A keeper that took the row but has sent nothing loses it here: it sends only
+ * while its own lease stands.
+ *
+ * shortcut: a payment that fails leaves the hold until its signature ends, at
+ * most an hour. Store the held row on the checkout if that is ever too long.
+ */
+export async function holdUnpaid(
+  tx: Tx,
+  session: CheckoutSession,
+  wallet: string,
+  signedUntil: bigint,
+): Promise<boolean> {
+  const isPublic = isPublicCheckout(session);
+  const sameWallet = sql`lower(${subscriptions.subscriberAddress}) = lower(${wallet})`;
+  const theirs = tx
+    .select({ id: customers.id })
+    .from(customers)
+    .where(
+      and(
+        eq(customers.organizationId, session.organizationId),
+        eq(customers.livemode, session.livemode),
+        eq(customers.customerId, session.customerId ?? `anon_${wallet}`),
+        isPublic ? sql`lower(${customers.walletAddress}) = lower(${wallet})` : undefined,
+      ),
+    );
+  const unpaid = and(
+    eq(subscriptions.organizationId, session.organizationId),
+    eq(subscriptions.livemode, session.livemode),
+    eq(subscriptions.productId, session.productId),
+    inArray(subscriptions.status, ["past_due", "trial_conversion_failed"]),
+    isNull(subscriptions.cancelRequestedAt),
+    or(inArray(subscriptions.customerId, theirs), isPublic ? sameWallet : undefined),
+  );
+  const nothingSent = and(
+    isNull(subscriptions.lastChargeTxHash),
+    or(isNotNull(subscriptions.onChainId), isNull(subscriptions.trialConversionSubmittedAt)),
+  )!;
+  // First the hold, then the look: what was sent before it is seen after it.
+  await tx
+    .update(subscriptions)
+    .set({ chargeLeaseUntil: new Date(Number(signedUntil) * 1000 + SIGNATURE_MARGIN_MS) })
+    .where(and(unpaid, nothingSent));
+  const sent = await tx
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(and(unpaid, not(nothingSent)))
+    .limit(1);
+  return sent.length === 0;
 }
 
 /** When the new payment was not sent after all. */

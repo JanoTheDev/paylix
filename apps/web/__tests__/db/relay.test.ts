@@ -1114,6 +1114,113 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     expect(await buy(null)).toBe("duplicate_subscription");
   });
 
+  describe("a new purchase next to an unpaid subscription", () => {
+    const unpaid = async (values: Parameters<typeof makeOld>[3] = {}) => {
+      const buyer = newBuyer();
+      const customer = await makeCustomer(team, { walletAddress: buyer.address });
+      const { id: productId } = await makeProduct(team, PLAN);
+      const onChainId = String(randomInt(1e12));
+      const old = await makeOld(productId, customer.id, buyer, { status: "past_due", onChainId, ...values });
+      return { buyer, customer, productId, old };
+    };
+    const leaseOf = async ({ id }: { id: string }) =>
+      (await db.select().from(subscriptions).where(eq(subscriptions.id, id)))[0].chargeLeaseUntil;
+    const soon = () => new Date(Date.now() + 5 * 60_000);
+
+    it("keeps the retry of the old one away until the payment is through", async () => {
+      for (const values of [
+        // A keeper that has not sent yet checks its own lease before it does.
+        { chargeLeaseUntil: soon() },
+        { status: "trial_conversion_failed" as const, onChainId: null },
+      ]) {
+        const { buyer, customer, productId, old } = await unpaid(values);
+        const other = await makeCustomer(team, { walletAddress: null });
+        const theirs = await makeOld(productId, other.id, buyer, { status: "past_due" });
+        const session = await makePlan({ productId, customerId: customer.customerId });
+        const body = await sign(session, buyer);
+        expect((await relay(session, body)).status).toBe(200);
+        expect((await leaseOf(old))!.getTime()).toBeGreaterThan(Number(body.deadline) * 1000);
+        // The same wallet pays for another customer of the merchant.
+        expect(await leaseOf(theirs)).toBeNull();
+      }
+    });
+
+    it("knows the wallet where anybody could have named the customer", async () => {
+      const { buyer, productId, old } = await unpaid();
+      const ended = await makePlan({ productId, status: "expired" });
+      const session = await makePlan({ productId, customerId: `x_${randomUUID()}`, restartedFrom: ended.id });
+      expect((await pay(session, buyer)).status).toBe(200);
+      expect(await leaseOf(old)).not.toBeNull();
+    });
+
+    it("waits while a charge for the old one is under way", async () => {
+      const lease = soon();
+      const { buyer, customer, productId, old } = await unpaid({
+        lastChargeTxHash: `0x${"ab".repeat(32)}`,
+        chargeLeaseUntil: lease,
+      });
+      const session = await makePlan({ productId, customerId: customer.customerId });
+      expect((await pay(session, buyer)).code).toBe("invalid_state");
+      expect(node.attempts).toBe(0);
+      expect(await leaseOf(old)).toEqual(lease);
+    });
+
+    it("can be tried again after it failed", async () => {
+      const { buyer, customer, productId } = await unpaid();
+      const buy = async () => pay(await makePlan({ productId, customerId: customer.customerId }), buyer);
+      const first = await buy();
+      node.mine(first.txHash!, false);
+      expect((await buy()).status).toBe(200);
+    });
+
+    it("lets a failed change be followed by another one", async () => {
+      const { buyer, customer, old } = await unpaid();
+      const change = async () => {
+        const { id: productId } = await makeProduct(team, PLAN);
+        const replaces = { customerId: customer.customerId, replacesSubscriptionId: old.id };
+        return pay(await makePlan({ productId, ...replaces }), buyer);
+      };
+      const first = await change();
+      expect((await change()).code).toBe("invalid_state");
+      node.mine(first.txHash!, false);
+      expect((await change()).status).toBe(200);
+    });
+
+    it("takes over only from one that has not ended meanwhile", async () => {
+      const { requireNoSubscription } = await import("@/app/api/checkout/[id]/relay/store");
+      const { buyer, customer, productId, old } = await unpaid();
+      await makeOld(productId, customer.id, buyer);
+      const session = await makePlan({
+        productId,
+        customerId: customer.customerId,
+        replacesSubscriptionId: old.id,
+      });
+      const check = () => db.transaction((tx) => requireNoSubscription(tx, session, buyer.address));
+      await expect(check()).resolves.toBeUndefined();
+      await db.update(subscriptions).set({ cancelRequestedAt: new Date() }).where(eq(subscriptions.id, old.id));
+      await expect(check()).rejects.toMatchObject({ code: "duplicate_subscription" });
+    });
+  });
+
+  it("offers a plan that only a stranger started in the customer's name", async () => {
+    const { createChangeCheckout } = await import("@/lib/subscription-change");
+    const buyer = newBuyer();
+    const customer = await makeCustomer(team, { walletAddress: buyer.address });
+    const { customerId } = customer;
+    const [{ id: x }, { id: y }] = [await makeProduct(team, PLAN), await makeProduct(team, TRIAL)];
+    const old = await makeOld(x, customer.id, buyer, { nextChargeDate: trialEnd(20) });
+    const ended = await makePlan({ productId: y, customerId, status: "expired" });
+    const start = async (wallet: Buyer) => {
+      const session = await makePlan({ productId: y, customerId, restartedFrom: ended.id });
+      expect((await relay(session, await signTrial(session, wallet))).trial).toBe(true);
+      const answer = await createChangeCheckout(old, { productId: y });
+      return answer.ok ? "ok" : answer.message;
+    };
+    // The plan has no price here, so a change that is allowed stops at that.
+    expect(await start(newBuyer())).not.toMatch(/already has/);
+    expect(await start(buyer)).toMatch(/already has/);
+  });
+
   it("lets a past_due customer buy again, but not an active one", async () => {
     const { id: productId } = await makeProduct(team, PLAN);
     const buyer = newBuyer();

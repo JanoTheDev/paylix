@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   checkoutSessions,
   couponRedemptions,
@@ -15,9 +15,10 @@ import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { orgScope } from "@/lib/org-scope";
 import { paidThroughLink } from "@/lib/payment-links";
 import type { SignedTransaction } from "@/lib/relayer";
+import { holdUnpaid } from "@/lib/subscription-change";
 import { OPEN_STATUSES, type Tx } from "../edit-session";
 import { checkExistingSubscription } from "./dedup";
-import { RelayError } from "./errors";
+import { chargeRunning, RelayError } from "./errors";
 import { STALE_LOCK_MS } from "./lock";
 
 /** Makes everybody who names the same thing wait for the end of `tx`. */
@@ -67,8 +68,16 @@ export async function storeRelay(
   lock: Date,
   buyer: string,
   signed: SignedTransaction,
+  signedUntil: bigint,
 ): Promise<void> {
-  if (session.type === "subscription") await requireNoSubscription(tx, session, buyer);
+  if (session.type === "subscription") {
+    await holdPlan(tx, session);
+    // Before the check: what is held cannot become active any more.
+    if (!session.replacesSubscriptionId && !(await holdUnpaid(tx, session, buyer, signedUntil))) {
+      throw chargeRunning();
+    }
+    await requireNoSubscription(tx, session, buyer);
+  }
   await takeLinkUse(tx, session);
   await takeCoupon(tx, session, buyer);
   await moveSession(tx, session.id, lock, {
@@ -129,7 +138,15 @@ async function replacesSamePlan(
   const [old] = await tx
     .select({ productId: subscriptions.productId })
     .from(subscriptions)
-    .where(eq(subscriptions.id, replacesSubscriptionId));
+    .where(
+      and(
+        eq(subscriptions.id, replacesSubscriptionId),
+        // Another purchase may have ended it since the change was planned.
+        isNull(subscriptions.cancelRequestedAt),
+        notInArray(subscriptions.status, ["cancelled", "expired"]),
+      ),
+    )
+    .for("update");
   return old?.productId === productId;
 }
 

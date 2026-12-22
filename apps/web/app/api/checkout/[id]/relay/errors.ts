@@ -30,6 +30,13 @@ export const unavailable = () =>
     503,
   );
 
+export const chargeRunning = () =>
+  new RelayError(
+    "invalid_state",
+    "The overdue payment is being taken right now. Try again in a few minutes.",
+    409,
+  );
+
 export const badSignature = () =>
   new RelayError(
     "invalid_signature",

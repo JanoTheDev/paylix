@@ -7,6 +7,7 @@ import { SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
 import { normalizeEmail } from "@/lib/email-normalize";
 import { orgScope } from "@/lib/org-scope";
 import { settleRelay } from "@/lib/relayer";
+import { startedByAnybody } from "@/lib/subscription-change";
 
 interface PlanBuyer {
   organizationId: string;
@@ -66,8 +67,27 @@ async function findBeingPaid(reader: Reader, buyer: PlanBuyer): Promise<string[]
  * failed is freed, so it no longer stands in the way of the next. Asks the
  * network, so never call it inside a transaction.
  */
-export async function settleEarlierPayments(buyer: PlanBuyer): Promise<void> {
-  await Promise.all((await findBeingPaid(db, buyer)).map((id) => settleRelay(id)));
+export async function settleEarlierPayments(
+  buyer: PlanBuyer & { replacesSubscriptionId?: string | null },
+): Promise<void> {
+  const [samePlan, sameChange] = await Promise.all([
+    findBeingPaid(db, buyer),
+    // A change that failed still holds the subscription it was to replace.
+    buyer.replacesSubscriptionId
+      ? db
+          .select({ id: checkoutSessions.id })
+          .from(checkoutSessions)
+          .where(
+            and(
+              orgScope(checkoutSessions, buyer),
+              eq(checkoutSessions.replacesSubscriptionId, buyer.replacesSubscriptionId),
+              eq(checkoutSessions.status, "relaying"),
+            ),
+          )
+      : [],
+  ]);
+  const ids = new Set([...samePlan, ...sameChange.map(({ id }) => id)]);
+  await Promise.all([...ids].map((id) => settleRelay(id)));
 }
 
 /** Whether this buyer has the plan, or a payment for it on its way. */
@@ -164,15 +184,6 @@ export async function checkExistingSubscription(
           isNull(subscriptions.cancelRequestedAt),
           replaces ? ne(subscriptions.id, replaces) : undefined,
         );
-
-  // Anybody could start such a one in the customer's name, so it counts for
-  // the wallet that signed it only.
-  const startedByAnybody = sql`exists (
-    select 1 from ${checkoutSessions}
-    where ${checkoutSessions.subscriptionId} = ${subscriptions.id}
-      and ${checkoutSessions.customerId} is not null
-      and (${checkoutSessions.paymentLinkId} is not null or ${checkoutSessions.restartedFrom} is not null)
-  )`;
 
   const existing = await reader
     .select({ id: subscriptions.id })
