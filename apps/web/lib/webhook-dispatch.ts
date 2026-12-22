@@ -1,22 +1,6 @@
 import { webhookDeliveries } from "@paylix/db/schema";
-import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-
-/**
- * The web app only writes deliveries; the indexer sends them.
- *
- * For callers that are not inside a transaction. Prefer `enqueueWebhook` in the
- * transaction that makes the change.
- */
-export async function dispatchWebhooks(
-  organizationId: string,
-  event: string,
-  data: Record<string, unknown>,
-  livemode: boolean,
-): Promise<void> {
-  await enqueueWebhook(db, { organizationId, event, data, livemode });
-}
 
 // One attempt takes at most 10 s, and the sender looks every second.
 const WAIT_MS = 12_000;

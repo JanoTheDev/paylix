@@ -15,6 +15,9 @@ import { clientIp } from "../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../_shared/http";
 import { listResponse, pageOf, readPage } from "../_shared/pagination";
 
+/** Every event is written once per endpoint. */
+const MAX_ENDPOINTS = 20;
+
 export const GET = apiRoute({ allowKey: true }, async (request, ctx) => {
   const scope = orgScope(webhooks, ctx);
   const page = await readPage(request, webhooks, scope);
@@ -57,6 +60,14 @@ export const POST = apiRoute({ allowKey: true, roles: PRIVILEGED_ROLES }, async 
     const urlError = await validateWebhookUrl(url);
     if (urlError) {
       return apiError("invalid_url", urlError);
+    }
+
+    if ((await db.$count(webhooks, orgScope(webhooks, ctx))) >= MAX_ENDPOINTS) {
+      return apiError(
+        "invalid_state",
+        `A team can have ${MAX_ENDPOINTS} endpoints per mode. Delete one first.`,
+        409,
+      );
     }
 
     const secret = `whsec_${randomBytes(32).toString("hex")}`;

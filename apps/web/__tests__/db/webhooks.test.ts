@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { webhookDeliveries, webhooks } from "@paylix/db/schema";
+import { enqueueWebhook } from "@paylix/db/webhook-outbox";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { call, db, makeMember, makeTeam, signIn, type Team, TEST_DB } from "./setup";
@@ -17,7 +18,12 @@ const sendTest = await import("@/app/api/webhooks/[id]/send-test/route");
 const deliveriesOf = await import("@/app/api/webhooks/[id]/deliveries/route");
 const deliveries = await import("@/app/api/webhooks/deliveries/route");
 const replay = await import("@/app/api/webhooks/deliveries/[id]/replay/route");
-const { dispatchWebhooks } = await import("@/lib/webhook-dispatch");
+const dispatchWebhooks = (
+  organizationId: string,
+  event: string,
+  data: Record<string, unknown>,
+  livemode: boolean,
+) => enqueueWebhook(db, { organizationId, livemode, event, data });
 
 const URL_ = "https://shop.example/hook";
 
@@ -79,6 +85,22 @@ describe.skipIf(!TEST_DB)("webhook routes", () => {
       params: { id: hook.id },
     });
     expect(patch.status).toBe(400);
+  });
+
+  it("stops at 20 endpoints per team and mode", async () => {
+    const busy = await makeTeam(true);
+    await db.insert(webhooks).values(
+      Array.from({ length: 20 }, (_, i) => ({
+        organizationId: busy.id,
+        url: `${URL_}/${i}`,
+        secret: "s",
+        events: ["payment.confirmed"],
+        livemode: i > 0,
+      })),
+    );
+    await create(busy);
+    const body = { url: URL_, events: ["payment.confirmed"] };
+    expect((await call(root.POST, { key: busy.key, body })).status).toBe(409);
   });
 
   it("keeps other teams, the other mode, bad ids and plain members out", async () => {
