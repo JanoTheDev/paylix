@@ -132,6 +132,11 @@ export function responseSchema(method: SdkMethod): z.ZodType {
   return z.object({ [list]: z.array(result), has_more: z.boolean() });
 }
 
+/** What a method accepts as body, if anything. */
+export function bodySchema(method: SdkMethod): z.ZodType | undefined {
+  return SHAPES[method].body;
+}
+
 function jsonSchema(schema: z.ZodType, io: "input" | "output") {
   const { $schema: _, ...rest } = z.toJSONSchema(schema, { io });
   return rest;
