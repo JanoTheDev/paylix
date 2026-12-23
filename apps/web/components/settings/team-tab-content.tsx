@@ -12,7 +12,7 @@ import {
 } from "@/app/(dashboard)/settings/team/pending-invites-table";
 import { ErrorState, FormSection, LoadingState } from "@/components/paykit";
 import { DangerZone } from "@/components/settings/danger-zone";
-import { ConfirmAddressNotice } from "@/components/settings/security-section";
+import { ConfirmAddressNotice } from "@/components/settings/confirm-address-notice";
 import { errorMessage } from "@/lib/error-message";
 
 interface Team {

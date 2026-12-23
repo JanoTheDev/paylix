@@ -3,9 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { OnboardingStepper } from "@/components/onboarding-stepper";
-import { CopyableField } from "@/components/paykit";
+import { CopyableField } from "@/components/paykit/copyable-field";
 import { useRefresh } from "@/components/refresh";
-import { ConfirmAddressNotice } from "@/components/settings/security-section";
+import { ConfirmAddressNotice } from "@/components/settings/confirm-address-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";

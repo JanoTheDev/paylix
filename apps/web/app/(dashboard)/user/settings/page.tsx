@@ -3,13 +3,10 @@ import { user as users } from "@paylix/db/schema";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { FormRow, FormSection, PageHeader, PageShell } from "@/components/paykit";
+import { ConfirmAddressNotice } from "@/components/settings/confirm-address-notice";
 import { DeleteAccount } from "@/components/settings/delete-account";
 import { NameForm, SignOutButton } from "@/components/settings/profile-form";
-import {
-  ConfirmAddressNotice,
-  PasswordSection,
-  TwoStepSection,
-} from "@/components/settings/security-section";
+import { PasswordSection, TwoStepSection } from "@/components/settings/security-section";
 import { mailIsSetUp } from "@/lib/account-mail";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
