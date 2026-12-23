@@ -83,8 +83,8 @@ describe("the checkout page", () => {
     const buyer = await createBuyer(lab, { USDC: "3" });
     const checkout = await shop.checkout(await shop.product(), { token: "USDC" });
     const page = await (await browser.profile(buyer)).checkout(checkout);
-    const button = payButton(page);
-    if (await button.isEnabled({ timeout: 10_000 }).catch(() => false)) await button.click();
+    // The button can still be enabled until the balance has arrived.
+    await payButton(page).click({ timeout: 5000 }).catch(() => {});
     await page.getByText(/insufficient|not enough|balance/i).first().waitFor({ timeout: 15_000 });
     expect((await shop.session(checkout)).relay_tx_hash).toBeNull();
     expect(await buyer.balance()).toBe(3_000_000n);
