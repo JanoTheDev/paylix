@@ -73,6 +73,7 @@ export async function openBrowser(lab: Lab) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
       const wallet: Wallet = { onRequest: null, connected: true, chainId: `0x${lab.live.chainId.toString(16)}`, asked: [] };
       const errors: string[] = [];
+      const lost: string[] = [];
       const chainRpc = (body: string) =>
         fetch(lab.live.rpc.url, { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => r.text());
 
@@ -152,6 +153,9 @@ export async function openBrowser(lab: Lab) {
 
       const watch = (page: Page) => {
         page.on("pageerror", (e) => errors.push(e.message));
+        page.on("requestfailed", (r) => {
+          if (r.url().startsWith(APP_URL)) lost.push(`${r.failure()?.errorText} ${r.url().split("?")[0]}`);
+        });
         page.on("console", (m) => {
           // Refused outside addresses are the lab's doing.
           if (m.type() === "error" && !/Failed to load resource|ERR_FAILED|net::/.test(m.text())) errors.push(m.text());
@@ -163,7 +167,7 @@ export async function openBrowser(lab: Lab) {
           const file = path.join(LAB_DIR, "logs", `${task.name.replace(/\W+/g, "-").slice(0, 60)}-${i}`);
           await page.screenshot({ path: `${file}.png` }).catch(() => {});
           const text = await page.locator("body").innerText({ timeout: 2000 }).catch(() => "");
-          fs.writeFileSync(`${file}.txt`, [page.url().split("?")[0], text, ...errors].join("\n"));
+          fs.writeFileSync(`${file}.txt`, [page.url().split("?")[0], text, ...errors, ...lost].join("\n"));
         }
       });
 

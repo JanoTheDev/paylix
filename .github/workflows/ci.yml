@@ -196,10 +196,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @paylix/e2e exec playwright-core install --with-deps chromium-headless-shell
+      # Each container that starts brings a new IPv6 address, and at a new address
+      # Chrome drops the requests that wait: a page then stays without its scripts.
+      - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
       - run: pnpm --filter @paylix/e2e exec vitest run --shard=${{ matrix.part }}/4
       - name: Logs of the last run
         if: failure()
-        run: tail -n 100 packages/e2e/.lab/logs/*.log
+        run: tail -n 100 packages/e2e/.lab/logs/*.txt packages/e2e/.lab/logs/*.log
 
   contracts:
     name: Contracts
