@@ -11,7 +11,7 @@ import { checkRateLimitAsync, type RateLimitResult } from "@/lib/rate-limit";
 import { readBodyText } from "@/lib/request-body";
 import { limitVisitor } from "../../../_shared/client-ip";
 import { parseJsonBody, parseWith } from "../../../_shared/http";
-import { editAnswer, editSession, moneyOf, openForEdit, withHeaders } from "../edit-session";
+import { checkoutRoute, editAnswer, editSession, moneyOf, openForEdit } from "../edit-session";
 
 const applySchema = z.object({ code: z.string().trim().min(2).max(40) });
 
@@ -27,13 +27,10 @@ function refuseOver(limit: Pick<RateLimitResult, "ok" | "retryAfterMs">) {
   );
 }
 
-type Context = { params: Promise<{ id: string }> };
-
-export async function POST(request: Request, { params }: Context) {
-  const { id } = await params;
+export const POST = checkoutRoute(async (request, id, caller) => {
   const limited = refuseOver(await limitVisitor("coupon", request, 10));
   if (limited) return limited;
-  const opened = await openForEdit(request, id);
+  const opened = await openForEdit(request, id, caller);
   if (!opened.ok) return opened.response;
   const { session, product, proof } = opened;
   const sessionLimited = refuseOver(
@@ -114,15 +111,13 @@ export async function POST(request: Request, { params }: Context) {
     const body = await readBodyText(request);
     return body.ok ? apply(body.text) : body.response;
   }
-  const response = await withIdempotency(request, scope, apply);
-  return withHeaders(response, opened.rateLimitHeaders);
-}
+  return withIdempotency(request, scope, apply);
+});
 
-export async function DELETE(request: Request, { params }: Context): Promise<Response> {
-  const { id } = await params;
+export const DELETE = checkoutRoute(async (request, id, caller) => {
   const limited = refuseOver(await limitVisitor("coupon", request, 10));
   if (limited) return limited;
-  const opened = await openForEdit(request, id);
+  const opened = await openForEdit(request, id, caller);
   if (!opened.ok) return opened.response;
   const sessionLimited = refuseOver(
     await checkRateLimitAsync(`coupon-session:${id}`, 10, 60_000),
@@ -145,8 +140,5 @@ export async function DELETE(request: Request, { params }: Context): Promise<Res
     return { ok: true, patch: { ...priced.price, appliedCouponId: null } };
   });
   if (!edited.ok) return edited.response;
-  return withHeaders(
-    editAnswer({ ok: true, ...moneyOf(edited.session) }, id, opened.proof),
-    opened.rateLimitHeaders,
-  );
-}
+  return editAnswer({ ok: true, ...moneyOf(edited.session) }, id, opened.proof);
+});

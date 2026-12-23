@@ -6,7 +6,7 @@ import { couponFits, priceFor, quoteCurrency } from "@/lib/checkout-sessions";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { limitVisitor } from "../../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../../_shared/http";
-import { editAnswer, editSession, failed, moneyOf, openForEdit } from "../edit-session";
+import { checkoutRoute, editAnswer, editSession, failed, moneyOf, openForEdit } from "../edit-session";
 
 const pickCurrencySchema = z.object({
   networkKey: z.string().trim().min(1).max(64),
@@ -21,11 +21,7 @@ const tooMany = () =>
  * This is the moment of the quote: price, payout wallet and fee ceiling are
  * read again and stored together with the choice.
  */
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const { id } = await params;
+export const POST = checkoutRoute(async (request, id, caller) => {
   const limit = await limitVisitor("pick-currency", request, 30);
   if (!limit.ok) return tooMany();
 
@@ -34,7 +30,7 @@ export async function POST(
   const parsed = parseWith(pickCurrencySchema, rawBody.data);
   if (!parsed.ok) return parsed.response;
 
-  const opened = await openForEdit(request, id);
+  const opened = await openForEdit(request, id, caller);
   if (!opened.ok) return opened.response;
   const { product, proof } = opened;
   const sessionLimit = await checkRateLimitAsync(`pick-currency-session:${id}`, 20, 60_000);
@@ -92,4 +88,4 @@ export async function POST(
     id,
     proof,
   );
-}
+});

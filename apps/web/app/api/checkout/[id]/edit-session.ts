@@ -11,7 +11,7 @@ import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import type { CheckoutFailure } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
-import { resolveCaller } from "@/lib/require-active-org";
+import { type Caller, resolveCaller } from "@/lib/require-active-org";
 import {
   type CheckoutProof,
   checkoutProof,
@@ -125,20 +125,41 @@ function refuseEdit(session: CheckoutSession): NextResponse | null {
 }
 
 /**
+ * A route of one checkout, for the buyer (no caller) or a team's secret key. A
+ * key is judged first, a wrong one never gets the public answer, and what is
+ * left of its allowance goes on every answer, refusals too.
+ */
+export function checkoutRoute(
+  handler: (request: Request, id: string, caller: Caller | null) => Promise<Response>,
+) {
+  return async (
+    request: Request,
+    { params }: { params: Promise<{ id: string }> },
+  ): Promise<Response> => {
+    const caller = hasBearer(request.headers) ? await resolveCaller({ allowKey: true }) : null;
+    if (caller && !caller.ok) return caller.response;
+    const response = await handler(request, (await params).id, caller);
+    for (const [name, value] of Object.entries(caller?.rateLimitHeaders ?? {})) {
+      response.headers.set(name, value);
+    }
+    return response;
+  };
+}
+
+/**
  * Loads a session for somebody who wants to change it: the holder of the
  * buyer's link, or the owning team with a secret key.
  */
 export async function openForEdit(
   request: Request,
   id: string,
+  caller: Caller | null,
 ): Promise<
   | {
       ok: true;
       session: CheckoutSession;
       product: Product;
       proof: CheckoutProof;
-      /** What is left of the key's allowance; empty for a buyer. */
-      rateLimitHeaders: Record<string, string>;
     }
   | { ok: false; response: Response }
 > {
@@ -150,17 +171,13 @@ export async function openForEdit(
     .where(eq(checkoutSessions.id, id));
 
   let proof: CheckoutProof = null;
-  let rateLimitHeaders: Record<string, string> = {};
-  if (hasBearer(request.headers)) {
-    const caller = await resolveCaller({ allowKey: true });
-    if (!caller.ok) return caller;
+  if (caller) {
     if (
       row?.session.organizationId !== caller.organizationId ||
       row.session.livemode !== caller.livemode
     ) {
       return { ok: false, response: notFound() };
     }
-    rateLimitHeaders = caller.rateLimitHeaders;
   } else {
     if (!row) return { ok: false, response: notFound() };
     proof = checkoutProof(request, row.session);
@@ -178,12 +195,7 @@ export async function openForEdit(
 
   const refused = refuseEdit(row.session);
   if (refused) return { ok: false, response: refused };
-  return { ok: true, ...row, proof, rateLimitHeaders };
-}
-
-export function withHeaders(response: Response, headers: Record<string, string>): Response {
-  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
-  return response;
+  return { ok: true, ...row, proof };
 }
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

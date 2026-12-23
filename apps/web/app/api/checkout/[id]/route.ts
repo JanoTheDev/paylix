@@ -12,7 +12,6 @@ import {
 import { and, eq, ne } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { hasBearer } from "@/lib/api-auth";
 import { apiError } from "@/lib/api-error";
 import { failure, priceFor } from "@/lib/checkout-sessions";
 import { db } from "@/lib/db";
@@ -20,11 +19,11 @@ import { normalizeEmail } from "@/lib/email-normalize";
 import { signPortalToken } from "@/lib/portal-tokens";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { settleRelay } from "@/lib/relayer";
-import { resolveCaller } from "@/lib/require-active-org";
 import { checkoutProof, withCheckoutCookie } from "../../_shared/checkout-token";
 import { limitVisitor } from "../../_shared/client-ip";
 import { parseWith, readJsonBody } from "../../_shared/http";
 import {
+  checkoutRoute,
   editAnswer,
   editSession,
   hasExpired,
@@ -33,7 +32,6 @@ import {
   openForEdit,
   subscriptionState,
   type Tx,
-  withHeaders,
 } from "./edit-session";
 
 /** Blank means "the buyer cleared the field"; a missing field stays as it is. */
@@ -128,18 +126,8 @@ async function relayState(
   return state === "reverted" || state === "dropped" ? { reverted: true } : {};
 }
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const { id } = await params;
+export const GET = checkoutRoute(async (request, id, caller) => {
   if (!z.string().uuid().safeParse(id).success) return notFound();
-
-  // A key is judged as a key: a wrong one never gets the public answer.
-  const caller = hasBearer(request.headers)
-    ? await resolveCaller({ allowKey: true })
-    : null;
-  if (caller && !caller.ok) return caller.response;
 
   if (!caller) {
     const limit = await limitVisitor("checkout-get", request, 600);
@@ -233,16 +221,10 @@ export async function GET(
     portalToken,
     ...(await relayState(session)),
   });
-  withHeaders(response, caller?.rateLimitHeaders ?? {});
   return withCheckoutCookie(response, id, proof);
-}
+});
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const { id } = await params;
-
+export const PATCH = checkoutRoute(async (request, id, caller) => {
   // One limit against going through ids, one against rewriting a session.
   const ipLimit = await limitVisitor("checkout-patch", request, 60);
   if (!ipLimit.ok) return rateLimited(ipLimit.retryAfterMs);
@@ -256,7 +238,7 @@ export async function PATCH(
     return apiError("invalid_request", "No valid fields to update");
   }
 
-  const opened = await openForEdit(request, id);
+  const opened = await openForEdit(request, id, caller);
   if (!opened.ok) return opened.response;
   // After the key check, so a stranger cannot use up the buyer's allowance.
   const sessionLimit = await checkRateLimitAsync(
@@ -337,7 +319,7 @@ export async function PATCH(
     id,
     opened.proof,
   );
-}
+});
 
 /**
  * Buyer details also go to the merchant's customer record, but only when the

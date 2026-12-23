@@ -39,17 +39,6 @@ const METHODS = Object.entries(SDK_METHODS).map(([name, method]) => ({
   ...(method as Method & { idempotent?: boolean; list?: string }),
 }));
 
-/**
- * Groups whose routes do not take a key yet. Take a group out when its routes
- * do; this set must be empty before the SDK is released.
- */
-const NOT_YET: ReadonlySet<Method["group"]> = new Set([
-  "checkout",
-  "payment-links",
-  "coupons",
-  "test",
-] as const);
-
 const API = resolve(__dirname, "../../app");
 
 /** The handler behind a path of the table. */
@@ -171,7 +160,7 @@ describe.skipIf(!TEST_DB)("every SDK method", () => {
       ...options,
     });
 
-  describe.each(METHODS.filter((m) => !NOT_YET.has(m.group)))("$name", (method) => {
+  describe.each(METHODS)("$name", (method) => {
     const takesId = method.path.includes("{id}");
 
     it("knows a key, and refuses everybody else", async () => {
@@ -180,7 +169,9 @@ describe.skipIf(!TEST_DB)("every SDK method", () => {
       expect([401, 403, 500]).not.toContain(known.status);
       expect(known.headers.get("ratelimit-limit")).toBeTruthy();
 
-      expect((await send(method, { id })).status).toBe(401);
+      // A buyer opens a checkout without a key, so an unknown one is just not there.
+      const stranger = method.path.startsWith("/api/checkout/{id}") ? 404 : 401;
+      expect((await send(method, { id })).status).toBe(stranger);
       // A bad key is not rescued by a browser session.
       signIn({ userId: await makeMember(team.id, "owner"), organizationId: team.id });
       expect((await send(method, { key: "sk_test_wrong", id })).status).toBe(401);
@@ -225,7 +216,7 @@ describe.skipIf(!TEST_DB)("every SDK method", () => {
     );
   });
 
-  it.skipIf(NOT_YET.has("webhooks"))("never keeps a webhook secret for a repeated request", async () => {
+  it("never keeps a webhook secret for a repeated request", async () => {
     const response = await send(SDK_METHODS.createWebhook, {
       key: team.key,
       headers: { "idempotency-key": "hook-1" },
