@@ -42,7 +42,6 @@ packages/solana-program/target
 # --- notes and tests --------------------------------------------------------
 .planning
 packages/e2e
-audit
 graphify-out
 docs/superpowers
 docs/sdd

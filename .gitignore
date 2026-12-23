@@ -37,5 +37,7 @@ docs/specs/
 /specs/
 *.plan.md
 PLAN.md
+.planning/
+/audit/
 PLANNING.md
 TODO.local.md
