@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { hasConfirmedOwner } from "@paylix/db/confirmed-owner";
 import {
   hashPaymentRequestToken,
   paymentRequestPath,
@@ -172,7 +173,7 @@ const requestMoney = ({ subtotalAmount, taxAmount, amount }: SessionPrice) => ({
 });
 
 export const MAIL_OFF =
-  "Mails for payment requests are off, in your settings or on this server. Send the link yourself.";
+  "This bill cannot be mailed: these mails are off in your settings or on this server, or no owner of the team has confirmed their address. Send the link yourself.";
 
 export type RequestResult =
   | { ok: true; bill: PaymentRequest; customerId: string | null }
@@ -286,9 +287,9 @@ export async function queueRequestMail(
   });
 }
 
-/** Can this server mail bills, and does the team want that? */
+/** Can this server mail bills, may the team, and does it want that? */
 export async function canMailRequests(organizationId: string): Promise<boolean> {
-  if (!mailIsSetUp()) return false;
+  if (!mailIsSetUp() || !(await hasConfirmedOwner(db, organizationId))) return false;
   const [profile] = await db
     .select({
       enabled: merchantProfiles.notificationsEnabled,

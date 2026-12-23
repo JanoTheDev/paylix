@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { createDb, type Database } from "@paylix/db/client";
 import { emailOutbox, type EmailOutbox, type NewEmailOutbox } from "@paylix/db/schema";
 import { sendMail } from "@paylix/mailer";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import { config, parsePositiveIntEnv } from "../config";
 
 /**
@@ -22,6 +22,8 @@ const MAX_RUN_MS = 30_000;
 const LOCK_SECONDS = 120;
 /** All mails come from the operator's address, so one team must not ruin its name. */
 const DAILY_LIMIT_PER_TEAM = parsePositiveIntEnv("MAIL_DAILY_LIMIT_PER_TEAM", 2_000);
+/** A stranger can type any address into a checkout and leave, so these are few and counted apart. */
+export const RECOVERY_KIND = "checkout-recovery";
 const RETRY_DELAYS_SECONDS = [60, 300, 1_800, 7_200, 21_600, 43_200];
 
 export async function enqueueEmail(
@@ -129,17 +131,23 @@ async function postpone(row: EmailOutbox, until: Date): Promise<void> {
     .where(and(eq(emailOutbox.id, row.id), isNotNull(emailOutbox.nextAttemptAt)));
 }
 
-async function isOverDailyLimit(organizationId: string | null): Promise<boolean> {
-  if (!organizationId) return false;
-  const sent = await db.$count(
+const sentToday = (organizationId: string, which: SQL) =>
+  db.$count(
     emailOutbox,
     and(
       eq(emailOutbox.organizationId, organizationId),
       sql`${emailOutbox.sentAt} > now() - interval '1 day'`,
+      which,
     ),
   );
-  return sent >= DAILY_LIMIT_PER_TEAM;
+
+async function isOverDailyLimit(organizationId: string | null): Promise<boolean> {
+  if (!organizationId) return false;
+  return (await sentToday(organizationId, ne(emailOutbox.kind, RECOVERY_KIND))) >= DAILY_LIMIT_PER_TEAM;
 }
+
+export const hasRecoveryMailsLeft = async (organizationId: string) =>
+  (await sentToday(organizationId, eq(emailOutbox.kind, RECOVERY_KIND))) < DAILY_LIMIT_PER_TEAM / 10;
 
 async function send(row: EmailOutbox): Promise<void> {
   const kind = kinds.get(row.kind);

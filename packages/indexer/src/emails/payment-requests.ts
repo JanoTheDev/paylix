@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { getToken, type NetworkKey } from "@paylix/config/networks";
 import { createDb } from "@paylix/db/client";
+import { hasConfirmedOwner } from "@paylix/db/confirmed-owner";
 import { paymentRequestPath } from "@paylix/db/payment-request-link";
 import { paymentRequests } from "@paylix/db/schema";
 import { and, eq, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
@@ -95,6 +96,7 @@ for (const kind of [SENT, DUE, OVERDUE]) {
       if (!(await isNotificationEnabled(bill.organizationId, "paymentRequest"))) {
         return { skip: "switched off by the merchant" };
       }
+      if (!(await hasConfirmedOwner(db, bill.organizationId))) return { skip: "no owner has confirmed an address" };
       const secret = process.env.BETTER_AUTH_SECRET;
       const path = secret && paymentRequestPath(bill, secret);
       if (!path) return { skip: "BETTER_AUTH_SECRET is missing or is not the web app's" };

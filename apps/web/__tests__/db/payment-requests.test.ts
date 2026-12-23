@@ -14,6 +14,7 @@ import {
   paymentRequests,
   productPrices,
   products,
+  user,
 } from "@paylix/db/schema";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,9 +64,11 @@ const WORK = {
 describe.skipIf(!TEST_DB)("payment requests", () => {
   let team: Team;
   let stranger: Team;
+  let owner = "";
 
   beforeAll(async () => {
     team = await makeTeam();
+    owner = await makeMember(team.id, "owner");
     stranger = await makeTeam();
     await db.insert(merchantPayoutWallets).values({
       organizationId: team.id,
@@ -404,6 +407,18 @@ describe.skipIf(!TEST_DB)("payment requests", () => {
     const refused = await call(list.POST, { key: quiet.key, body: { ...WORK, sendEmail: true } });
     expect(await refusal(refused)).toEqual([409, "invalid_state"]);
     expect(await db.$count(paymentRequests, eq(paymentRequests.organizationId, quiet.id))).toBe(0);
+  });
+
+  it("mails nothing for a team nobody stands for with a confirmed address", async () => {
+    const confirmed = (emailVerified: boolean) => db.update(user).set({ emailVerified }).where(eq(user.id, owner));
+    const bill = await make();
+    await confirmed(false);
+    expect(await refusal(await post({ ...WORK, sendEmail: true }))).toEqual([409, "invalid_state"]);
+    await asMember();
+    expect(await refusal(await call(sendRoute, { params: { id: bill.id }, method: "POST" }))).toEqual([409, "invalid_state"]);
+    signIn(null);
+    await confirmed(true);
+    expect((await post({ ...WORK, sendEmail: true })).status).toBe(201);
   });
 
   it("queues the mail with the bill, and again by hand a few times", async () => {

@@ -453,6 +453,29 @@ describe.skipIf(!testServerUrl)("mails", () => {
       );
     });
 
+    it("lets a stranger use up neither the mails of a shop nor its name", async () => {
+      const m = await team();
+      for (let i = 0; i < 20; i++) await session(m, { buyer_email: `victim${i}@example.com` });
+      await abandonment.runCheckoutRecoveryTick();
+      await outbox.sendDueEmails();
+      // A tenth of the limit of 15. Ten go out together, so it can be passed by less than that.
+      expect(mailer.sent.length).toBeLessThan(12);
+      const before = mailer.sent.length;
+      // The rest is dropped, and what the shop itself sends does not wait.
+      for (let i = 0; i < 12; i++) {
+        await customerMails.enqueueSubscriptionEmail({ kind: "subscription-created", subscriptionId: await subscription(m) });
+      }
+      await outbox.sendDueEmails();
+      expect(mailer.sent.length - before).toBe(12);
+
+      const unknown = await team();
+      await t.sql`UPDATE "user" SET email_verified = false`;
+      await session(unknown);
+      await abandonment.runCheckoutRecoveryTick();
+      await outbox.sendDueEmails();
+      expect(mailer.sent.length - before).toBe(12);
+    });
+
     it("frees a checkout whose transaction is two hours old", async () => {
       const m = await team();
       const relaying = (hours: number) =>

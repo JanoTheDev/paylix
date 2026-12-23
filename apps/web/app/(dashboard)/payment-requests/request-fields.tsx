@@ -172,7 +172,7 @@ export function RequestFields({
           />
           {canMail
             ? "Mail the bill now"
-            : "Mails for payment requests are off, so send the link yourself"}
+            : "Send the link yourself: these mails are off, or no owner has confirmed their address"}
         </label>
       )}
     </>

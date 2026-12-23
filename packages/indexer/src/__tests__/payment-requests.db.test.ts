@@ -59,6 +59,10 @@ describe.skipIf(!testServerUrl)("mails about a bill", () => {
     await t.sql`INSERT INTO organization (id, name, slug, created_at) VALUES (${org}, 'Shop', ${org}, now())`;
     await t.sql`INSERT INTO merchant_profiles (organization_id, legal_name, support_email, notification_preferences)
       VALUES (${org}, 'Shop <b>Ltd</b>', 'help@shop.example', ${t.sql.json(preferences)})`;
+    const owner = randomUUID();
+    await t.sql`INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+      VALUES (${owner}, 'Owner', ${`${owner}@shop.example`}, true, now(), now())`;
+    await t.sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (${owner}, ${org}, ${owner}, 'owner', now())`;
     const id = randomUUID();
     const row = {
       id,
@@ -95,6 +99,14 @@ describe.skipIf(!testServerUrl)("mails about a bill", () => {
     const token = /https:\/\/pay\.example\.com\/r\/([\w-]{43})"/.exec(html())?.[1] ?? "";
     expect(hashPaymentRequestToken(token)).toBe((await read(made.id)).token_hash);
     expect((await read(made.id)).sent_at).not.toBeNull();
+  });
+
+  it("mails nothing for a team nobody stands for with a confirmed address", async () => {
+    await queue(await bill());
+    await bill({ due_at: inDays(2) });
+    await t.sql`UPDATE "user" SET email_verified = false`;
+    await run();
+    expect(mailer.sent).toHaveLength(0);
   });
 
   it("says of a bill in test mode that nobody owes anything", async () => {

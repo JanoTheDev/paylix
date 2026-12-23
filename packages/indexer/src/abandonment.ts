@@ -4,6 +4,7 @@
  */
 import { createElement } from "react";
 import { createDb } from "@paylix/db/client";
+import { hasConfirmedOwner } from "@paylix/db/confirmed-owner";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { checkoutSessions, customers, paymentRequests, products, unmatchedEvents } from "@paylix/db/schema";
 import { enqueueWebhook } from "@paylix/db/webhook-outbox";
@@ -15,7 +16,7 @@ import { CheckoutAbandonedEmail } from "./emails/checkout-abandoned";
 import { customerOptedIn, unsubscribeUrl } from "./emails/customer-prefs";
 import { loadEmailBranding } from "./emails/load-branding";
 import { isNotificationEnabled } from "./emails/notifications-enabled";
-import { enqueueEmail, registerEmailKind } from "./emails/outbox";
+import { enqueueEmail, hasRecoveryMailsLeft, RECOVERY_KIND, registerEmailKind } from "./emails/outbox";
 import { isChainCaughtUp } from "./listener";
 
 const db = createDb(config.databaseUrl);
@@ -60,7 +61,7 @@ export async function runCheckoutRecoveryTick(): Promise<{ scanned: number }> {
         });
       if (!session) return;
       await enqueueEmail(tx, {
-        kind: "checkout-recovery",
+        kind: RECOVERY_KIND,
         dedupeKey: `checkout-recovery:${id}`,
         organizationId: session.organizationId,
         recipient: session.buyerEmail,
@@ -178,7 +179,7 @@ async function expireSessions(): Promise<void> {
   });
 }
 
-registerEmailKind("checkout-recovery", {
+registerEmailKind(RECOVERY_KIND, {
   async prepare(row) {
     const [found] = await db
       .select({ session: checkoutSessions, productName: products.name })
@@ -193,6 +194,11 @@ registerEmailKind("checkout-recovery", {
     if (!(await isNotificationEnabled(session.organizationId, "checkoutRecovery"))) {
       return { skip: "switched off by the merchant" };
     }
+    if (!(await hasConfirmedOwner(db, session.organizationId))) {
+      return { skip: "no owner has confirmed an address" };
+    }
+    // Dropped, not kept for tomorrow: a flood of them would stand before the shop's other mails.
+    if (!(await hasRecoveryMailsLeft(session.organizationId))) return { skip: "enough of these today" };
     // They paid, or have started again.
     const [other] = await db
       .select({ id: checkoutSessions.id })

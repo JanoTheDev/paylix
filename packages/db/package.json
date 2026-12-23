@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
+    "./confirmed-owner": "./src/confirmed-owner.ts",
     "./schema": "./src/schema/index.ts",
     "./notification-kinds": "./src/notification-kinds.ts",
     "./webhook-outbox": "./src/webhook-outbox.ts",
