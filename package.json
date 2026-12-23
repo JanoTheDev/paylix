@@ -22,7 +22,7 @@
     "db:migrate": "turbo db:migrate"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.3",
+    "@biomejs/biome": "2.6.11",
     "dotenv-cli": "^11.1.0",
     "turbo": "^2.11.14"
   },
