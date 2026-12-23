@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { webhooks } from "@paylix/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { validateWebhookUrl } from "@paylix/db/url-safety";
 import { updateWebhookSchema } from "@/lib/api-schemas/webhooks";
 import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
@@ -10,6 +10,7 @@ import { recordAudit } from "@/lib/audit";
 import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
 import { clientIp } from "../../_shared/client-ip";
+import { confirmIdentity } from "../../_shared/confirm-identity";
 import { readJsonBody, parseWith } from "../../_shared/http";
 import { isUuid } from "../../_shared/pagination";
 
@@ -62,6 +63,12 @@ export const PATCH = apiRoute<{ id: string }>({ allowKey: true, roles: PRIVILEGE
     if (urlError) {
       return apiError("invalid_url", urlError);
     }
+    const moves = await db.$count(
+      webhooks,
+      and(eq(webhooks.id, id), orgScope(webhooks, { organizationId, livemode }), ne(webhooks.url, data.url)),
+    );
+    const denied = moves > 0 && (await confirmIdentity(request, ctx.session, body.data));
+    if (denied) return denied;
   }
 
   const [updated] = await db

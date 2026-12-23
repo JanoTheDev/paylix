@@ -12,6 +12,7 @@ import { apiError } from "@/lib/api-error";
 import { apiRoute } from "@/lib/api-route";
 import { withIdempotency } from "@/lib/idempotency";
 import { clientIp } from "../_shared/client-ip";
+import { confirmIdentity } from "../_shared/confirm-identity";
 import { parseJsonBody, parseWith } from "../_shared/http";
 import { listResponse, pageOf, readPage } from "../_shared/pagination";
 
@@ -54,6 +55,8 @@ export const POST = apiRoute({ allowKey: true, roles: PRIVILEGED_ROLES }, async 
     if (!body.ok) return body.response;
     const parsed = parseWith(createWebhookSchema, body.data);
     if (!parsed.ok) return parsed.response;
+    const denied = await confirmIdentity(request, ctx.session, body.data);
+    if (denied) return denied;
 
     const { url, events } = parsed.data;
 

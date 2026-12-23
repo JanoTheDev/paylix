@@ -16,6 +16,10 @@ export async function send<T = unknown>(
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const answer = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorMessage(answer, "That did not work. Please try again."));
+  if (!res.ok) {
+    throw Object.assign(new Error(errorMessage(answer, "That did not work. Please try again.")), {
+      code: answer?.error?.code,
+    });
+  }
   return answer as T;
 }

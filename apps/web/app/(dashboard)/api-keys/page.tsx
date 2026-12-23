@@ -36,7 +36,9 @@ import {
 } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
 import { useWorkspace } from "@/components/workspace";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
 import { errorMessage } from "@/lib/error-message";
+import { send } from "@/lib/send";
 
 interface ApiKey {
   id: string;
@@ -68,6 +70,7 @@ type GraceOption = "none" | "24h" | "7d";
 
 export default function ApiKeysPage() {
   const canManage = useWorkspace().role !== "member";
+  const { confirm, dialog } = useConfirmPassword();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -103,21 +106,14 @@ export default function ApiKeysPage() {
     if (!newKeyName.trim()) return;
     setCreating(true);
     try {
-      const res = await fetch("/api/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName, type: "secret" }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setCreatedKey(data.key);
-        setCreateOpen(false);
-        setNewKeyName("");
-        fetchKeys();
-        toast.success("API key created");
-      } else {
-        throw await res.json().catch(() => null);
-      }
+      const data = await confirm((currentPassword) =>
+        send<{ key: string }>("POST", "/api/keys", { name: newKeyName, type: "secret", currentPassword }),
+      );
+      setCreatedKey(data.key);
+      setCreateOpen(false);
+      setNewKeyName("");
+      fetchKeys();
+      toast.success("API key created");
     } catch (err) {
       toast.error(errorMessage(err, "Could not create the API key. Please try again."));
     } finally {
@@ -129,24 +125,17 @@ export default function ApiKeysPage() {
     if (!rotateId) return;
     setRotating(true);
     try {
-      const res = await fetch(`/api/keys/${rotateId}/rotate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ grace: rotateGrace }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setRotateId(null);
-        setCreatedKey(data.key);
-        fetchKeys();
-        toast.success(
-          rotateGrace === "none"
-            ? "Key rotated. Previous secret revoked immediately."
-            : `Key rotated. Previous secret stays valid for ${rotateGrace}.`,
-        );
-      } else {
-        throw await res.json().catch(() => null);
-      }
+      const data = await confirm((currentPassword) =>
+        send<{ key: string }>("POST", `/api/keys/${rotateId}/rotate`, { grace: rotateGrace, currentPassword }),
+      );
+      setRotateId(null);
+      setCreatedKey(data.key);
+      fetchKeys();
+      toast.success(
+        rotateGrace === "none"
+          ? "Key rotated. Previous secret revoked immediately."
+          : `Key rotated. Previous secret stays valid for ${rotateGrace}.`,
+      );
     } catch (err) {
       toast.error(errorMessage(err, "Could not rotate the API key. Please try again."));
     } finally {
@@ -330,6 +319,7 @@ export default function ApiKeysPage() {
         variant="destructive"
         onConfirm={handleRevoke}
       />
+      {dialog}
     </PageShell>
   );
 }

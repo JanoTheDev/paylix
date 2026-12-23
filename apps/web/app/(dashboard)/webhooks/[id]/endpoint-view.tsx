@@ -24,6 +24,7 @@ import {
   StatusBadge,
 } from "@/components/paykit";
 import { useRefresh } from "@/components/refresh";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -96,6 +97,7 @@ export default function EndpointView({
 }) {
   const router = useRouter();
   const refresh = useRefresh();
+  const { confirm, dialog: passwordDialog } = useConfirmPassword();
   const api = `/api/webhooks/${endpoint.id}`;
   const [dialog, setDialog] = useState<"edit" | "test" | "rotate" | "delete" | null>(null);
   const [picked, setPicked] = useState("");
@@ -262,7 +264,7 @@ export default function EndpointView({
             saveLabel="Save"
             onCancel={close}
             onSave={async (values) => {
-              await send("PATCH", api, values);
+              await confirm((currentPassword) => send("PATCH", api, { ...values, currentPassword }));
               close();
               toast.success("Endpoint saved");
               refresh();
@@ -318,9 +320,10 @@ export default function EndpointView({
         description="For a short time events are signed with both secrets. Put the new one on your server before the old one ends."
         confirmLabel="Make new secret"
         onConfirm={async () => {
-          const made = await send<{ secret: string; previousSecretExpiresAt: string }>(
-            "POST",
-            `${api}/rotate-secret`,
+          const made = await confirm((currentPassword) =>
+            send<{ secret: string; previousSecretExpiresAt: string }>("POST", `${api}/rotate-secret`, {
+              currentPassword,
+            }),
           );
           setSecret({ value: made.secret, oldUntil: made.previousSecretExpiresAt });
         }}
@@ -348,6 +351,7 @@ export default function EndpointView({
           refresh();
         }}
       />
+      {passwordDialog}
     </PageShell>
   );
 }

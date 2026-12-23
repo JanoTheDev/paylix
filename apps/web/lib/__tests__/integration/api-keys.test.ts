@@ -5,7 +5,7 @@ const MOCK_ORG = {
   organizationId: "org-1",
   userId: "user-1",
   role: "owner",
-  session: {},
+  session: { session: { createdAt: new Date() } },
 };
 
 vi.mock("@/lib/require-active-org", () => ({
@@ -16,6 +16,7 @@ vi.mock("@/lib/require-active-org", () => ({
   hasRole: vi.fn().mockReturnValue(true),
   PRIVILEGED_ROLES: ["owner", "admin"],
 }));
+vi.mock("@/lib/auth", () => ({ auth: {} }));
 vi.mock("@/lib/audit", () => ({ recordAudit: vi.fn() }));
 
 let capturedGenerateType: string | undefined;

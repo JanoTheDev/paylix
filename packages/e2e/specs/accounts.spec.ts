@@ -424,6 +424,34 @@ describe("roles", () => {
     expect(await lab.mails(guest)).toHaveLength(1);
   });
 
+  test("an old sign-in makes no key and no endpoint without the password", async () => {
+    const admin = await teammate("admin");
+    const { page } = admin;
+    await old(admin);
+    const password = page.getByRole("dialog", { name: "Confirm it is you" });
+    const confirm = async () => {
+      await password.getByLabel("Password").fill(PASSWORD);
+      await password.getByRole("button", { name: "Confirm" }).click();
+    };
+    await page.goto(`${APP_URL}/api-keys`);
+    await page.getByRole("button", { name: "Generate Key" }).click();
+    await page.getByLabel("Name").fill("Backend");
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await password.getByRole("button", { name: "Cancel" }).click();
+    await page.getByText("Nothing was changed").waitFor();
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await confirm();
+    await page.getByRole("dialog", { name: "Key Created" }).waitFor();
+
+    await page.goto(`${APP_URL}/webhooks`);
+    await page.getByRole("button", { name: "Add endpoint" }).click();
+    await page.getByLabel("Endpoint URL").fill("https://hook.test/old");
+    await page.getByRole("button", { name: "Select all" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Add endpoint" }).click();
+    await confirm();
+    await page.getByRole("dialog", { name: "Signing secret" }).waitFor();
+  });
+
   test("a team of somebody whose address is not confirmed sends no invitations, and says so", async () => {
     const { page } = await person("unconfirmed");
     await page.goto(`${APP_URL}/register`);

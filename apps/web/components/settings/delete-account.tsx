@@ -5,20 +5,17 @@ import { ConfirmDialog } from "@/components/paykit";
 import { useWorkspace } from "@/components/workspace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { errorMessage } from "@/lib/error-message";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
+import { send } from "@/lib/send";
 
 export function DeleteAccount({ email }: { email: string }) {
   const { leaveTo } = useWorkspace();
+  const { confirm, dialog } = useConfirmPassword();
   const [typed, setTyped] = useState("");
   const [open, setOpen] = useState(false);
 
   async function remove() {
-    const res = await fetch("/api/user/delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirmEmail: typed }),
-    });
-    if (!res.ok) throw new Error(errorMessage(await res.json().catch(() => null), "Could not delete the account."));
+    await confirm((currentPassword) => send("POST", "/api/user/delete", { confirmEmail: typed, currentPassword }));
     leaveTo("/login");
   }
 
@@ -48,6 +45,7 @@ export function DeleteAccount({ email }: { email: string }) {
         variant="destructive"
         onConfirm={remove}
       />
+      {dialog}
     </div>
   );
 }

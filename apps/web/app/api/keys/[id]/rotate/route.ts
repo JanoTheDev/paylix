@@ -14,6 +14,7 @@ import {
 } from "@/lib/api-key-utils";
 import { withIdempotency } from "@/lib/idempotency";
 import { clientIp } from "../../../_shared/client-ip";
+import { confirmIdentity } from "../../../_shared/confirm-identity";
 import { parseJsonBody, parseWith } from "../../../_shared/http";
 import { isUuid } from "../../../_shared/pagination";
 import { requireRole } from "../../../_shared/roles";
@@ -42,6 +43,8 @@ export async function POST(
     if (!body.ok) return body.response;
     const parsed = parseWith(rotateSchema, body.data);
     if (!parsed.ok) return parsed.response;
+    const denied = await confirmIdentity(request, ctx.session, body.data);
+    if (denied) return denied;
     const grace: ApiKeyGrace = parsed.data.grace;
     const graceSeconds = API_KEY_GRACE_SECONDS[grace];
 

@@ -64,8 +64,10 @@ export function DangerZone({
   }
 
   async function remove() {
-    const { error } = await authClient.organization.delete({ organizationId: org.id });
-    if (error) throw error;
+    await confirm(async (currentPassword) => {
+      const { error } = await authClient.organization.delete({ organizationId: org.id, ...{ currentPassword } });
+      if (error) throw error;
+    });
     leaveTo("/onboarding");
   }
 

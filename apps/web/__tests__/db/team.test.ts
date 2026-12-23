@@ -6,9 +6,14 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PASSWORD, Person, TEST_DB, age, db, someone } from "./accounts-setup";
 import { POST as MODE } from "@/app/api/mode/route";
+import { POST as ROTATE_KEY } from "@/app/api/keys/[id]/rotate/route";
+import { POST as MAKE_KEY } from "@/app/api/keys/route";
 import { GET as TEAM } from "@/app/api/settings/team/route";
 import { POST as DELETE_ACCOUNT } from "@/app/api/user/delete/route";
 import { GET as PAGE_DATA } from "@/app/api/settings/route";
+import { POST as NEW_SECRET } from "@/app/api/webhooks/[id]/rotate-secret/route";
+import { PATCH as EDIT_WEBHOOK } from "@/app/api/webhooks/[id]/route";
+import { POST as ADD_WEBHOOK } from "@/app/api/webhooks/route";
 
 const id = async (person: Person) => (await person.session())?.user.id as string;
 
@@ -78,6 +83,44 @@ describe.skipIf(!TEST_DB)("a team and its people", () => {
     expect((await invite("member")).status).toBe(200);
     expect((await invite("admin", { currentPassword: PASSWORD })).status).toBe(200);
     expect((await raise({ currentPassword: PASSWORD })).status).toBe(200);
+  });
+
+  it("asks an old session for the password before anything that outlives it", async () => {
+    const hook = { url: "https://example.com/a", events: ["payment.confirmed"] };
+    const key = (await owner.call(MAKE_KEY, { body: { name: "one" } })).body;
+    const webhook = (await owner.call(ADD_WEBHOOK, { body: hook })).body;
+    await age(owner);
+    const steps: [string, (extra: object) => Promise<{ status: number; body: { error?: { code: string }; code?: string } }>][] = [
+      ["make a key", (extra) => owner.call(MAKE_KEY, { body: { name: "two", ...extra } })],
+      ["rotate a key", (extra) => owner.call(ROTATE_KEY, { params: { id: key.id }, body: { grace: "none", ...extra } })],
+      ["add an endpoint", (extra) => owner.call(ADD_WEBHOOK, { body: { ...hook, ...extra } })],
+      ["move an endpoint", (extra) => owner.call(EDIT_WEBHOOK, { method: "PATCH", params: { id: webhook.id }, body: { url: "https://example.com/b", ...extra } })],
+      ["make a new secret", (extra) => owner.call(NEW_SECRET, { method: "POST", params: { id: webhook.id }, body: extra })],
+      ["delete the team", (extra) => owner.auth("/organization/delete", { organizationId: team, ...extra })],
+      ["delete the account", (extra) => owner.call(DELETE_ACCOUNT, { body: { confirmEmail: owner.email, ...extra } })],
+    ];
+    const codes = async (extra: object) => {
+      const found = [];
+      for (const [name, step] of steps) {
+        const { status, body } = await step(extra);
+        found.push([name, status, body?.error?.code ?? body?.code]);
+      }
+      return found;
+    };
+    expect(await codes({})).toEqual(steps.map(([name]) => [name, 403, "password_required"]));
+    // Nothing leaves here, so nothing is asked.
+    expect((await owner.call(EDIT_WEBHOOK, { method: "PATCH", params: { id: webhook.id }, body: { ...hook, isActive: false } })).status).toBe(200);
+    expect((await owner.call(MAKE_KEY, { body: { name: "two", currentPassword: "wrong" } })).body.error.code).toBe("wrong_password");
+    expect((await codes({ currentPassword: PASSWORD })).map(([, status]) => status)).toEqual([201, 200, 201, 200, 200, 200, 200]);
+  });
+
+  it("lets nobody make teams without end", async () => {
+    const answers = [];
+    for (let i = 0; i < 11; i++) {
+      answers.push((await owner.auth("/organization/create", { name: "T", slug: `t-${randomUUID()}` })).status);
+    }
+    expect(answers[0]).toBe(200);
+    expect(answers.at(-1)).toBe(403);
   });
 
   it("refuses a switch of mode that names none", async () => {

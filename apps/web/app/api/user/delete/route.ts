@@ -10,6 +10,7 @@ import { apiError } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
 import { getDashboardLivemode } from "@/lib/request-mode";
 import { clientIp } from "../../_shared/client-ip";
+import { confirmIdentity } from "../../_shared/confirm-identity";
 import { readJsonBody } from "../../_shared/http";
 
 // Typing the account email is the confirmation step — a stray POST from a
@@ -42,6 +43,9 @@ export async function POST(request: Request) {
       400,
     );
   }
+
+  const denied = await confirmIdentity(request, session, rawBody.data);
+  if (denied) return denied;
 
   const userId = session.user.id;
   const teams = await db

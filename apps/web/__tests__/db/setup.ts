@@ -34,7 +34,7 @@ const state = vi.hoisted(() => {
     cookies: new Map<string, string>(),
     session: null as null | {
       user: { id: string };
-      session: { activeOrganizationId: string | null };
+      session: { activeOrganizationId: string | null; createdAt: Date };
     },
   };
 });
@@ -165,7 +165,7 @@ export async function makePayment(
 export function signIn(session: { userId: string; organizationId: string; live?: boolean } | null) {
   state.session = session && {
     user: { id: session.userId },
-    session: { activeOrganizationId: session.organizationId },
+    session: { activeOrganizationId: session.organizationId, createdAt: new Date() },
   };
   state.cookies.clear();
   if (session?.live) state.cookies.set("paylix_mode", "live");

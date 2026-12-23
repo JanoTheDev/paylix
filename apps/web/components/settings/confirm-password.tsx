@@ -79,8 +79,7 @@ function PasswordDialog({ waiting, onClose }: { waiting: Waiting; onClose: () =>
           <DialogHeader>
             <DialogTitle>Confirm it is you</DialogTitle>
             <DialogDescription>
-              This changes where payments go, or who can change that. Enter the password of your
-              account.
+              This cannot be left to an open browser alone. Enter the password of your account.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">

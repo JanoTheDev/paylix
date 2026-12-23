@@ -155,11 +155,12 @@ export async function countPasswordTry(userId: string): Promise<void> {
 export const passwordWasRight = (userId: string) => resetRateLimit(passwordKey(userId));
 
 /**
- * Whether a request gives somebody the rights to move the payout wallet. With an
- * old stolen session one could else invite oneself, and do it from there.
+ * Whether a request gives somebody the rights to move the payout wallet, or ends
+ * the team. With an old stolen session one could else invite oneself, and do it
+ * from there.
  */
 export function givesPower(path: string, body: Record<string, unknown> | undefined): boolean {
-  if (path === "/organization/update-member-role") return true;
+  if (path === "/organization/update-member-role" || path === "/organization/delete") return true;
   if (path !== "/organization/invite-member") return false;
   // `resend` renews an older invitation, whatever role that one has.
   return Boolean(body?.resend) || [body?.role].flat().some((role) => role !== "member");

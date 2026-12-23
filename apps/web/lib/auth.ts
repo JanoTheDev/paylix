@@ -164,7 +164,7 @@ export const auth = betterAuth({
         if (typeof password !== "string" || !password) {
           throw new APIError("FORBIDDEN", {
             code: "password_required",
-            message: "Enter your password to change what somebody may do.",
+            message: "Enter your password to do this.",
           });
         }
         await countPasswordTry(session.user.id);
@@ -206,6 +206,8 @@ export const auth = betterAuth({
     organization({
       allowUserToCreateOrganization: true,
       creatorRole: "owner",
+      // What the server pays for is limited per team, so teams are too. True refuses.
+      organizationLimit: async ({ id }) => !(await checkRateLimitAsync(`new-team:${id}`, 10, 86_400_000)).ok,
       invitationExpiresIn: 60 * 60 * 24 * 7,
       // Else whoever registers an invited address first gets into the team.
       // Without mail only the secret link leads to the invitation.

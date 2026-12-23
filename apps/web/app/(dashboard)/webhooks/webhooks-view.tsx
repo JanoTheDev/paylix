@@ -11,6 +11,7 @@ import {
   SecretRevealDialog,
 } from "@/components/paykit";
 import { useRefresh } from "@/components/refresh";
+import { useConfirmPassword } from "@/components/settings/confirm-password";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +56,7 @@ export default function WebhooksView({
   canManage: boolean;
 }) {
   const refresh = useRefresh();
+  const { confirm, dialog } = useConfirmPassword();
   const [createOpen, setCreateOpen] = useState(false);
   const [secret, setSecret] = useState("");
 
@@ -96,7 +98,9 @@ export default function WebhooksView({
             saveLabel="Add endpoint"
             onCancel={() => setCreateOpen(false)}
             onSave={async (values) => {
-              const created = await send<{ secret: string }>("POST", "/api/webhooks", values);
+              const created = await confirm((currentPassword) =>
+                send<{ secret: string }>("POST", "/api/webhooks", { ...values, currentPassword }),
+              );
               setCreateOpen(false);
               setSecret(created.secret);
               refresh();
@@ -112,6 +116,7 @@ export default function WebhooksView({
         secret={secret}
         onAcknowledge={() => setSecret("")}
       />
+      {dialog}
     </PageShell>
   );
 }

@@ -157,6 +157,8 @@ export interface Caller {
   userId: string | null;
   /** NULL when a signed-in user is calling. */
   apiKeyId: string | null;
+  /** NULL when an API key is calling. */
+  session: ActiveOrgContext["session"] | null;
   /** Put these on the answer. Empty for a signed-in user. */
   rateLimitHeaders: Record<string, string>;
 }
@@ -197,6 +199,7 @@ async function identifyCaller(
       role: "admin",
       userId: null,
       apiKeyId: key.keyId,
+      session: null,
       rateLimitHeaders: key.rateLimitHeaders,
     };
   }
@@ -210,6 +213,7 @@ async function identifyCaller(
     role: user.role,
     userId: user.userId,
     apiKeyId: null,
+    session: user.session,
     rateLimitHeaders: {},
   };
 }

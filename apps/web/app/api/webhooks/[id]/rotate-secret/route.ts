@@ -10,6 +10,8 @@ import { withIdempotency } from "@/lib/idempotency";
 import { orgScope } from "@/lib/org-scope";
 import { PRIVILEGED_ROLES } from "@/lib/require-active-org";
 import { clientIp } from "../../../_shared/client-ip";
+import { confirmIdentity } from "../../../_shared/confirm-identity";
+import { parseJsonBody } from "../../../_shared/http";
 import { isUuid } from "../../../_shared/pagination";
 
 /**
@@ -22,7 +24,11 @@ export const POST = apiRoute<{ id: string }>({ allowKey: true, roles: PRIVILEGED
   return withIdempotency(
     request,
     ctx,
-    async () => {
+    async (rawBody) => {
+      // An SDK sends no body here.
+      const body = rawBody ? parseJsonBody(rawBody) : null;
+      const denied = await confirmIdentity(request, ctx.session, body?.ok ? body.data : null);
+      if (denied) return denied;
       const [row] = await db
         .update(webhooks)
         .set({

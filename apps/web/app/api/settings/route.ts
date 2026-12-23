@@ -8,17 +8,15 @@ import {
 } from "@paylix/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { APIError } from "better-auth/api";
 import { z } from "zod";
 import { isUnavailableNetwork, UNAVAILABLE_NETWORK_MESSAGE } from "@/app/_lib/utxo-payments";
-import { isFresh } from "@/lib/account-rules";
 import { apiError } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
-import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isServedNetwork } from "@/lib/deployment";
-import { type ActiveOrgContext, resolveActiveOrg } from "@/lib/require-active-org";
+import { resolveActiveOrg } from "@/lib/require-active-org";
 import { clientIp } from "../_shared/client-ip";
+import { confirmIdentity } from "../_shared/confirm-identity";
 import { parseWith, readJsonBody } from "../_shared/http";
 import { requireRole } from "../_shared/roles";
 
@@ -184,7 +182,7 @@ export async function PATCH(request: Request) {
     const checked = await checkPayout(organizationId, livemode, team);
     if (!checked.ok) return checked.response;
     moved = checked.moved;
-    const denied = moved && (await confirmIdentity(request, ctx, currentPassword));
+    const denied = moved && (await confirmIdentity(request, ctx.session, { currentPassword }));
     if (denied) return denied;
   }
 
@@ -306,25 +304,4 @@ async function checkPayout(
     if (changed) moved.networks[networkKey] = changed;
   }
   return { ok: true, moved: byDefault || Object.keys(moved.networks).length > 0 ? moved : null };
-}
-
-/** A borrowed or stolen session must not be enough to send the money elsewhere. */
-async function confirmIdentity(
-  request: Request,
-  { session }: ActiveOrgContext,
-  password: string | undefined,
-): Promise<NextResponse | null> {
-  if (isFresh(session.session)) return null;
-  if (!password) {
-    return apiError("password_required", "Enter your password to change where payments go.", 403);
-  }
-  try {
-    await auth.api.verifyPassword({ body: { password }, headers: request.headers });
-    return null;
-  } catch (error) {
-    // lib/auth.ts counts the tries.
-    return error instanceof APIError && error.status === "TOO_MANY_REQUESTS"
-      ? apiError("rate_limited", error.message, 429)
-      : apiError("wrong_password", "This password is not correct.", 403);
-  }
 }
