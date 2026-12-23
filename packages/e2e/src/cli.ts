@@ -99,7 +99,8 @@ function run(patterns: string[]) {
     "--import", pathToFileURL(path.join(E2E, "src/worker-exits.mjs")).href,
     path.join(E2E, "node_modules/vitest/vitest.mjs"), "run", "--reporter=default", "--reporter=json", `--outputFile.json=${report}`,
     ...files.map((f) => `specs/${f}.spec.ts`),
-    ...(names.length > 0 ? ["-t", names.join("|")] : []),
+    // A name is taken as it is, also one with brackets.
+    ...(names.length > 0 ? ["-t", names.map((n) => n.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|")] : []),
   ], { cwd: E2E, stdio: "inherit" });
   if (status !== 0) {
     fs.rmSync(report, { force: true });
@@ -111,7 +112,7 @@ function run(patterns: string[]) {
   };
   fs.rmSync(report);
   const ran = testResults.flatMap((f) => f.assertionResults).filter((t) => t.status === "passed");
-  const unknown = names.filter((n) => !ran.some((t) => new RegExp(n).test(t.fullName)));
+  const unknown = names.filter((n) => !ran.some((t) => t.fullName.includes(n)));
   if (ran.length === 0 || unknown.length > 0) {
     console.error(`no test ran for: ${unknown.join(", ") || "this selection"}`);
     process.exit(1);

@@ -119,7 +119,7 @@ function readPage(route) {
     const anchor = page.headings.at(-1)?.anchor;
     const term = plain(text(cells[0])).trim();
     if (term && !page.terms.some((t) => t.text === term)) page.terms.push({ text: term, anchor });
-    say(`| ${cells.map((c) => inline(c).replace(/\|/g, "\\|")).join(" | ")} |`);
+    say(`| ${cells.map((c) => inline(c).replace(/[\\|]/g, "\\$&")).join(" | ")} |`);
   };
 
   const walk = (node) => {

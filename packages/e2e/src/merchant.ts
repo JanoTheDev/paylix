@@ -1,11 +1,12 @@
 /** Makes a merchant with everything a payment needs, straight in the database. */
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { NETWORKS, type NetworkKey } from "@paylix/config/networks";
 import type { Address } from "viem";
 import { labTokenAbi } from "./contracts";
 import { BUILD_ENV, labAccount } from "./env";
 import type { Lab } from "./lab";
 import { startReceiver } from "./receiver";
+import { generateApiKey } from "../../../apps/web/lib/api-key-utils";
 import { WEBHOOK_EVENTS } from "../../config/src/api-contract";
 
 export type ProductInput = {
@@ -49,7 +50,7 @@ export async function createMerchant(lab: Lab, input: { livemode?: boolean; defa
   const account = labAccount(`merchant ${id}`);
   const wallet = account.address;
   const mode = livemode ? "live" : "test";
-  const apiKey = `sk_${mode}_${randomBytes(24).toString("base64url")}`;
+  const { key: apiKey, prefix, hash } = generateApiKey("secret", mode);
   const secret = `whsec_${randomBytes(16).toString("hex")}`;
   const receiver = await startReceiver(secret);
   const email = `owner-${id}@merchant.test`;
@@ -62,7 +63,7 @@ export async function createMerchant(lab: Lab, input: { livemode?: boolean; defa
   await sql`INSERT INTO merchant_payout_wallets (organization_id, network_key, wallet_address)
     VALUES (${org}, ${chain.networkKey}, ${input.defaultWallet ? null : wallet})`;
   await sql`INSERT INTO api_keys (organization_id, name, key_hash, prefix, type, livemode)
-    VALUES (${org}, 'lab', ${createHash("sha256").update(apiKey).digest("hex")}, ${apiKey.slice(0, 12)}, 'secret', ${livemode})`;
+    VALUES (${org}, 'lab', ${hash}, ${prefix}, 'secret', ${livemode})`;
 
   const addWebhook = async (url: string, live = livemode) => {
     const [row] = await sql`INSERT INTO webhooks (organization_id, url, secret, events, livemode)
