@@ -55,8 +55,6 @@ export const POST = apiRoute({ allowKey: true, roles: PRIVILEGED_ROLES }, async 
     if (!body.ok) return body.response;
     const parsed = parseWith(createWebhookSchema, body.data);
     if (!parsed.ok) return parsed.response;
-    const denied = await confirmIdentity(request, ctx.session, body.data);
-    if (denied) return denied;
 
     const { url, events } = parsed.data;
 
@@ -64,6 +62,8 @@ export const POST = apiRoute({ allowKey: true, roles: PRIVILEGED_ROLES }, async 
     if (urlError) {
       return apiError("invalid_url", urlError);
     }
+    const denied = await confirmIdentity(request, ctx.session, body.data);
+    if (denied) return denied;
 
     if ((await db.$count(webhooks, orgScope(webhooks, ctx))) >= MAX_ENDPOINTS) {
       return apiError(

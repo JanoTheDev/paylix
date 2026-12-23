@@ -445,7 +445,7 @@ describe("roles", () => {
 
     await page.goto(`${APP_URL}/webhooks`);
     await page.getByRole("button", { name: "Add endpoint" }).click();
-    await page.getByLabel("Endpoint URL").fill("https://hook.test/old");
+    await page.getByLabel("Endpoint URL").fill("http://127.0.0.1:9/old");
     await page.getByRole("button", { name: "Select all" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Add endpoint" }).click();
     await confirm();
