@@ -25,7 +25,7 @@ export function KeyValueList({ items, className }: KeyValueListProps) {
           </dt>
           <dd
             className={cn(
-              "text-right text-sm text-foreground",
+              "min-w-0 text-right text-sm text-foreground wrap-anywhere",
               item.mono && "font-mono tabular-nums",
             )}
           >

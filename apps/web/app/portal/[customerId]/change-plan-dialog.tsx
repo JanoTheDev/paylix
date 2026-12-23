@@ -77,7 +77,7 @@ export function ChangePlanDialog({
           <DialogTitle>Change plan</DialogTitle>
           <DialogDescription>
             {startsAt
-              ? `Nothing is charged today. The new plan starts on ${formatDate(startsAt)}, when your current period ends.`
+              ? `Nothing is charged now. The new plan starts on ${formatDate(startsAt)}, when your current period ends.`
               : "The new plan starts when your current period ends."}
           </DialogDescription>
         </DialogHeader>
