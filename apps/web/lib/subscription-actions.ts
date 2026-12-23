@@ -18,6 +18,7 @@ import {
 } from "./contracts";
 import { db } from "./db";
 import { formatAmount, formatDate } from "./format";
+import { checkRateLimitAsync } from "./rate-limit";
 import { createRelayerClient, safeMessage } from "./relayer";
 import { emitSubscriptionEvent } from "./subscription-events";
 import { PERMIT2_ADDRESS } from "./typed-data";
@@ -30,6 +31,8 @@ import { type Hex, parseAbi } from "viem";
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** The contract lets this server cancel 100 a day, for all teams together. */
+const CANCELS_PER_DAY = 50;
 
 export interface Access {
   by: "merchant" | "customer";
@@ -139,6 +142,18 @@ export async function cancelNow(
   if (isTrial(sub)) {
     const ended = await cancelTrial(access, id);
     return ended.ok ? { ok: true, txHash: null } : ended;
+  }
+
+  // Each one is counted once, when it is first asked for. Customers always may.
+  if (access.by === "merchant" && sub.onChainId && !sub.isGift && !sub.cancelRequestedAt) {
+    const { ok } = await checkRateLimitAsync(`relay-cancel:${sub.organizationId}`, CANCELS_PER_DAY, DAY_MS);
+    if (!ok) {
+      return failure(
+        "rate_limited",
+        `A team can cancel ${CANCELS_PER_DAY} subscriptions a day at once. Cancel at the end of the period, or go on tomorrow.`,
+        429,
+      );
+    }
   }
 
   const asked = await change(access, id, "subscription.cancelled", (current) => {

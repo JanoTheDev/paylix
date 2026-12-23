@@ -15,6 +15,7 @@ import {
 } from "@paylix/db/schema";
 import { WEBHOOK_EVENTS } from "@paylix/config/api-contract";
 import { call, db, hex, makeCustomer, makeProduct, makeTeam, TEST_DB, type Team } from "./setup";
+import { checkRateLimitAsync, resetRateLimit } from "@/lib/rate-limit";
 import { startSubscriptionChain } from "./subscription-chain";
 
 const chain = await startSubscriptionChain();
@@ -175,6 +176,23 @@ describe.skipIf(!TEST_DB)("subscriptions", () => {
       chain.cancels = "land";
       expect((await act(sub.id, "cancel-gasless")).status).toBe(200);
       expect((await read(sub.id)).status).toBe("cancelled");
+    });
+
+    it("leaves other teams their share of what the contract cancels in a day", async () => {
+      const [first, second] = [await makeSub(), await makeSub()];
+      await resetRateLimit(`relay-cancel:${team.id}`);
+      for (let i = 0; i < 49; i++) await checkRateLimitAsync(`relay-cancel:${team.id}`, 50, DAY);
+      chain.cancels = "limit";
+      expect((await act(first.id, "cancel-gasless")).status).toBe(502);
+      expect((await act(second.id, "cancel-gasless")).status).toBe(429);
+      expect((await read(second.id)).cancelRequestedAt).toBeNull();
+      // Asked before, so it is counted already. A customer always may.
+      chain.cancels = "land";
+      expect((await act(first.id, "cancel-gasless")).status).toBe(200);
+      const { cancelNow } = await import("@/lib/subscription-actions");
+      const owns = eq(subscriptions.customerId, second.customerId);
+      expect((await cancelNow({ by: "customer", owns }, second.id)).ok).toBe(true);
+      await resetRateLimit(`relay-cancel:${team.id}`);
     });
 
     it("accepts that somebody else has just cancelled it", async () => {
