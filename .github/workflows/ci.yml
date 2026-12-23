@@ -71,6 +71,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec turbo lint typecheck build --continue
+      - name: No page loads more JavaScript than it may
+        run: node apps/web/scripts/check-size.mjs
 
   test:
     name: Tests
