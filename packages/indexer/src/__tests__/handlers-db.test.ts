@@ -820,7 +820,7 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       expect((await customerRow(known.id)).email).toBe("own@example.com");
     });
 
-    it("does not store an address for a named customer that is new", async () => {
+    it("does not store an address or a wallet for a named customer that is new", async () => {
       const session = await makeSession(team, {
         customerId: "cust_new",
         paymentLinkId: await makeLink(),
@@ -828,7 +828,7 @@ describe.skipIf(!HAS_DB)("events against Postgres", () => {
       });
       await handleEvent(paymentFor(session));
       const [row] = await db.select().from(customers).where(eq(customers.organizationId, team.id));
-      expect(row).toMatchObject({ customerId: "cust_new", email: null });
+      expect(row).toMatchObject({ customerId: "cust_new", email: null, walletAddress: null });
     });
 
     it("does not end the subscription of a customer with another wallet", async () => {

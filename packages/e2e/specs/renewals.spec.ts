@@ -1,7 +1,7 @@
 /** What happens to a running subscription. Each test has a lab of its own because it moves the clock. */
 import { afterEach, describe, expect, test } from "vitest";
 import { createBuyer } from "../src/buyer";
-import { hasKeeperRole, waitFor } from "../src/contracts";
+import { hasKeeperRole } from "../src/contracts";
 import { type Lab, startLab } from "../src/lab";
 import { createMerchant, type Merchant } from "../src/merchant";
 import { converted, DAY, MONTH, paid, pass, status, subscribed } from "../src/subscriber";
@@ -50,6 +50,30 @@ describe("renewals", { timeout: 150_000 }, () => {
       await paid(shop, count);
     }
     expect((await shop.payments()).map((p) => p.amount)).toEqual(amounts);
+  });
+
+  test.each([
+    ["once", { percent: 50, duration: "once" }, [1200, 2400, 2400]],
+    ["repeating", { percent: 50, duration: "repeating", cycles: 2 }, [1200, 1200, 2400]],
+  ] as const)("a paid subscription for two pieces with tax and a coupon for %s", async (duration, coupon, amounts) => {
+    await open(`coupon-${duration}`);
+    const buyer = await createBuyer(lab);
+    const product = await shop.product({ every: "monthly", taxRateBps: 2000 });
+    await lab.sql`UPDATE products SET allow_quantity = true WHERE id = ${product}`;
+    const checkout = await shop.checkout(product, { token: "USDC", customerId: "coupon", quantity: 2 });
+    await buyer.open(checkout);
+    await buyer.details(checkout, { email: `${buyer.id}@buyer.test`, country: "DE" });
+    expect((await buyer.coupon(checkout, await shop.coupon(coupon))).status).toBe(200);
+    const before = await buyer.balance();
+    await buyer.pay(checkout);
+    await buyer.completed(checkout);
+    for (const count of [2, 3]) {
+      await lab.advance(MONTH + 5);
+      await paid(shop, count, 60_000);
+    }
+    expect((await shop.payments()).map((p) => p.amount)).toEqual(amounts);
+    expect(before - (await buyer.balance())).toBe(BigInt(amounts.reduce((a, b) => a + b, 0)) * 10_000n);
+    await status(shop, "active");
   });
 
   test("C6 an empty wallet at the end of a trial is told, and a refill starts the subscription", async () => {
