@@ -24,13 +24,16 @@ jobs:
       - name: Nothing high or critical, but for what has no fix yet
         # toml, bigint-buffer: only in the unfinished Solana packages, which no
         # server runs. zod: old copies inside the wallet packages, in the
-        # buyer's own browser. Take a line out when its package has a fix.
+        # buyer's own browser. domutils: comes with html-to-text, whose newest version
+        # still wants the old one. It makes plain text of a mail, which we never ask
+        # for. Take a line out when its package has a fix.
         env:
           KNOWN: >-
             GHSA-82x6-q7mm-w9cf GHSA-v5mp-jgw5-2x6j GHSA-4qx8-w7c3-pj3p
             GHSA-9j65-hcg3-gc64 GHSA-9qmh-m7c6-f92p GHSA-h895-cgqg-jf52
             GHSA-3gc7-fjrx-p6mg
             GHSA-mrhx-c7xc-m3w5
+            GHSA-42h4-gpjh-8xhf GHSA-67qx-9g9r-35qr
         run: |
           pnpm audit --json > audit.json || true # 1 when it finds anything
           jq -r '.advisories[] | select(.severity == "high" or .severity == "critical")
