@@ -27,6 +27,11 @@ export default function Page() {
         ]}
       />
       <P>An [API key](/api-keys) acts as an admin, without the parts about keys, people, settings and wallets.</P>
+      <P>
+        15 minutes after signing in, some steps ask for your password again: a new or rotated key, a new webhook endpoint,
+        its address or its secret, the payout wallet, inviting an admin, changing a role, and deleting the team or your
+        account.
+      </P>
       <SectionHeading>Invitations</SectionHeading>
       <List
         items={[
@@ -38,7 +43,7 @@ export default function Page() {
       <SectionHeading>More than one team</SectionHeading>
       <P>
         One login can be in several teams; switch at the top of the menu. Teams share nothing: not products, not
-        customers, not payout wallets.
+        customers, not payout wallets. One person can start 10 teams a day.
       </P>
     </>
   );

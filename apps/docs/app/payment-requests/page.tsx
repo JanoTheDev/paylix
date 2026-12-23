@@ -31,7 +31,7 @@ export default function Page() {
       />
       <List
         items={[
-          "With `sendEmail` Paylix mails the bill. When the server sends no mail, or you switched these mails off, the answer is 409 `invalid_state` and no bill is made. Then create it without and send the link yourself.",
+          "With `sendEmail` Paylix mails the bill. When the server sends no mail, you switched these mails off, or no owner of the team has confirmed their own address, the answer is 409 `invalid_state` and no bill is made. Then create it without and send the link yourself.",
           "`dueAt` is an exact moment, so give the end of the day.",
           "The recipient gets a reminder three days before the due date and one the day after it, in days of UTC. Set `remindersEnabled` to false for none.",
           "Change an open bill in the dashboard. Buyers who have the old amount open start again.",

@@ -39,6 +39,10 @@ export default function Page() {
           ["Test faucet", "10 a minute per key and per address, once a day per wallet"],
           ["Webhook test events", "20 a minute per team"],
           ["Webhook replays", "10 a minute per endpoint"],
+          ["Cancelling subscriptions at once", "50 a day per team. Cancelling at the end of the period and customers who cancel do not count."],
+          ["Opening invoice and receipt files", "30 a minute per address"],
+          ["Starting teams", "10 a day per person"],
+          ["Size of a request", "256 KB, else 413 `body_too_large`"],
         ]}
       />
       <SectionHeading>When you get a 429</SectionHeading>

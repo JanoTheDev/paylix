@@ -452,6 +452,7 @@ are then `pnpm --filter @paylix/indexer ops stuck` and `... repair`.
 | `Paylix cannot start:` in the log of `web` | The lines below it name the settings. |
 | "Payment processing unavailable" in the dashboard | The indexer does not run or cannot read the network: `docker compose logs indexer`. |
 | `[Keeper] STOPPED` in the log of `indexer` | The contract does not accept the key. The line says which wallet it wants. |
+| A bill "cannot be mailed" although mail works | No owner of that team has confirmed their address: the owner opens their user settings and chooses **Send the link**. |
 | You sign in and land on the sign-in page again | The address is not `https`, or not the one in `BETTER_AUTH_URL`. |
 | The checkout still shows the old network | Run `docker compose up -d --build`. |
 | Postgres refuses the password on Windows | Write `127.0.0.1` instead of `localhost`. |

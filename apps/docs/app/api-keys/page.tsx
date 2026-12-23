@@ -38,7 +38,7 @@ export default function Page() {
           "**Revoke** and the next request gets 401 `unauthorized`.",
         ]}
       />
-      <P>Owners and admins can do this. Each step is in the [audit log](/audit-logs).</P>
+      <P>Owners and admins can do this. A new or rotated key asks for your password when you signed in more than 15 minutes ago. Each step is in the [audit log](/audit-logs).</P>
       <SectionHeading>Test and live are separate</SectionHeading>
       <P>
         Products, customers, payments, links, coupons, webhooks and keys belong to one mode. An id from test mode is

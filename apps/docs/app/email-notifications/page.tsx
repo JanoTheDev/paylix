@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Callout, CodeBlock, List, P, PageHeading, SectionHeading, Table } from "@/components/docs";
+import { Callout, CodeBlock, P, PageHeading, SectionHeading, Table } from "@/components/docs";
 
 export const metadata: Metadata = { title: "Emails" };
 
@@ -28,6 +28,10 @@ export default function Page() {
       <P>
         Mail needs an address: ask for it with `checkoutFields` on the product. Customers can switch reminders and receipts
         off in the mail itself or in the portal.
+      </P>
+      <P>
+        Payment requests and checkout reminders go to people who may not know you. They are only sent when an owner of the
+        team has confirmed their own address, under their user settings.
       </P>
       <SectionHeading>To your team</SectionHeading>
       <P>
