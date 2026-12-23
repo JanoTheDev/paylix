@@ -20,5 +20,5 @@ default = []
 # Reviewed in context — we gate the setter on has_one=owner, so the
 # re-initialization attack surface is limited to the owner re-asserting
 # their own AcceptedToken row.
-anchor-lang = { version = "0.30.1", features = ["init-if-needed"] }
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
 anchor-spl = "0.30.1"
