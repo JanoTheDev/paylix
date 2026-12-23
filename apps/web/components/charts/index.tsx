@@ -11,10 +11,14 @@ const loading = () => (
   </div>
 );
 
-export const RevenueChart = dynamic(
-  () => import("./revenue-chart").then((m) => m.RevenueChart),
-  { ssr: false, loading },
-);
+const revenueChart = () => import("./revenue-chart");
+// Fetches the chart code while the page is still being put together.
+if (typeof window !== "undefined") revenueChart().catch(() => {});
+
+export const RevenueChart = dynamic(() => revenueChart().then((m) => m.RevenueChart), {
+  ssr: false,
+  loading,
+});
 export const SubscriptionsChart = dynamic(
   () => import("./subscriptions-chart").then((m) => m.SubscriptionsChart),
   { ssr: false, loading },

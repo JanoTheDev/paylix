@@ -53,6 +53,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
             />
             <Bar
               dataKey="cents"
+              isAnimationActive={false}
               fill={chartTheme.series.primary}
               radius={[4, 4, 0, 0]}
             />

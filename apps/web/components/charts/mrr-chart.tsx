@@ -54,6 +54,7 @@ export function MrrChart({ data }: MrrChartProps) {
             <Area
               type="monotone"
               dataKey="mrrCents"
+              isAnimationActive={false}
               stroke={chartTheme.series.primary}
               fill={chartTheme.series.primary}
               fillOpacity={0.15}

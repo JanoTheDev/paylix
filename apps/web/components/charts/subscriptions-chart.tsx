@@ -53,6 +53,7 @@ export function SubscriptionsChart({ data }: SubscriptionsChartProps) {
             <Line
               type="monotone"
               dataKey="active"
+              isAnimationActive={false}
               name="Active"
               stroke={chartTheme.series.primary}
               strokeWidth={2}
