@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { CLIENT_IP_HEADER, getClientIp } from "@/lib/client-ip";
+import { readBodyText } from "@/lib/request-body";
 
 /**
  * better-auth counts sign-ins per address but refuses a forwarding chain it
@@ -12,13 +13,12 @@ async function handler(request: Request): Promise<Response> {
   const ip = getClientIp(request);
   if (ip !== "unknown") headers.set(CLIENT_IP_HEADER, ip);
 
-  const init: RequestInit & { duplex: "half" } = {
-    method: request.method,
-    headers,
-    body: request.body,
-    duplex: "half",
-  };
-  return auth.handler(new Request(request.url, init));
+  // Anybody may call this, and better-auth reads a body of any size.
+  const body = await readBodyText(request);
+  if (!body.ok) return body.response;
+  return auth.handler(
+    new Request(request.url, { method: request.method, headers, body: body.text || null }),
+  );
 }
 
 export { handler as GET, handler as POST };

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveTax } from "@/lib/tax-rates";
-import { apiError } from "@/lib/api-error";
+import { parseWith, readJsonBody } from "../../_shared/http";
 
 const schema = z.object({
   country: z.string().min(2).max(2),
@@ -20,14 +20,10 @@ const schema = z.object({
  * the permit flow is tax-aware.
  */
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return apiError(
-      "validation_failed",
-      parsed.error.issues.map((i) => i.message).join("; "),
-    );
-  }
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+  const parsed = parseWith(schema, body.data);
+  if (!parsed.ok) return parsed.response;
   const result = resolveTax(parsed.data);
   return NextResponse.json({ tax: result });
 }

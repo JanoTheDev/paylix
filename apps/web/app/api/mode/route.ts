@@ -3,22 +3,16 @@ import { cookies } from "next/headers";
 import { apiError } from "@/lib/api-error";
 import { resolveActiveOrg } from "@/lib/require-active-org";
 import { MODE_COOKIE_NAME, SERVED_MODES } from "@/lib/request-mode";
+import { readJsonBody } from "../_shared/http";
 
 export async function POST(request: Request) {
   const ctx = await resolveActiveOrg();
   if (!ctx.ok) return ctx.response;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: { code: "invalid_body", message: "Invalid JSON" } },
-      { status: 400 },
-    );
-  }
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
 
-  const mode = (body as { mode?: unknown } | null)?.mode;
+  const mode = (body.data as { mode?: unknown } | null)?.mode;
   if (mode !== "test" && mode !== "live") {
     return NextResponse.json(
       { error: { code: "invalid_mode", message: "mode must be 'test' or 'live'" } },
