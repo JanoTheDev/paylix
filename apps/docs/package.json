@@ -18,7 +18,7 @@
     "@paylix/config": "workspace:*",
     "clsx": "^2.1.1",
     "lucide-react": "^1.92.0",
-    "next": "^15.5.31",
+    "next": "^16.5.2",
     "react": "^19",
     "react-dom": "^19",
     "shiki": "^4.0.2",
