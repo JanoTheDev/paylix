@@ -1,3 +1,7 @@
+"use client";
+
+// Every page carries this one along. From the server, its icon would bring the
+// scripts of some other page that uses icons too, menus and all.
 import { FileQuestion } from "lucide-react";
 
 export default function NotFound() {
