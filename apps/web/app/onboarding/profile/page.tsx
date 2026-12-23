@@ -90,7 +90,10 @@ export default function ProfilePage() {
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="supportEmail">Support email</Label>
-          <Input id="supportEmail" type="email" value={form.supportEmail} onChange={(e) => setForm({ ...form, supportEmail: e.target.value })} />
+          <Input id="supportEmail" type="email" value={form.supportEmail} aria-describedby="supportEmail-hint" onChange={(e) => setForm({ ...form, supportEmail: e.target.value })} />
+          <p id="supportEmail-hint" className="text-xs text-foreground-muted">
+            Your customers can ask here. Invoices are mailed only when there is a legal name and this address.
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="country">Country (ISO-2)</Label>

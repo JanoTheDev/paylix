@@ -573,18 +573,24 @@ describe("screens", () => {
     await menu("Products");
     await page.getByText("First beans").first().waitFor();
 
-    await lab.sql`UPDATE merchant_profiles SET legal_name = '' WHERE organization_id = ${fresh.org}`;
+    await lab.sql`UPDATE merchant_profiles SET legal_name = '', support_email = '' WHERE organization_id = ${fresh.org}`;
     await page.goto(`${APP_URL}/overview`);
     const unfinished = page.getByText("Finish setting up your team");
-    await unfinished.waitFor();
-    await menu("Settings");
-    await page.getByRole("tab", { name: "Business Profile" }).click();
-    await page.getByLabel("Legal business name").fill("Beans Ltd");
-    await page.getByRole("tabpanel", { name: "Business Profile" }).getByRole("button", { name: "Save" }).click();
-    await page.getByText("Business profile saved").waitFor();
-    await menu("Overview");
-    await page.waitForURL(/\/overview/);
-    await page.getByRole("heading", { level: 1 }).waitFor();
+    const fill = async (label: string, value: string) => {
+      await unfinished.waitFor();
+      await menu("Settings");
+      await page.getByRole("tab", { name: "Business Profile" }).click();
+      await page.getByLabel(label).fill(value);
+      await page.getByRole("tabpanel", { name: "Business Profile" }).getByRole("button", { name: "Save" }).click();
+      await page.getByText("Business profile saved").first().waitFor();
+      await menu("Overview");
+      await page.waitForURL(/\/overview/);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+    };
+    await fill("Legal business name", "Beans Ltd");
+    // No invoice is mailed without this one either.
+    await page.getByText(/invoices are made but not mailed/).waitFor();
+    await fill("Support email", "help@beans.test");
     await unfinished.waitFor({ state: "detached" });
     await fresh.receiver.close();
   });

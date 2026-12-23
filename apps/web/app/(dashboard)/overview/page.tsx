@@ -18,7 +18,7 @@ export default async function OverviewPage() {
         where organization_id = ${organizationId} and livemode = ${livemode} and not is_internal) as product,
       exists (select 1 from merchant_payout_wallets where organization_id = ${organizationId}) as wallet,
       exists (select 1 from merchant_profiles
-        where organization_id = ${organizationId} and legal_name <> '') as profile`);
+        where organization_id = ${organizationId} and trim(legal_name) <> '' and trim(support_email) <> '') as profile`);
   if (!setup.product) return <OnboardingWizard />;
 
   const [sums, lost, revenue, subscriptions, recentPayments] = await Promise.all([
@@ -50,7 +50,7 @@ export default async function OverviewPage() {
           nextLabel={
             setup.profile
               ? "Add a payout wallet to get paid."
-              : "Add your company profile to enable invoicing."
+              : "Add your legal name and a support email. Without both, invoices are made but not mailed."
           }
         />
       )}
