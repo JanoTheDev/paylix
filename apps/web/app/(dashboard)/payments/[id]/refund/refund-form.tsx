@@ -382,7 +382,7 @@ export function RefundForm({
           )}
           {manual ? (
             hashForm(cents, reason)
-          ) : (
+          ) : tooMuch ? null : (
             <RefundWallet
               payment={payment}
               token={token}

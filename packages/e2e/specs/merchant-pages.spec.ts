@@ -261,7 +261,7 @@ describe("the merchant pages", () => {
     await lab.sql`UPDATE payments SET refunded_cents = 800 WHERE id = ${paid.id}`;
     await tooMuch.click();
     await old.getByText(/asks for more than what is left/).waitFor();
-    expect(await old.getByRole("button", { name: /^Send \$/ }).count()).toBe(0);
+    expect(await old.getByRole("button", { name: /^Send \$|Enter an amount/ }).count()).toBe(0);
     expect(count()).toBe(1);
     await lab.sql`UPDATE payments SET refunded_cents = 400 WHERE id = ${paid.id}`;
 
