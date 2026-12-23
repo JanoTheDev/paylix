@@ -10,27 +10,38 @@ A payment page, a dashboard and an API that you run yourself:
 
 - **Checkout.** The buyer connects a wallet and signs. Paylix sends the payment
   and pays the gas.
-- **Subscriptions.** The buyer signs once. Paylix collects every period, tries
-  again when a payment fails, and tells you.
+- **Subscriptions.** The buyer signs once. Paylix collects every period, weekly to
+  yearly, tries again when a payment fails, and tells you. With free trials, plan
+  changes, pausing, gifts and backup wallets.
 - **Nobody holds the money.** A contract moves it from the buyer to you in one
   transaction. The platform fee, 0.5% unless the operator set another, is split
   off in the same step.
 - **For developers.** A TypeScript SDK, a JSON API with an OpenAPI file, and signed
   webhooks.
-- **For everybody else.** Payment links, invoices with PDF, coupons, refunds, tax
-  rates per product, free trials, a customer portal, teams with roles.
+- **For everybody else.** Payment links, payment requests (send somebody a bill),
+  invoices with PDF, coupons, refunds and tax rates per product.
+- **For your customers.** A portal where they see their payments, change, pause or
+  cancel a plan, fix a failed payment and ask for a refund.
+- **For your team.** Roles, two-step login, analytics, CSV export, an audit log and a
+  blocklist.
 
-The contracts have automatic tests. They have **not** been audited by an outside
-company.
+**Where it stands:** Paylix is not released, and no release is planned for now. You can
+run the code yourself and try it on a test network. The contracts have automatic tests,
+but **no outside company has audited them**. What may come one day is in the
+[roadmap](#roadmap).
 
 ## Use it
 
-The [documentation](https://docs.paylix.io) starts with a
-[quickstart](https://docs.paylix.io/quickstart): from an empty account to a paid
-test order. In short:
+You need a running Paylix first: see [Run it yourself](#run-it-yourself). The
+documentation comes with it. `pnpm dev` opens it on <http://localhost:3001>, and its
+quickstart goes from an empty account to a paid test order.
+
+The SDK is not on npm. Build it from this repository, then install the file in
+your own project:
 
 ```bash
-npm install @paylix/sdk
+cd packages/sdk && pnpm pack          # makes paylix-sdk-0.2.0.tgz
+npm install /path/to/paylix-sdk-0.2.0.tgz   # in your project
 ```
 
 ```ts
@@ -65,9 +76,10 @@ deploys the contracts there.
 | BNB Chain | BNB Testnet | USDT, DAI, WETH |
 | Avalanche C-Chain | Avalanche Fuji | USDC, USDT, DAI, WETH, WBTC |
 
-Test networks have a test USDC only. Buyers pay with USDC and PYUSD without any
-gas. The other tokens need an approval once per wallet, which is a transaction of
-the buyer's own.
+Test networks have a test USDC only. Buyers pay with USDC, PYUSD, and DAI on Ethereum
+without any gas. The other tokens need an approval once per wallet, which is a
+transaction of the buyer's own. Free trials and plan changes work with USDC and PYUSD
+only.
 
 **Not available yet:** Solana, Bitcoin and Litecoin. There is early code for them in
 this repository, but no server can take payments with it.
@@ -129,6 +141,29 @@ On Windows, run the contract tests in WSL, in `packages/contracts`:
 chains, the web app and the indexer, and pays in them.
 
 To help, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Roadmap
+
+Things we may work on, not promises. Other projects come first at the moment, so there
+are no dates.
+
+**Needed before a release**
+
+- An audit of the contracts by an outside company
+- `@paylix/sdk` on npm
+- The documentation on a public address
+
+**Ideas**
+
+- Billing by usage, next to fixed prices
+- A checkout that opens in a pop-up on your own site
+- One price in dollars that the buyer can pay in any accepted token
+- Free trials and plan changes with USDT, DAI, WETH and WBTC
+- Subscriptions in DAI on Ethereum, and USDC on BNB Chain
+- Checking EU VAT numbers with the EU's own service
+- Solana, then Bitcoin and Litecoin
+
+Missing something? Open an [issue](https://github.com/JanoTheDev/paylix/issues).
 
 ## License
 
