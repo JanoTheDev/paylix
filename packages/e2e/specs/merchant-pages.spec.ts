@@ -63,8 +63,8 @@ async function sendButton(page: Page, name: RegExp) {
   const sendIt = page.getByRole("button", { name });
   // A wallet that was connected before comes back by itself a moment later.
   await sendIt.waitFor({ timeout: 3000 }).catch(() => connect.or(sendIt).first().waitFor());
-  if (await connect.isVisible()) {
-    await connect.click();
+  // It can also come back between the look and the click.
+  if ((await connect.isVisible()) && (await connect.click({ timeout: 3000 }).then(() => true, () => false))) {
     await page.getByText("Lab Wallet").first().click();
   }
   await sendIt.waitFor();
@@ -256,6 +256,40 @@ describe("the merchant pages", () => {
     expect(done.status).toBe("approved");
     expect((await shop.balance("USDC", buyer.address)) - before).toBe(7_000_000n);
   }, 180_000);
+
+  test("a connection that drops while a page loads its wallet part does not break the page", async () => {
+    const { context } = await signedIn(shop);
+    const checkout = await shop.checkout(productId, { token: "USDC", customerId: "dana" });
+    for (const address of [`payments/${payment.id}/refund`, `checkout/${checkout}`]) {
+      const page = await context.newPage();
+      let dropped = 0;
+      // Parts that a page loads later have a dot before the hash in their name.
+      await page.route(/\/chunks\/\d+\.[0-9a-f]+\.js$/, (route) =>
+        dropped++ === 0 ? route.abort("connectionreset") : route.fallback());
+      await page.goto(`${APP_URL}/${address}`);
+      await page.getByRole("button", { name: /^(Send|Pay|Connect)/ }).first().waitFor({ timeout: 15_000 });
+      expect(dropped).toBeGreaterThan(1);
+      await page.close();
+    }
+  }, 60_000);
+
+  test("a link to the same page with another question shows the answer, without another touch", async () => {
+    const [request] = await lab.sql`
+      INSERT INTO refund_requests (organization_id, livemode, payment_id, customer_id, amount)
+      SELECT organization_id, livemode, id, customer_id, 100 FROM payments WHERE id = ${payment.id} RETURNING id`;
+    const page = await (await signedIn(shop)).context.newPage();
+    const address = `payments/${payment.id}/refund`;
+    await page.goto(`${APP_URL}/${address}`);
+    await page.evaluate((id) => localStorage.setItem(`paylix:refund:${id}`,
+      JSON.stringify({ cents: 100, reason: "", txHash: null, at: new Date().toISOString(), requestId: null })), payment.id);
+    // Without the steady look in components/refresh.tsx some answers are not drawn.
+    for (let i = 0; i < 15; i++) {
+      await page.goto(`${APP_URL}/${address}?request=${request.id}`);
+      await page.getByRole("link", { name: "Go to that refund" }).click();
+      await page.getByText(/Look in your wallet whether it was sent/).waitFor({ timeout: 8000 });
+    }
+    await lab.sql`DELETE FROM refund_requests WHERE id = ${request.id}`;
+  }, 120_000);
 
   test("a refund page that was open before does not send after others did", async () => {
     const checkout = await shop.checkout(productId, { token: "USDC", customerId: "cleo" });

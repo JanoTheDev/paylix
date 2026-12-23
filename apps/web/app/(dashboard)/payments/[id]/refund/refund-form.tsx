@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-message";
 import { formatAmount, formatDate, formatDateTime } from "@/lib/format";
+import { loadAgain } from "@/lib/load-again";
 import type { RefundState } from "./state/route";
 import {
   hasChanged,
@@ -46,7 +47,7 @@ export interface RefundPayment {
 }
 
 // The wallet kit is large and only needed for sending.
-const RefundWallet = dynamic(() => import("./refund-wallet"), {
+const RefundWallet = dynamic(() => loadAgain(() => import("./refund-wallet")), {
   ssr: false,
   loading: () => (
     <Button disabled className="w-full">

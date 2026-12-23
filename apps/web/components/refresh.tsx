@@ -20,7 +20,10 @@ const Context = createContext<() => void>(() => {});
  */
 export const useRefresh = () => useContext(Context);
 
-/** In the root layout, so it goes on when the dialog that asked has closed. */
+/**
+ * In the root layout, so it goes on when the dialog that asked has closed. Links
+ * and filters can miss their answer too, so it also looks when nobody asked.
+ */
 export function RefreshProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -28,8 +31,7 @@ export function RefreshProvider({ children }: { children: ReactNode }) {
 
   // Any change makes React look again; this one draws nothing.
   useEffect(() => {
-    if (!pending) return;
-    const timer = setInterval(change, 200);
+    const timer = setInterval(change, pending ? 200 : 1000);
     return () => clearInterval(timer);
   }, [pending]);
 

@@ -10,12 +10,13 @@ import { Button } from "@/components/ui/button";
 import { formatInterval } from "@/lib/billing-intervals";
 import { errorMessage } from "@/lib/error-message";
 import { formatDate, formatDateTime } from "@/lib/format";
+import { loadAgain } from "@/lib/load-again";
 import { ChangePlanDialog } from "./change-plan-dialog";
 import type { PortalSubscription } from "./load-portal";
 import { portalFetch } from "./portal-api";
 
 /** The wallet kit is most of the page's weight, so it comes with the click. */
-const BackupWallet = dynamic(() => import("./backup-wallet"), { ssr: false });
+const BackupWallet = dynamic(() => loadAgain(() => import("./backup-wallet")), { ssr: false });
 
 const PROBLEMS: Record<string, string> = {
   insufficient_funds: "There was not enough money in the wallet.",

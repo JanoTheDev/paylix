@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { loadAgain } from "@/lib/load-again";
 import { BuyerForm, useBuyerDetails } from "./buyer-details";
 import { type Answer, createCheckoutApi, stateIn } from "./checkout-api";
 import { CompletedCard, ExpiredCard } from "./end-states";
@@ -18,7 +19,10 @@ const LoadingWallets = () => (
     Loading wallets…
   </Button>
 );
-const WalletPay = dynamic(() => import("./wallet-pay"), { ssr: false, loading: LoadingWallets });
+const WalletPay = dynamic(() => loadAgain(() => import("./wallet-pay")), {
+  ssr: false,
+  loading: LoadingWallets,
+});
 
 const isOpen = (status: CheckoutStatus) =>
   !["relaying", "completed", "expired"].includes(status);
