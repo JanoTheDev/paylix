@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AddressText } from "@/components/paykit/address-text";
 import { ConfirmDialog } from "@/components/paykit/confirm-dialog";
@@ -55,6 +55,7 @@ type Open = null | "end" | "now" | "trial" | "pause" | "resume" | "plan" | "wall
 export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged }: CardProps) {
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
   const close = () => setOpen(null);
   const { status } = sub;
   const isTrial = status === "trialing";
@@ -64,6 +65,19 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
   const canChange = running && !cancelOnly && !sub.cancelAtPeriodEnd && sub.canChange;
   const mayEndLater = settled && status === "active" && !sub.cancelAtPeriodEnd;
   const nextCharge = isTrial ? sub.trialEndsAt : sub.nextChargeDate;
+
+  // "Pay now" only asks for the payment. Look for it until it is there; after
+  // two minutes it has failed again, and the buttons come back.
+  useEffect(() => {
+    if (!paying || !failed) return;
+    const timer = setInterval(onChanged, 5000);
+    return () => clearInterval(timer);
+  }, [paying, failed, onChanged]);
+  useEffect(() => {
+    if (!paying) return;
+    const timer = setTimeout(() => setPaying(false), 120_000);
+    return () => clearTimeout(timer);
+  }, [paying]);
 
   async function post(action: string, done: string) {
     await portalFetch(action, { customerId, subscriptionId: sub.id });
@@ -137,7 +151,12 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
       {sub.beingCancelled && status !== "cancelled" && (
         <Notice>This subscription is being cancelled. No more money is taken.</Notice>
       )}
-      {settled && failed && (
+      {settled && failed && paying && (
+        <Notice title="Your payment is being taken">
+          <p>This takes a minute or two. You can leave this page, or wait here until it has arrived.</p>
+        </Notice>
+      )}
+      {settled && failed && !paying && (
         <Notice tone="warning" title="Your last payment failed">
           <p>
             {PROBLEMS[sub.problem ?? ""] ?? "The payment could not be taken."}{" "}
@@ -150,7 +169,10 @@ export function SubscriptionCard({ sub, customerId, shop, cancelOnly, onChanged 
                   size="sm"
                   disabled={busy !== null}
                   onClick={() =>
-                    run("pay", () => post("pay-now", "The payment is taken in the next minutes."))
+                    run("pay", async () => {
+                      await portalFetch("pay-now", { customerId, subscriptionId: sub.id });
+                      setPaying(true);
+                    })
                   }
                 >
                   {busy === "pay" ? "Checking…" : "Pay now"}

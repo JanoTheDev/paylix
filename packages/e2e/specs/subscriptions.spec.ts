@@ -71,6 +71,31 @@ describe("the customer portal", { timeout: 150_000 }, () => {
     expect(await buyer.balance()).toBe(40_000_000n);
   });
 
+  test("C7 the page says that a payment is on its way, and shows when it has arrived", async () => {
+    await open("c7-page");
+    const browser = await openBrowser(lab);
+    try {
+      const { buyer, customerId } = await subscribed(shop);
+      await buyer.empty();
+      await lab.advance(MONTH + 5);
+      await status(shop, "past_due", 40_000);
+      await buyer.fund("USDC", "50");
+      const { context, errors } = await browser.profile(buyer);
+      const page = await context.newPage();
+      await page.goto((await portalLink(customerId)).href);
+      await page.getByRole("button", { name: "Pay now" }).click();
+      await page.getByText("Your payment is being taken").waitFor();
+      expect(await page.getByRole("button", { name: /Pay now|Fix payment/ }).count()).toBe(0);
+      // Nobody touches the page.
+      await page.getByText("Next charge").waitFor({ timeout: 60_000 });
+      expect(await page.getByText("Your payment is being taken").count()).toBe(0);
+      expect(await shop.payments()).toHaveLength(2);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test("C7 a failed payment is fixed with another wallet, and only that one pays from then on", async () => {
     await open("c7-wallet");
     const { buyer, id, customerId } = await subscribed(shop);
