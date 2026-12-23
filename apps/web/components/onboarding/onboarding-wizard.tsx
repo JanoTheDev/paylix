@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CopyIconButton } from "@/components/paykit";
 import { errorMessage } from "@/lib/error-message";
 import { useMerchantNetworks } from "@/components/networks/use-merchant-networks";
+import { useRefresh } from "@/components/refresh";
 
 const BILLING_INTERVALS = [
   { value: "weekly", label: "Weekly" },
@@ -33,6 +34,7 @@ const STEPS = [1, 2, 3];
 
 export function OnboardingWizard() {
   const router = useRouter();
+  const refresh = useRefresh();
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -68,9 +70,9 @@ export function OnboardingWizard() {
   const created = useRef(false);
   useEffect(
     () => () => {
-      if (created.current) router.refresh();
+      if (created.current) refresh();
     },
-    [router],
+    [refresh],
   );
   const [checkoutUrl, setCheckoutUrl] = useState("");
 
@@ -474,7 +476,7 @@ export function OnboardingWizard() {
             className="mt-6"
             onClick={() => {
               router.push("/overview");
-              router.refresh();
+              refresh();
             }}
           >
             Go to dashboard

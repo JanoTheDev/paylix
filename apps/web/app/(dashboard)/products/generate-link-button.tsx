@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Link2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,10 +13,11 @@ import {
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CopyIconButton } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { errorMessage } from "@/lib/error-message";
 
 export function GenerateLinkButton({ productId }: { productId: string }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -49,7 +49,7 @@ export function GenerateLinkButton({ productId }: { productId: string }) {
       }
       setUrl(data.url);
       // Checkout Links may be kept from a visit just before, without this link.
-      router.refresh();
+      refresh();
     } catch (err) {
       setError(errorMessage(err, "The link could not be made. Please try again."));
     } finally {

@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   ActionMenu,
@@ -13,6 +12,7 @@ import {
   PageShell,
   SearchField,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/error-message";
 import { send } from "@/lib/send";
@@ -48,7 +48,7 @@ export function InvoiceTable({
   paging?: { olderHref: string | null; newestHref: string | null };
   emptyText: string;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
 
   async function resend(row: InvoiceRow) {
     try {
@@ -56,7 +56,7 @@ export function InvoiceTable({
       const sent = await send<{ ok: boolean; error?: string }>("POST", `/api/invoices/${row.id}/resend`);
       if (sent.ok) toast.success(`Sent to ${row.customerEmail}`);
       else toast.error(sent.error ?? "The mail could not be sent. Try again later.");
-      router.refresh();
+      refresh();
     } catch (err) {
       toast.error(errorMessage(err, "The mail could not be sent. Try again later."));
     }

@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   col,
@@ -11,6 +10,7 @@ import {
   PageShell,
   SecretRevealDialog,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,7 +54,7 @@ export default function WebhooksView({
   rows: { id: string; url: string; events: string[]; isActive: boolean; createdAt: Date }[];
   canManage: boolean;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [createOpen, setCreateOpen] = useState(false);
   const [secret, setSecret] = useState("");
 
@@ -99,7 +99,7 @@ export default function WebhooksView({
               const created = await send<{ secret: string }>("POST", "/api/webhooks", values);
               setCreateOpen(false);
               setSecret(created.secret);
-              router.refresh();
+              refresh();
             }}
           />
         </DialogContent>

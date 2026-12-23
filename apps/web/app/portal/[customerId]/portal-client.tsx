@@ -1,19 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { EmptyState } from "@/components/paykit/empty-state";
 import { PageHeader } from "@/components/paykit/page-header";
 import { PageShell } from "@/components/paykit/page-shell";
 import { Section } from "@/components/paykit/section";
+import { useRefresh } from "@/components/refresh";
 import { History } from "./history";
 import type { Portal } from "./load-portal";
 import { SubscriptionCard } from "./subscription-card";
 
 export function PortalClient({ portal }: { portal: Portal }) {
-  const router = useRouter();
+  const loadAnew = useRefresh();
   const [refreshing, startRefresh] = useTransition();
-  const refresh = () => startRefresh(() => router.refresh());
+  const refresh = () => startRefresh(loadAnew);
   const { customerId, shop, history } = portal;
 
   return (

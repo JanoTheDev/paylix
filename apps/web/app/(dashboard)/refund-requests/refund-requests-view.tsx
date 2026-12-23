@@ -12,6 +12,7 @@ import {
   PageShell,
 } from "@/components/paykit";
 import { PaymentDetailDrawer } from "@/components/payments/payment-detail-drawer";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { formatAmount } from "@/lib/format";
 import { send } from "@/lib/send";
@@ -51,6 +52,7 @@ export default function RefundRequestsView({
   canDecide: boolean;
 }) {
   const router = useRouter();
+  const refresh = useRefresh();
   const [declining, setDeclining] = useState<Row | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
 
@@ -148,7 +150,7 @@ export default function RefundRequestsView({
           await send("POST", `/api/refund-requests/${declining?.id}/decline`, {
             reason: read("reason"),
           });
-          router.refresh();
+          refresh();
         }}
       >
         <Field

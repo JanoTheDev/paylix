@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   Sheet,
   SheetContent,
@@ -15,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MetadataEditor } from "@/components/metadata-editor";
+import { useRefresh } from "@/components/refresh";
 import { errorMessage } from "@/lib/error-message";
 import { send } from "@/lib/send";
 
@@ -44,7 +44,7 @@ const EMPTY: FormState = {
 };
 
 export function CreateCustomerSheet({ open, onOpenChange }: Props) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [form, setForm] = useState<FormState>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>("");
@@ -80,7 +80,7 @@ export function CreateCustomerSheet({ open, onOpenChange }: Props) {
       });
       reset();
       onOpenChange(false);
-      router.refresh();
+      refresh();
     } catch (err) {
       setError(errorMessage(err, "The customer could not be added. Please try again."));
       setSaving(false);

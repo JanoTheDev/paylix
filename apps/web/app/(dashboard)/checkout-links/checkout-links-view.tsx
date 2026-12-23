@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   col,
@@ -13,6 +12,7 @@ import {
   PageShell,
   SearchField,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -69,7 +69,7 @@ export default function CheckoutLinksView({
   products: ProductOption[];
   searched: boolean;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [createOpen, setCreateOpen] = useState(false);
   const [made, setMade] = useState("");
 
@@ -110,7 +110,7 @@ export default function CheckoutLinksView({
             cancelUrl: read("cancelUrl"),
           });
           setMade(answer.url);
-          router.refresh();
+          refresh();
         }}
       >
         <ProductField products={products} />

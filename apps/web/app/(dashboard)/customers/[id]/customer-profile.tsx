@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { MetadataEditor } from "@/components/metadata-editor";
+import { useRefresh } from "@/components/refresh";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
@@ -33,7 +33,7 @@ const FIELDS = [
 ] as const;
 
 export function CustomerProfile({ customer }: { customer: Profile }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [metadata, setMetadata] = useState(customer.metadata);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -52,7 +52,7 @@ export function CustomerProfile({ customer }: { customer: Profile }) {
         metadata,
       });
       toast.success("Customer saved");
-      router.refresh();
+      refresh();
     } catch (err) {
       setError(errorMessage(err, "The customer could not be saved. Please try again."));
     } finally {

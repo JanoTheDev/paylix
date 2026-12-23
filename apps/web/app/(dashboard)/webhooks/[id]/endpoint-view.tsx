@@ -23,6 +23,7 @@ import {
   Section,
   StatusBadge,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -94,6 +95,7 @@ export default function EndpointView({
   paging: { olderHref: string | null; newestHref: string | null };
 }) {
   const router = useRouter();
+  const refresh = useRefresh();
   const api = `/api/webhooks/${endpoint.id}`;
   const [dialog, setDialog] = useState<"edit" | "test" | "rotate" | "delete" | null>(null);
   const [picked, setPicked] = useState("");
@@ -109,7 +111,7 @@ export default function EndpointView({
     setBusy(true);
     try {
       await work();
-      router.refresh();
+      refresh();
     } catch (err) {
       toast.error(errorMessage(err, "That did not work. Please try again."));
     } finally {
@@ -186,7 +188,7 @@ export default function EndpointView({
         <FilterBar>
           <FilterSelect name="status" label="Status" all="All" options={STATUSES} />
           <FilterSelect name="event" label="Event" all="All events" options={EVENTS} />
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => router.refresh()}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
             Refresh
           </Button>
         </FilterBar>
@@ -263,7 +265,7 @@ export default function EndpointView({
               await send("PATCH", api, values);
               close();
               toast.success("Endpoint saved");
-              router.refresh();
+              refresh();
             }}
           />
         </DialogContent>
@@ -343,7 +345,7 @@ export default function EndpointView({
         onConfirm={async () => {
           await send("DELETE", api);
           router.push("/webhooks");
-          router.refresh();
+          refresh();
         }}
       />
     </PageShell>

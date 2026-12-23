@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   CalendarClock,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 import { ActionMenu, ConfirmDialog } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Field, FormDialog } from "@/app/(dashboard)/form-dialog";
 import { errorMessage } from "@/lib/error-message";
 import { formatDate } from "@/lib/format";
@@ -46,14 +46,14 @@ export function SubscriptionActionsMenu({
   cancelScheduledBy,
   canManage,
 }: Props) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [dialog, setDialog] = useState<"cancel" | "period-end" | "free" | "move" | null>(null);
   const [busy, setBusy] = useState(false);
 
   /** Throws what went wrong, in words to show. */
   async function post(action: string, body?: unknown) {
     await send("POST", `/api/subscriptions/${subscriptionId}/${action}`, body);
-    router.refresh();
+    refresh();
   }
 
   async function change(action: "pause" | "resume" | "resume-schedule", done: string) {

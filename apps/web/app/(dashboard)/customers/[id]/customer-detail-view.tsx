@@ -3,7 +3,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -15,6 +14,7 @@ import {
   Section,
 } from "@/components/paykit";
 import { PaymentDetailDrawer } from "@/components/payments/payment-detail-drawer";
+import { useRefresh } from "@/components/refresh";
 import { SubscriptionActionsMenu } from "@/components/subscriptions/subscription-actions-menu";
 import { TrialActionButton } from "@/components/subscriptions/trial-action-button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -141,7 +141,7 @@ export default function CustomerDetailView({
   shown,
   canManage,
 }: Props) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [giftOpen, setGiftOpen] = useState(false);
   const deleted = customer.deletedAt !== null;
@@ -250,7 +250,7 @@ export default function CustomerDetailView({
             ...(until ? { expiresAt: `${until}T23:59:59.999Z` } : {}),
           });
           toast.success("Subscription given");
-          router.refresh();
+          refresh();
         }}
       >
         <ProductField products={plans} />

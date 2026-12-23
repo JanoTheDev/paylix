@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LIST_RESETS } from "@/app/(dashboard)/list-filters";
 import { Button } from "@/components/ui/button";
@@ -15,6 +14,7 @@ import {
   SearchField,
   col,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { errorMessage } from "@/lib/error-message";
 import { GenerateLinkButton } from "./generate-link-button";
 
@@ -70,7 +70,7 @@ interface ProductsViewProps {
 }
 
 export default function ProductsView({ rows, paging, searched }: ProductsViewProps) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [archiving, setArchiving] = useState<ProductRow | null>(null);
 
   async function archive(product: ProductRow) {
@@ -78,7 +78,7 @@ export default function ProductsView({ rows, paging, searched }: ProductsViewPro
     if (!res.ok) {
       throw new Error(errorMessage(await res.json().catch(() => null), "Please try again."));
     }
-    router.refresh();
+    refresh();
   }
 
   const actions = col.actions<ProductRow>((row) => (

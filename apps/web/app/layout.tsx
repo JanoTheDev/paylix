@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { RefreshProvider } from "@/components/refresh";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
@@ -26,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`dark ${geistSans.variable} ${geistMono.variable}`}>
       <body className="bg-background text-foreground antialiased min-h-screen">
-        {children}
+        <RefreshProvider>{children}</RefreshProvider>
         <Toaster />
       </body>
     </html>

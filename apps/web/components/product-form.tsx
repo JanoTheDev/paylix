@@ -35,6 +35,7 @@ import {
   useMerchantNetworks,
   type PaymentType,
 } from "@/components/networks/use-merchant-networks";
+import { useRefresh } from "@/components/refresh";
 import { useWorkspace } from "@/components/workspace";
 import { errorMessage } from "@/lib/error-message";
 
@@ -165,6 +166,7 @@ interface ProductFormProps {
 
 export function ProductForm({ initialData, mode }: ProductFormProps) {
   const router = useRouter();
+  const refresh = useRefresh();
   const [error, setError] = useState("");
   // What exists for trying things out is shown in test mode, or when it is in use.
   const testMode = useWorkspace().mode === "test";
@@ -410,7 +412,7 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
       }
       toast.success(mode === "edit" ? "Product saved" : "Product created");
       router.push("/products");
-      router.refresh();
+      refresh();
     } catch (err) {
       setError(errorMessage(err, "The product could not be saved. Please try again."));
       toast.error(

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { OnboardingStepper } from "@/components/onboarding-stepper";
 import { CopyableField } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { ConfirmAddressNotice } from "@/components/settings/security-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,13 +32,14 @@ async function invite(row: Row): Promise<Row> {
 
 export default function InvitePage() {
   const router = useRouter();
+  const refresh = useRefresh();
   const [rows, setRows] = useState(() => [makeRow(), makeRow(), makeRow()]);
   const [submitting, setSubmitting] = useState(false);
   const [addressToConfirm, setAddressToConfirm] = useState<string | null>(null);
   /** The dashboard may be kept from before the setup. */
   function toDashboard() {
     router.push("/overview");
-    router.refresh();
+    refresh();
   }
   const links = rows.filter((r) => r.link);
 

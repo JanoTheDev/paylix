@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -15,6 +14,7 @@ import {
   PageShell,
   SearchField,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
@@ -48,7 +48,7 @@ export default function PaymentLinksView({
   products: ProductOption[];
   searched: boolean;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [archiving, setArchiving] = useState<Row | null>(null);
@@ -109,7 +109,7 @@ export default function PaymentLinksView({
                 label: "Make active again",
                 onSelect: () =>
                   void send("PATCH", `/api/payment-links/${row.id}`, { isActive: true }).then(
-                    () => router.refresh(),
+                    refresh,
                     (err) => toast.error(errorMessage(err, "Please try again.")),
                   ),
               },
@@ -181,7 +181,7 @@ export default function PaymentLinksView({
             ...(max ? { maxRedemptions: Number(max) } : {}),
           });
           toast.success("Payment link created");
-          router.refresh();
+          refresh();
         }}
       >
         {fields()}
@@ -197,7 +197,7 @@ export default function PaymentLinksView({
             name: read("name"),
             maxRedemptions: max ? Number(max) : null,
           });
-          router.refresh();
+          refresh();
         }}
       >
         {editing && fields(editing)}
@@ -211,7 +211,7 @@ export default function PaymentLinksView({
         variant="destructive"
         onConfirm={async () => {
           await send("DELETE", `/api/payment-links/${archiving?.id}`);
-          router.refresh();
+          refresh();
         }}
       />
     </PageShell>

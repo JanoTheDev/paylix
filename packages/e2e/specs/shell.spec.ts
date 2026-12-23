@@ -213,6 +213,20 @@ describe("the dashboard frame", () => {
     await rows.nth(before).waitFor();
   });
 
+  test("a page that loads itself anew shows it, without another touch", async () => {
+    const page = await (await signedIn(shop)).context.newPage();
+    await page.goto(`${APP_URL}/webhooks/${shop.webhookId}`);
+    const button = page.getByRole("button", { name: "Refresh" });
+    await button.waitFor();
+    await page.waitForLoadState("networkidle");
+    // Without components/refresh.tsx about every fourth answer is not drawn.
+    for (let i = 1; i <= 20; i++) {
+      await lab.sql`UPDATE webhooks SET url = ${`https://shop-${i}.test/hook`} WHERE id = ${shop.webhookId}`;
+      await button.click();
+      await page.getByText(`https://shop-${i}.test/hook`).first().waitFor({ timeout: 5000 });
+    }
+  });
+
   test("the mode this server cannot serve is not offered, whatever an old cookie says", async () => {
     const { context } = await signedIn(shop, {}, "paylix_mode=test");
     const page = await context.newPage();

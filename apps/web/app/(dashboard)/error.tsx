@@ -1,8 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { startTransition } from "react";
 import { PageShell, PageHeader, ErrorState } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 
 export default function DashboardError({
   error,
@@ -11,7 +11,7 @@ export default function DashboardError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   return (
     <PageShell>
       <PageHeader
@@ -28,7 +28,7 @@ export default function DashboardError({
         onRetry={() =>
           // reset() alone draws the same failed answer of the server again.
           startTransition(() => {
-            router.refresh();
+            refresh();
             reset();
           })
         }

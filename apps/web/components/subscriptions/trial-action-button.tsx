@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ConfirmDialog, ActionMenu } from "@/components/paykit";
 import type { ActionItem } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Field, FormDialog } from "@/app/(dashboard)/form-dialog";
 import { errorMessage } from "@/lib/error-message";
 import { send } from "@/lib/send";
@@ -24,7 +24,7 @@ export function TrialActionButton({
   productName,
   canManage,
 }: TrialActionButtonProps) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const [extending, setExtending] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,7 +32,7 @@ export function TrialActionButton({
   /** Throws what went wrong, in words to show. */
   async function post(path: string, body?: unknown) {
     await send("POST", `/api/subscriptions/${subscriptionId}/${path}`, body);
-    router.refresh();
+    refresh();
   }
 
   async function handleRetry() {

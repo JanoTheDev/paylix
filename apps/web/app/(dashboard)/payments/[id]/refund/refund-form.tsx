@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AddressText, ConfirmDialog, HashText, KeyValueList } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,8 +82,9 @@ export function RefundForm({
   request: { id: string; amount: number; reason: string | null } | null;
 }) {
   const router = useRouter();
-  // router.refresh() sometimes gets the new amounts and does not show them until
-  // something else on the page changes, so the form keeps what the server said.
+  const refresh = useRefresh();
+  // What the server says right before a transfer counts at once, also when the
+  // page cannot be loaded anew.
   const [seen, setSeen] = useState<{ of: RefundPayment; cents: number } | null>(null);
   const refundedCents = seen?.of === payment ? seen.cents : payment.refundedCents;
   const left = payment.amount - refundedCents;
@@ -184,7 +186,7 @@ export function RefundForm({
           );
           if (here.current) {
             router.push(back);
-            router.refresh();
+            refresh();
           }
           return;
         }
@@ -410,7 +412,7 @@ export function RefundForm({
                 }
                 if (state.refundedCents !== refundedCents) {
                   setSeen({ of: payment, cents: state.refundedCents });
-                  router.refresh();
+                  refresh();
                   return "This payment was refunded in the meantime. Nothing was sent. Check the amounts before you go on.";
                 }
                 const next = { cents, reason, txHash: null, at: new Date().toISOString(), requestId };

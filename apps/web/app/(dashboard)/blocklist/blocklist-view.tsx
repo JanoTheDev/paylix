@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   ActionMenu,
@@ -13,6 +12,7 @@ import {
   PageShell,
   SearchField,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { send } from "@/lib/send";
@@ -48,7 +48,7 @@ export default function BlocklistView({
   searched: boolean;
   canManage: boolean;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [addOpen, setAddOpen] = useState(false);
   const [type, setType] = useState<Row["type"]>("wallet");
   const [removing, setRemoving] = useState<Row | null>(null);
@@ -111,7 +111,7 @@ export default function BlocklistView({
             value: read("value"),
             reason: read("reason"),
           });
-          router.refresh();
+          refresh();
         }}
       >
         <Field label="Type">
@@ -150,7 +150,7 @@ export default function BlocklistView({
         variant="destructive"
         onConfirm={async () => {
           await send("DELETE", `/api/blocklist/${removing?.id}`);
-          router.refresh();
+          refresh();
         }}
       />
     </PageShell>

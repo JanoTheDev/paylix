@@ -1,7 +1,6 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -14,6 +13,7 @@ import {
   PageShell,
   SearchField,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatAmount, formatDate } from "@/lib/format";
@@ -57,7 +57,7 @@ export default function CouponsView({
   paging: { olderHref: string | null; newestHref: string | null };
   searched: boolean;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [createOpen, setCreateOpen] = useState(false);
   const [type, setType] = useState<Coupon["type"]>("percent");
   const [duration, setDuration] = useState<Coupon["duration"]>("once");
@@ -173,7 +173,7 @@ export default function CouponsView({
             firstTimeCustomerOnly: read("firstTime") === "on",
           });
           toast.success("Coupon created");
-          router.refresh();
+          refresh();
         }}
       >
         <Field label="Code" name="code" required minLength={2} maxLength={40} placeholder="SPRING25" />
@@ -262,7 +262,7 @@ export default function CouponsView({
         variant="destructive"
         onConfirm={async () => {
           await send("DELETE", `/api/coupons/${archiving?.id}`);
-          router.refresh();
+          refresh();
         }}
       />
     </PageShell>

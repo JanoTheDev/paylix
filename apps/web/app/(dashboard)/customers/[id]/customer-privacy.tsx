@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog, ExportButton, Section } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Button } from "@/components/ui/button";
 import { send } from "@/lib/send";
 
@@ -19,13 +20,14 @@ export function CustomerPrivacy({
   charging: string[];
 }) {
   const router = useRouter();
+  const refresh = useRefresh();
   const [dialog, setDialog] = useState<"delete" | "erase" | null>(null);
 
   async function remove(erase: boolean) {
     await send("POST", `/api/customers/${id}/delete`, erase ? { erase: true } : {});
     toast.success(erase ? "Personal data erased" : "Customer deleted");
     router.push("/customers");
-    router.refresh();
+    refresh();
   }
 
   return (

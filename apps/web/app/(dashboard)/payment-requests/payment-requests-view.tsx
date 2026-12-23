@@ -2,7 +2,6 @@
 
 import type { PaymentRequestLine } from "@paylix/db/schema";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -19,6 +18,7 @@ import {
   SearchField,
   StatusBadge,
 } from "@/components/paykit";
+import { useRefresh } from "@/components/refresh";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
@@ -93,7 +93,7 @@ export default function PaymentRequestsView({
   filtered: boolean;
   exportHref: string;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<RequestRow | null>(null);
   const [voiding, setVoiding] = useState<RequestRow | null>(null);
@@ -266,7 +266,7 @@ export default function PaymentRequestsView({
           toast.success(
             sendEmail ? "Request created. The mail is on its way." : "Request created. Copy its link from the list.",
           );
-          router.refresh();
+          refresh();
         }}
       >
         <RequestFields coins={coins} canMail={canMail} />
@@ -288,7 +288,7 @@ export default function PaymentRequestsView({
               Object.entries(body).map(([name, value]) => [name, value ?? null]),
             ),
           );
-          router.refresh();
+          refresh();
         }}
       >
         {editing && <RequestFields row={editing} coins={coins} canMail={canMail} />}
@@ -302,7 +302,7 @@ export default function PaymentRequestsView({
         variant="destructive"
         onConfirm={async () => {
           await send("POST", `/api/payment-requests/${voiding?.id}/void`);
-          router.refresh();
+          refresh();
         }}
       />
     </PageShell>

@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import { LoadingState, PageShell } from "@/components/paykit";
 import { sectionOf } from "@/components/nav-items";
+import { useRefresh } from "@/components/refresh";
 import { errorMessage } from "@/lib/error-message";
 import type { OrgRole } from "@/lib/require-active-org";
 
@@ -54,7 +55,7 @@ export function Workspace({
   ...info
 }: WorkspaceInfo & { children: ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const refresh = useRefresh();
   const identity = `${info.user.email}:${info.teamId}:${info.mode}`;
   const [switching, setSwitching] = useState(false);
   const tabs = useRef<BroadcastChannel | null>(null);
@@ -95,7 +96,7 @@ export function Workspace({
       // No answer: the server may have switched all the same.
       if (err instanceof TypeError) return leaveTo(sectionOf(pathname));
       setSwitching(false);
-      router.refresh();
+      refresh();
       toast.error(errorMessage(err, "Could not switch. Please try again."));
     }
   }

@@ -1,8 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { startTransition } from "react";
 import { ErrorState } from "@/components/paykit/feedback";
+import { useRefresh } from "@/components/refresh";
 
 export default function PageError({
   error,
@@ -11,7 +11,7 @@ export default function PageError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col justify-center px-4 py-12">
       <ErrorState
@@ -21,7 +21,7 @@ export default function PageError({
         onRetry={() =>
           // reset() alone draws the same failed answer of the server again.
           startTransition(() => {
-            router.refresh();
+            refresh();
             reset();
           })
         }
