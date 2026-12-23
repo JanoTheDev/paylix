@@ -30,10 +30,8 @@ async function portalLink(customerId: string): Promise<URL> {
 async function signIn(customerId: string) {
   const link = await portalLink(customerId);
   const id = link.pathname.split("/").pop();
-  const session = await fetch(
-    `${lab.url}/api/portal/session?${new URLSearchParams({ customerId: id!, token: link.searchParams.get("token")! })}`,
-    { redirect: "manual" },
-  );
+  const session = await fetch(lab.url + link.pathname + link.search, { redirect: "manual" });
+  expect(session.headers.get("location")).toBe(link.pathname);
   const cookie = session.headers.getSetCookie()[0].split(";")[0];
   return async (method: "GET" | "POST", path: string, values: Record<string, unknown> = {}) => {
     const body = { customerId: id, ...values };

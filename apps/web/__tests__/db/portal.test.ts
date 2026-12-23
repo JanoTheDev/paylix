@@ -47,7 +47,7 @@ const { portalCookieName } = await import("@/lib/portal-auth");
 const { __clearAllBuckets } = await import("@/lib/rate-limit");
 const typed = await import("@/lib/typed-data");
 const relay = await import("@/app/api/checkout/[id]/relay/route");
-const session = await import("@/app/api/portal/session/route");
+const session = await import("@/app/api/portal/session/[customerId]/route");
 const link = await import("@/app/api/portal/link/route");
 const data = await import("@/app/api/portal/[customerId]/route");
 const change = await import("@/app/api/portal/change-subscription/route");
@@ -149,11 +149,13 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
 
   describe("signing in", () => {
     const open = (customerId: string, token: string) =>
-      session.GET(new Request(`http://test/api/portal/session?${new URLSearchParams({ customerId, token })}`));
+      session.GET(new Request(`http://test/portal/${customerId}?token=${token}`), {
+        params: Promise.resolve({ customerId }),
+      });
 
     it("swaps the token for a cookie and leaves it out of the address", async () => {
       const customer = await makeCustomer(team);
-      const response = open(customer.id, signPortalToken(customer.id));
+      const response = await open(customer.id, signPortalToken(customer.id));
       expect(response.status).toBe(303);
       expect(response.headers.get("location")).toBe(`/portal/${customer.id}`);
       const cookie = response.headers.get("set-cookie") ?? "";
@@ -170,16 +172,16 @@ describe.skipIf(!TEST_DB)("customer portal", () => {
     it("gives no cookie for a wrong, an old or somebody else's token", async () => {
       const customer = await makeCustomer(team);
       for (const token of ["x", signPortalToken(customer.id, -1), signPortalToken(randomUUID())]) {
-        expect(open(customer.id, token).headers.get("set-cookie")).toBeNull();
+        expect((await open(customer.id, token)).headers.get("set-cookie")).toBeNull();
       }
     });
 
-    it("links live a day at most", () => {
+    it("links live a day at most", async () => {
       vi.useFakeTimers({ now: Date.now() });
       const id = randomUUID();
       const token = signPortalToken(id);
       vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
-      const cookie = open(id, token).headers.get("set-cookie");
+      const cookie = (await open(id, token)).headers.get("set-cookie");
       vi.useRealTimers();
       expect(cookie).toBeNull();
     });

@@ -23,6 +23,15 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ["radix-ui"],
   },
   headers: async () => securityHeaders(),
+  // A portal link signs in with its first answer: from the page itself it would
+  // take one more trip to the server.
+  rewrites: async () => [
+    {
+      source: "/portal/:customerId",
+      has: [{ type: "query", key: "token" }],
+      destination: "/api/portal/session/:customerId",
+    },
+  ],
   webpack: (config, { webpack }) => {
     config.externals.push("pino-pretty", "lokijs", "encoding");
     // @wagmi/connectors statically imports several optional peer deps
