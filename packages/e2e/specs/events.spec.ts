@@ -21,6 +21,8 @@ async function payUnseen(name: string) {
   const { txHash } = await buyer.pay(checkout);
   const receipt = await lab.live.client.waitForTransactionReceipt({ hash: txHash! });
   expect(receipt.status).toBe("success");
+  // The tools take only what is confirmed.
+  await lab.live.client.mine({ blocks: 5 });
   return { buyer, checkout, receipt };
 }
 

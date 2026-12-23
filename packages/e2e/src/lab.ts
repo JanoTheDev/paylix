@@ -5,7 +5,7 @@
  * may stop its parts, break its RPC or move its clock.
  */
 import { type ChildProcess, fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -78,12 +78,19 @@ export async function sweep(all = false) {
   if (ids.length > 0) await docker("rm", "-f", ...ids).catch(() => {});
 }
 
+/**
+ * Below the ports that systems hand out by themselves (from 32768 or 49152): one
+ * of those can go to a container or a connection before the web app takes it.
+ */
 async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address() as net.AddressInfo;
-  await new Promise((r) => server.close(r));
-  return port;
+  for (;;) {
+    const port = randomInt(20_000, 32_000);
+    const server = net.createServer();
+    const free = await new Promise<boolean>((r) => server.once("error", () => r(false)).listen(port, "127.0.0.1", () => r(true)));
+    if (!free) continue;
+    await new Promise((r) => server.close(r));
+    return port;
+  }
 }
 
 export type Lab = Awaited<ReturnType<typeof startLab>>;

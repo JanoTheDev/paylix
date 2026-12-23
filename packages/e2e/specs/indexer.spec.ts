@@ -68,6 +68,8 @@ describe("an imperfect chain", { timeout: 150_000 }, () => {
     const from = await lab.live.client.getBlockNumber();
     await lab.live.client.mine({ blocks: 5 });
     const head = await lab.live.client.getBlockNumber();
+    // So that `head` itself is confirmed too.
+    await lab.live.client.mine({ blocks: 5 });
     await lab.sql`UPDATE system_status SET value = ${head.toString()} WHERE key LIKE 'cursor%'`;
     const range = ["rescan", "--network", lab.live.networkKey, "--from", String(from - 2n), "--to", String(head)];
     await lab.tool("ops", ...range);

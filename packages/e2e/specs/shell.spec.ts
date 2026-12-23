@@ -292,6 +292,8 @@ describe("the dashboard frame", () => {
     for (const path of paths) {
       await page.goto(APP_URL + path);
       await page.getByRole("heading", { level: 1 }).waitFor();
+      // Leaving while the menu still fetches ahead makes Next complain about the broken request.
+      await page.waitForLoadState("networkidle");
     }
     expect(errors).toEqual([]);
   });
