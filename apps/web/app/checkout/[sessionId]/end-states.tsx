@@ -6,7 +6,7 @@ import { CheckCircle2, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatAmount, formatDateTime } from "@/lib/format";
 import { chargeText, TestBadge } from "./order-summary";
-import type { Checkout } from "./types";
+import type { Checkout, CheckoutSubscription } from "./types";
 
 /** One message in the middle of the page, with what to do next below it. */
 export function StateCard({
@@ -30,6 +30,28 @@ export function StateCard({
   );
 }
 
+/** Loads the same address again, with its key. */
+export const TryAgain = () => (
+  <Button size="xl" onClick={() => window.location.reload()}>
+    Try again
+  </Button>
+);
+
+/** What a paid subscription says once it no longer simply runs. */
+const TROUBLED: Partial<Record<CheckoutSubscription["status"], [title: string, text: string]>> = {
+  paused: ["Your subscription is paused", "No payments are taken until it goes on."],
+  past_due: [
+    "A payment is missing",
+    "The last payment could not be taken. The shop can tell you how to go on.",
+  ],
+  trial_conversion_failed: [
+    "A payment is missing",
+    "The first payment after the free trial could not be taken. The shop can tell you how to go on.",
+  ],
+  cancelled: ["This subscription has ended", "No more payments are taken for it."],
+  expired: ["This subscription has ended", "No more payments are taken for it."],
+};
+
 export function CompletedCard({
   checkout,
   portalUrl,
@@ -39,14 +61,22 @@ export function CompletedCard({
   portalUrl: string | null;
   redirecting: boolean;
 }) {
-  const { token, type, state, trialEndsAt, successUrl, change } = checkout;
+  const { token, type, state, subscription, successUrl, change } = checkout;
   const isSubscription = type === "subscription";
   const total = token && formatAmount(state.amount, token);
   let title = "Payment confirmed";
   let text = total ? `Your payment of ${total} has arrived.` : "Your payment has arrived.";
-  if (trialEndsAt) {
+  const trialEndsAt = subscription?.status === "trialing" && subscription.trialEndsAt;
+  const troubled = subscription && TROUBLED[subscription.status];
+  if (troubled) {
+    [title, text] = troubled;
+  } else if (trialEndsAt) {
     title = change ? "Your change is confirmed" : "Your free trial has started";
     text = `Nothing was charged. The first payment${total ? ` of ${total}` : ""} is taken on ${formatDateTime(trialEndsAt)}, unless you cancel before.`;
+  } else if (isSubscription && !subscription) {
+    // Without the key nobody hears how the subscription is doing.
+    title = "Order confirmed";
+    text = "This checkout is completed.";
   } else if (isSubscription) {
     title = "Your subscription is active";
     text = token
@@ -55,7 +85,13 @@ export function CompletedCard({
   }
   return (
     <StateCard
-      icon={<CheckCircle2 size={40} strokeWidth={1.5} className="text-success" />}
+      icon={
+        troubled ? (
+          <Clock size={40} strokeWidth={1.5} className="text-warning" />
+        ) : (
+          <CheckCircle2 size={40} strokeWidth={1.5} className="text-success" />
+        )
+      }
       title={title}
       actions={
         (successUrl || portalUrl) && (

@@ -8,18 +8,17 @@ import { Card } from "@/components/ui/card";
 import { BuyerForm, useBuyerDetails } from "./buyer-details";
 import { type Answer, createCheckoutApi, stateIn } from "./checkout-api";
 import { CompletedCard, ExpiredCard } from "./end-states";
+import { hideLinkKey } from "./link-key";
 import { OrderSummary } from "./order-summary";
 import { CouponBox, CurrencyPicker } from "./pay-options";
 import type { Checkout, CheckoutStatus } from "./types";
 
-const WalletPay = dynamic(() => import("./wallet-pay"), {
-  ssr: false,
-  loading: () => (
-    <Button size="xl" disabled>
-      Loading wallets…
-    </Button>
-  ),
-});
+const LoadingWallets = () => (
+  <Button size="xl" disabled>
+    Loading wallets…
+  </Button>
+);
+const WalletPay = dynamic(() => import("./wallet-pay"), { ssr: false, loading: LoadingWallets });
 
 const isOpen = (status: CheckoutStatus) =>
   !["relaying", "completed", "expired"].includes(status);
@@ -31,15 +30,23 @@ function withAnswer(checkout: Checkout, body: Record<string, unknown>): Checkout
     state.tokenSymbol === checkout.token?.symbol
       ? checkout.token
       : (checkout.prices.find((p) => p.token.symbol === state.tokenSymbol)?.token ?? null);
-  const coupon =
-    typeof body.duration === "string"
-      ? {
-          duration: body.duration,
-          durationInCycles: (body.durationInCycles as number | null) ?? null,
-        }
-      : checkout.coupon;
-  const bill = "bill" in body ? (body.bill as Checkout["bill"]) : checkout.bill;
-  return { ...checkout, state, token, coupon, bill };
+  const kept = <K extends "coupon" | "bill" | "subscription">(key: K) =>
+    key in body ? (body[key] as Checkout[K]) : checkout[key];
+  return {
+    ...checkout,
+    state,
+    token,
+    // The answer to a code names its length; the checkout itself holds it as `coupon`.
+    coupon:
+      typeof body.duration === "string"
+        ? {
+            duration: body.duration,
+            durationInCycles: (body.durationInCycles as number | null) ?? null,
+          }
+        : kept("coupon"),
+    bill: kept("bill"),
+    subscription: kept("subscription"),
+  };
 }
 
 export function CheckoutClient({
@@ -58,6 +65,9 @@ export function CheckoutClient({
 
   const [editable, setEditable] = useState(true);
   const [paying, setPaying] = useState(false);
+  /** How many changes of the coin or the coupon are under way. */
+  const [changing, setChanging] = useState(0);
+  const [keyHidden, setKeyHidden] = useState(false);
   const [seen, setSeen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
@@ -110,6 +120,16 @@ export function CheckoutClient({
     initial: initial.buyer,
     onSaved,
   });
+
+  // Before any wallet code runs, and after Next has taken over the address: it
+  // would put back the one it started with.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      hideLinkKey(checkoutKey);
+      setKeyHidden(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [checkoutKey]);
 
   // Says that the buyer is here, which also opens the checkout for changes.
   useEffect(() => {
@@ -188,7 +208,8 @@ export function CheckoutClient({
 
   const { token, network, product } = checkout;
   const offline = useProcessingOffline(network?.key ?? null, open && !paying);
-  const trial = product.trialSeconds > 0 && trialRefused === null;
+  // What is being paid already is no free trial.
+  const trial = open && product.trialSeconds > 0 && trialRefused === null;
 
   if (status === "completed") {
     return (
@@ -205,7 +226,9 @@ export function CheckoutClient({
   if (needs.country) blocked = "Fill in your country (two letters) to go on.";
   else if (needs.email) blocked = "Fill in your email address to start the free trial.";
   // Without the key from the link nothing can be filled in or chosen.
-  const linkIncomplete = !editable && (blocked !== null || !token);
+  const linkIncomplete =
+    !editable && (blocked !== null || !token || checkout.change !== null);
+  if (changing > 0) blocked = "Your order is being updated.";
 
   const optionProps = {
     checkout,
@@ -216,6 +239,7 @@ export function CheckoutClient({
       // Another coin can come with another payout wallet and fee ceiling.
       return refresh();
     },
+    onBusy: (busy: boolean) => setChanging((n) => n + (busy ? 1 : -1)),
   };
 
   return (
@@ -268,7 +292,8 @@ export function CheckoutClient({
                   </AlertDescription>
                 </Alert>
               )}
-              {token && network && !offline && (
+              {token && network && !offline && !keyHidden && <LoadingWallets />}
+              {token && network && !offline && keyHidden && (
                 <WalletPay
                   checkout={{ ...checkout, token, network }}
                   api={api}
@@ -297,7 +322,7 @@ export function CheckoutClient({
                     const { state } = latest.current;
                     change({
                       ...latest.current,
-                      trialEndsAt: String(body.trialEndsAt),
+                      subscription: { status: "trialing", trialEndsAt: String(body.trialEndsAt) },
                       state: { ...state, status: "completed" },
                     });
                     complete(body, true);

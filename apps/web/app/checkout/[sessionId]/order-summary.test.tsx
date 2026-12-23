@@ -31,7 +31,7 @@ function checkout(change: Partial<Checkout> = {}, state: Partial<Checkout["state
     prices: [],
     successUrl: null,
     cancelUrl: null,
-    trialEndsAt: null,
+    subscription: null,
     change: null,
     ...change,
     state: {
@@ -95,10 +95,35 @@ describe("the order on the checkout page", () => {
 
   it("speaks of a trial only when one was started", () => {
     const plan = checkout({ type: "subscription" });
-    expect(completed(plan)).toContain("Your subscription is active");
-    expect(completed({ ...plan, trialEndsAt: "2027-01-15T10:00:00Z" })).toMatch(
+    expect(
+      completed({ ...plan, subscription: { status: "active", trialEndsAt: null } }),
+    ).toContain("Your subscription is active");
+    expect(completed({ ...plan, subscription: { status: "trialing", trialEndsAt: "2027-01-15T10:00:00Z" } })).toMatch(
       /Nothing was charged\. The first payment of 10\.00 USDC is taken on Jan 15, 2027, 10:00 UTC/,
     );
+  });
+
+  it("does not say how a subscription is doing to somebody without the key", () => {
+    const shown = completed(checkout({ type: "subscription", subscription: null }));
+    expect(shown).toContain("This checkout is completed.");
+    expect(shown).not.toMatch(/is active|has arrived/);
+  });
+
+  it.each([
+    ["cancelled", "This subscription has ended"],
+    ["expired", "This subscription has ended"],
+    ["trial_conversion_failed", "A payment is missing"],
+    ["past_due", "A payment is missing"],
+    ["paused", "Your subscription is paused"],
+  ] as const)("does not call a subscription that is %s active or paid", (status, title) => {
+    const shown = completed(
+      checkout({
+        type: "subscription",
+        subscription: { status, trialEndsAt: "2027-01-15T10:00:00Z" },
+      }),
+    );
+    expect(shown).toContain(title);
+    expect(shown).not.toMatch(/is active|has arrived|has started/);
   });
 
   it("offers a way on when the checkout has expired", () => {

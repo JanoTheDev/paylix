@@ -73,7 +73,7 @@ function checkout(change: {
     successUrl: null,
     cancelUrl: null,
     txHash: null,
-    trialEndsAt: null,
+    subscription: null,
     change: null,
     bill: null,
     takesCoupon: true,

@@ -5,6 +5,7 @@ import {
   ResourceUnavailableRpcError,
   SwitchChainError,
   UserRejectedRequestError,
+  WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { describe, expect, it } from "vitest";
 import { CheckoutError } from "./sign-checkout";
@@ -24,6 +25,7 @@ describe("describeWalletError", () => {
     [new InsufficientFundsError(), /a little ETH on Base/],
     [new SwitchChainError(cause), /Switch it to Base/],
     [new HttpRequestError({ url: "https://rpc.example/secret" }), /network does not answer/],
+    [new WaitForTransactionReceiptTimeoutError({ hash: "0x12" }), /go on waiting/],
     [new TypeError("Failed to fetch"), /Could not reach the server/],
     [cause, /use another wallet/],
     ["boom", /use another wallet/],

@@ -80,6 +80,19 @@ const APPROVE_ABI = [
   },
 ] as const;
 
+/** All that the page says about the price, now and later. */
+const priceRead = ({ state, coupon }: Pick<Checkout, "state" | "coupon">) =>
+  JSON.stringify([
+    state.tokenSymbol,
+    state.amount,
+    state.subtotalAmount,
+    state.discountAmount,
+    state.taxAmount,
+    state.taxRateBps,
+    coupon?.duration,
+    coupon?.durationInCycles,
+  ]);
+
 /** Signatures that never reached the network may be sent again for this long. */
 const REUSE_SIGNATURES_MS = 10 * 60 * 1000;
 
@@ -104,6 +117,8 @@ function PayPanel(props: WalletPayProps) {
   const [outdated, setOutdated] = useState(false);
   // Also a lock: two quick clicks both run before React has drawn the first.
   const attempt = useRef<{ sending: boolean } | null>(null);
+  /** An approval that was sent and not seen on the network yet. */
+  const approving = useRef<{ key: string; hash: Hex } | null>(null);
   const signed = useRef<{ key: string; at: number; body: Record<string, unknown> } | null>(null);
 
   const readsQuery = {
@@ -175,11 +190,16 @@ function PayPanel(props: WalletPayProps) {
         account: from,
       }) as const;
     const send = async (value: bigint) => {
-      setStep({ text: `Step 1 of 3: approve ${token.symbol} in your wallet`, inWallet: true });
-      const hash = await writeContractAsync(call(value));
-      stillWanted();
+      const key = [from, token.address, value].join();
+      if (approving.current?.key !== key) {
+        setStep({ text: `Step 1 of 3: approve ${token.symbol} in your wallet`, inWallet: true });
+        const hash = await writeContractAsync(call(value));
+        approving.current = { key, hash };
+        stillWanted();
+      }
       setStep({ text: "Step 1 of 3: waiting for the network", inWallet: false });
-      const receipt = await client.waitForTransactionReceipt({ hash });
+      const receipt = await client.waitForTransactionReceipt({ hash: approving.current.hash });
+      approving.current = null;
       stillWanted();
       if (receipt.status !== "success") {
         throw new CheckoutError("The approval failed on the network. Please try again.");
@@ -213,11 +233,8 @@ function PayPanel(props: WalletPayProps) {
       ]);
       stillWanted();
       if (!latest) return finish(null);
-      if (
-        latest.state.amount !== state.amount ||
-        latest.state.tokenSymbol !== state.tokenSymbol
-      ) {
-        return finish("The total has changed. Check the new amount, then press the button again.");
+      if (priceRead(latest) !== priceRead(checkout)) {
+        return finish("The price has changed. Check the new one, then press the button again.");
       }
       if (!["active", "viewed", "abandoned"].includes(latest.state.status)) return finish(null);
       if (!later && fresh.balance < charge) return finish(null);
@@ -313,7 +330,7 @@ function PayPanel(props: WalletPayProps) {
       case "invalid_signature":
         setOutdated(true);
         return finish(
-          "This order may have changed since you opened it. Nothing was charged. Load it again to see the current terms.",
+          "This order may have changed since you opened it. Nothing was charged. Load it again to see the current terms. If you read this a second time, use another wallet: some smart wallets cannot pay here.",
         );
       case "approval_required":
         void queryClient.invalidateQueries({ queryKey: readsQuery.queryKey });
@@ -435,7 +452,7 @@ function Explanation({
   const firstCharge = firstChargeOf(checkout, trial, start);
   const charge = chargeText(checkout, token);
   const signatures = approvalNeeded
-    ? `Paying with ${token.symbol} for the first time takes one approval, which costs a small network fee in ${network.gasSymbol}. After it your wallet asks for two free signatures.`
+    ? `Paying with ${token.symbol} for the first time takes one approval, which costs a small network fee in ${network.gasSymbol}. After it your wallet asks for two free signatures. The approval has no limit and stays: it lets Permit2, a contract that many apps share, move your ${token.symbol}, but only with a signature of yours.`
     : "Your wallet asks for two signatures. They are free: the network fee is paid for you.";
 
   return (
@@ -443,7 +460,7 @@ function Explanation({
       {type === "subscription" && (
         <p>
           {firstCharge
-            ? `Nothing is charged today. You sign now for the first payment on ${formatDateTime(firstCharge)}: ${charge}. `
+            ? `Nothing is charged now. You sign now for the first payment on ${formatDateTime(firstCharge)}: ${charge}. `
             : `You pay ${charge}. The first payment is taken now. `}
           {trial && "Cancel before then and you pay nothing. "}
           {change && `It replaces your subscription to ${change.previousProductName}. `}

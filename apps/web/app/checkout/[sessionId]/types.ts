@@ -63,6 +63,19 @@ export interface CheckoutState {
   expiresAt: string;
 }
 
+/** Of a paid checkout: also what became of the subscription since. */
+export interface CheckoutSubscription {
+  status:
+    | "active"
+    | "paused"
+    | "past_due"
+    | "cancelled"
+    | "expired"
+    | "trialing"
+    | "trial_conversion_failed";
+  trialEndsAt: string | null;
+}
+
 export interface Checkout {
   id: string;
   productId: string;
@@ -80,8 +93,8 @@ export interface Checkout {
   cancelUrl: string | null;
   /** Of a payment that is already on its way. */
   txHash: string | null;
-  /** Set when a completed checkout started a free trial that still runs. */
-  trialEndsAt: string | null;
+  /** Of a completed checkout, and only for the holder of its link. */
+  subscription: CheckoutSubscription | null;
   /**
    * Replaces a subscription the buyer already has. With `startsAt` the new one
    * is charged from then on, without it now; there is no free trial either way.
@@ -89,8 +102,8 @@ export interface Checkout {
   change: {
     startsAt: string | null;
     previousProductName: string;
-    /** Why the old subscription cannot be replaced any more. */
-    refused: string | null;
+    /** Why the old subscription cannot be replaced; `later` when it can be soon. */
+    refused: { message: string; later: boolean } | null;
   } | null;
   /** Set when the bill behind this checkout needs no payment any more. */
   bill: "paid" | "void" | null;

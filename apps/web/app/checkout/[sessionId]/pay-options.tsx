@@ -11,11 +11,12 @@ import type { Answer, CheckoutApi } from "./checkout-api";
 import type { Checkout } from "./types";
 
 /** Runs one change of the checkout at a time and keeps its error for the screen. */
-function useChange(onChanged: (answer: Answer) => Promise<unknown>) {
+function useChange({ onChanged, onBusy }: Pick<OptionProps, "onChanged" | "onBusy">) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function run(name: string, send: () => Promise<Answer>, fallback: string) {
     setBusy(name);
+    onBusy(true);
     setError(null);
     try {
       const answer = await send();
@@ -30,6 +31,7 @@ function useChange(onChanged: (answer: Answer) => Promise<unknown>) {
       return false;
     } finally {
       setBusy(null);
+      onBusy(false);
     }
   }
   return { busy, error, run };
@@ -40,10 +42,12 @@ interface OptionProps {
   api: CheckoutApi;
   disabled: boolean;
   onChanged: (answer: Answer) => Promise<unknown>;
+  /** The order is not what the page shows until this ends. */
+  onBusy: (busy: boolean) => void;
 }
 
-export function CurrencyPicker({ checkout, api, disabled, onChanged }: OptionProps) {
-  const { busy, error, run } = useChange(onChanged);
+export function CurrencyPicker({ checkout, api, disabled, ...change }: OptionProps) {
+  const { busy, error, run } = useChange(change);
   const { prices, network, state } = checkout;
   if (prices.length === 0 && !state.tokenSymbol) {
     return (
@@ -104,9 +108,9 @@ export function CurrencyPicker({ checkout, api, disabled, onChanged }: OptionPro
   );
 }
 
-export function CouponBox({ checkout, api, disabled, onChanged }: OptionProps) {
+export function CouponBox({ checkout, api, disabled, ...change }: OptionProps) {
   const [code, setCode] = useState("");
-  const { busy, error, run } = useChange(onChanged);
+  const { busy, error, run } = useChange(change);
   const { token, state } = checkout;
   if (!token) return null;
 

@@ -28,10 +28,10 @@ import {
   editAnswer,
   editSession,
   hasExpired,
-  isOpen,
   moneyOf,
   notFound,
   openForEdit,
+  subscriptionState,
   type Tx,
   withHeaders,
 } from "./edit-session";
@@ -153,16 +153,27 @@ export async function GET(
       productDescription: products.description,
       checkoutFields: products.checkoutFields,
       billingInterval: products.billingInterval,
-      customerUuid: payments.customerId,
+      payerUuid: payments.customerId,
+      subscription: {
+        // A trial has a customer and no payment.
+        customerId: subscriptions.customerId,
+        status: subscriptions.status,
+        trialEndsAt: subscriptions.trialEndsAt,
+        cancelRequestedAt: subscriptions.cancelRequestedAt,
+      },
+      coupon: { duration: coupons.duration, durationInCycles: coupons.durationInCycles },
       billStatus: paymentRequests.status,
     })
     .from(checkoutSessions)
     .innerJoin(products, eq(checkoutSessions.productId, products.id))
     .leftJoin(payments, eq(checkoutSessions.paymentId, payments.id))
+    .leftJoin(subscriptions, eq(checkoutSessions.subscriptionId, subscriptions.id))
+    .leftJoin(coupons, eq(checkoutSessions.appliedCouponId, coupons.id))
     .leftJoin(paymentRequests, eq(checkoutSessions.paymentRequestId, paymentRequests.id))
     .where(eq(checkoutSessions.id, id));
   if (!row) return notFound();
-  const { session, customerUuid, billStatus, ...product } = row;
+  const { session, payerUuid, subscription, coupon, billStatus, ...product } = row;
+  const customerUuid = payerUuid ?? subscription?.customerId ?? null;
 
   if (
     caller &&
@@ -189,7 +200,9 @@ export async function GET(
 
   // Paid through another checkout, or withdrawn: nothing is left to pay here.
   const closedBill =
-    billStatus && billStatus !== "open" && isOpen(session.status) ? billStatus : null;
+    billStatus && billStatus !== "open" && !["relaying", "completed"].includes(session.status)
+      ? billStatus
+      : null;
 
   const response = NextResponse.json({
     id: session.id,
@@ -197,6 +210,7 @@ export async function GET(
     bill: closedBill,
     ...moneyOf(session),
     discountCents: session.discountCents,
+    coupon,
     quantity: session.quantity,
     networkKey: session.networkKey,
     tokenSymbol: session.tokenSymbol,
@@ -210,6 +224,7 @@ export async function GET(
     productId: session.productId,
     paymentId: session.paymentId,
     subscriptionId: trusted ? session.subscriptionId : null,
+    subscription: trusted ? subscriptionState(subscription) : null,
     ...product,
     customerUuid: caller ? customerUuid : ownCustomer,
     livemode: session.livemode,

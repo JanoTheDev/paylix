@@ -8,7 +8,7 @@ import {
   subscriptions,
 } from "@paylix/db/schema";
 import { getToken, resolveTokenAddress, type NetworkKey } from "@paylix/config/networks";
-import { hasExpired } from "@/app/api/checkout/[id]/edit-session";
+import { hasExpired, subscriptionState } from "@/app/api/checkout/[id]/edit-session";
 import { trialSeconds } from "@/app/api/checkout/[id]/relay/trial";
 import { isUuid } from "@/app/api/_shared/pagination";
 import { isUnavailableNetwork } from "@/app/_lib/utxo-payments";
@@ -28,7 +28,11 @@ export const findCheckout = cache(async (id: string) => {
       session: checkoutSessions,
       product: products,
       coupon: { duration: coupons.duration, durationInCycles: coupons.durationInCycles },
-      subscription: { status: subscriptions.status, trialEndsAt: subscriptions.trialEndsAt },
+      subscription: {
+        status: subscriptions.status,
+        trialEndsAt: subscriptions.trialEndsAt,
+        cancelRequestedAt: subscriptions.cancelRequestedAt,
+      },
       bill: paymentRequests.status,
     })
     .from(checkoutSessions)
@@ -69,12 +73,19 @@ function deploymentOf(row: Row): WebDeployment | null {
   }
 }
 
-async function pricesOf(row: Row, deployment: WebDeployment): Promise<Checkout["prices"]> {
+/** The signature of any other coin has run out before a later first payment. */
+const canWait = (token: CheckoutToken) => token.scheme === "eip2612";
+
+async function pricesOf(
+  row: Row,
+  deployment: WebDeployment,
+  mustWait: boolean,
+): Promise<Checkout["prices"]> {
   try {
     const prices = await listPayablePrices(row.product, deployment);
     return prices.flatMap((price) => {
       const token = describeToken(price.networkKey, price.tokenSymbol);
-      return token
+      return token && (!mustWait || canWait(token))
         ? [{ token, amount: (price.amount * BigInt(row.session.quantity)).toString() }]
         : [];
     });
@@ -90,7 +101,10 @@ async function pricesOf(row: Row, deployment: WebDeployment): Promise<Checkout["
 const offeredTrial = ({ session, product }: Pick<Row, "session" | "product">): number =>
   session.type === "subscription" && !session.replacesSubscriptionId ? trialSeconds(product) : 0;
 
-async function changeOf({ session }: Row): Promise<Checkout["change"]> {
+async function changeOf(
+  { session }: Row,
+  token: CheckoutToken | null,
+): Promise<Checkout["change"]> {
   if (!session.replacesSubscriptionId) return null;
   const [change, [previous]] = await Promise.all([
     loadChange(session),
@@ -100,11 +114,17 @@ async function changeOf({ session }: Row): Promise<Checkout["change"]> {
       .innerJoin(products, eq(products.id, subscriptions.productId))
       .where(eq(subscriptions.id, session.replacesSubscriptionId)),
   ]);
-  return {
-    startsAt: (change?.ok && change.startsAt?.toISOString()) || null,
-    previousProductName: previous?.name ?? "",
-    refused: change && !change.ok ? change.message : null,
-  };
+  const startsAt = (change?.ok && change.startsAt?.toISOString()) || null;
+  let refused: NonNullable<Checkout["change"]>["refused"] = null;
+  if (change && !change.ok) {
+    refused = { message: change.message, later: change.code === "invalid_state" };
+  } else if (startsAt && token && !canWait(token)) {
+    refused = {
+      message: `A subscription in ${token.symbol} cannot be changed while it runs. Cancel it at the end of the period and subscribe again.`,
+      later: false,
+    };
+  }
+  return { startsAt, previousProductName: previous?.name ?? "", refused };
 }
 
 const ALL_FIELDS: BuyerField[] = ["firstName", "lastName", "email", "phone"];
@@ -133,7 +153,8 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
   const bill =
     row.bill !== "open" && !["relaying", "completed"].includes(session.status) ? row.bill : null;
   const expired = hasExpired(session) || bill !== null;
-  const open = !expired && session.status !== "completed";
+  // A payment on its way goes on, whatever this server takes now.
+  const open = !expired && !["relaying", "completed"].includes(session.status);
   const deployment = deploymentOf(row);
   const token =
     session.networkKey && session.tokenSymbol
@@ -152,7 +173,7 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
   const mine = key === session.clientSecret;
   // The link of a bill gets forwarded, and the page shows no contact details for it.
   const contact = mine && !session.paymentRequestId;
-  const mayChoose = open && deployment !== null && session.status !== "relaying";
+  const change = await changeOf(row, token);
   return {
     id: session.id,
     productId: session.productId,
@@ -181,24 +202,25 @@ export async function describeCheckout(row: Row, key: string | undefined): Promi
       trialSeconds: offeredTrial(row),
       trialLabel: formatTrialDuration(product.trialDays, product.trialMinutes),
     },
-    network: deployment && {
-      key: deployment.networkKey,
-      name: deployment.network.chainName,
-      chainId: deployment.chainId,
-      explorer: deployment.network.blockExplorer,
-      gasSymbol: deployment.chain.nativeCurrency.symbol,
-      paymentVault: deployment.paymentVault,
-      subscriptionManager: deployment.subscriptionManager,
-    },
-    prices: mayChoose ? await pricesOf(row, deployment) : [],
+    // Once paid, only the network of the payment can show its transaction.
+    network:
+      deployment && (!networkKey || networkKey === deployment.networkKey)
+        ? {
+            key: deployment.networkKey,
+            name: deployment.network.chainName,
+            chainId: deployment.chainId,
+            explorer: deployment.network.blockExplorer,
+            gasSymbol: deployment.chain.nativeCurrency.symbol,
+            paymentVault: deployment.paymentVault,
+            subscriptionManager: deployment.subscriptionManager,
+          }
+        : null,
+    prices: open && deployment ? await pricesOf(row, deployment, !!change?.startsAt) : [],
     successUrl: webUrl(session.successUrl),
     cancelUrl: webUrl(session.cancelUrl),
     txHash: session.relayTxHash,
-    trialEndsAt:
-      subscription?.status === "trialing"
-        ? (subscription.trialEndsAt?.toISOString() ?? null)
-        : null,
-    change: await changeOf(row),
+    subscription: mine ? subscriptionState(subscription) : null,
+    change,
     bill,
     takesCoupon: !session.paymentRequestId,
     fields: fieldsOf(row),

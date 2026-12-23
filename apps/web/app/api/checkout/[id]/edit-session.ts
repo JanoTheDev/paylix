@@ -3,6 +3,7 @@ import {
   checkoutSessions,
   type Product,
   products,
+  type Subscription,
 } from "@paylix/db/schema";
 import { and, eq, gt, inArray, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -86,6 +87,18 @@ export function hasExpired(session: InFlight & Pick<CheckoutSession, "expiresAt"
     (isOpen(session.status) &&
       session.expiresAt.getTime() <= Date.now() &&
       !isRelayInFlight(session))
+  );
+}
+
+/** What a paid checkout may say about its subscription. An end that was asked for counts as one. */
+export function subscriptionState(
+  subscription: Pick<Subscription, "status" | "trialEndsAt" | "cancelRequestedAt"> | null,
+) {
+  return (
+    subscription && {
+      status: subscription.cancelRequestedAt ? ("cancelled" as const) : subscription.status,
+      trialEndsAt: subscription.trialEndsAt?.toISOString() ?? null,
+    }
   );
 }
 

@@ -39,6 +39,9 @@ export function describeWalletError(err: unknown, network: CheckoutNetwork): str
   ) {
     return `Your wallet is on another network. Switch it to ${network.name}, then try again. Nothing was charged.`;
   }
+  if (has(/^WaitForTransactionReceiptTimeout/, [])) {
+    return "The network takes longer than usual to confirm the approval. Nothing was charged. Press the button again to go on waiting: you do not approve twice. If your wallet shows that it failed, load this page again.";
+  }
   if (has(/^(HttpRequest|Timeout|WebSocketRequest)Error$/, [])) {
     return "The network does not answer right now. Nothing was charged. Please try again in a moment.";
   }
