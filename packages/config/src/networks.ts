@@ -23,5 +23,6 @@ export {
   getToken,
   isTokenUsable,
   getUsableTokens,
+  maxRelayedGas,
   type PaymentType,
 } from "./network-helpers";

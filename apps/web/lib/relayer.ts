@@ -1,4 +1,5 @@
 import { DrizzleQueryError, eq } from "drizzle-orm";
+import { maxRelayedGas } from "@paylix/config/networks";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { NonceTakenError, withRelayerNonce } from "@paylix/db/relayer-queue";
 import { checkoutSessions } from "@paylix/db/schema";
@@ -75,6 +76,9 @@ export function createRelayerClient(deployment: WebDeployment): RelayerClient {
     ...client,
     writeContract: (async (args: EncodeFunctionDataParameters & { address: Hex }) => {
       const gas = await client.estimateContractGas(args as never);
+      if (gas > maxRelayedGas(deployment.chainId)) {
+        throw new RelayRejectedError(`This call needs too much gas: ${gas}`);
+      }
       const sent = await sendFromRelayer(deployment, {
         to: args.address,
         data: encodeFunctionData(args),

@@ -23,6 +23,7 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
     mails.length = 0;
     vi.restoreAllMocks();
     lab.gateway.lies = false;
+    lab.gateway.gas = null;
     await lab.db.update(lab.schema.subscriptions).set({ status: "expired" });
   });
 
@@ -132,6 +133,48 @@ describe.skipIf(!canRun)("trials on a real chain", () => {
       status: "trial_conversion_failed",
       trialConversionAttempts: 4,
     });
+  });
+
+  it("does not pay every minute for a first charge that fails in the block", async () => {
+    // A wallet with code can agree when it is asked and refuse in the block.
+    const sender = await import("../../send-tx");
+    const waited = vi.spyOn(sender, "waitForTx").mockResolvedValue({ ok: false, logs: [] });
+    const sent = vi.spyOn(sender, "sendTx").mockImplementation(async ({ store }) => {
+      const hash = `0x${"ab".repeat(32)}` as const;
+      return (await store(hash)) ? hash : null;
+    });
+    const trial = await lab.startTrial(await lab.makeBuyer(), { days: 1 });
+    await lab.travel(DAY);
+    for (let minute = 0; minute < 10; minute++) {
+      await tick();
+      await lab.travel(61);
+    }
+    expect(waited).toHaveBeenCalled();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(await lab.reload(trial.id)).toMatchObject({
+      status: "trial_conversion_failed",
+      trialConversionAttempts: 1,
+      trialConversionTxHash: null,
+    });
+    // The retry schedule goes on, and ends.
+    for (let day = 0; day < 30; day++) {
+      await lab.travel(DAY);
+      await tick();
+    }
+    expect(sent.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it("sends nothing that needs more gas than a payment can", async () => {
+    await lab.startTrial(await lab.makeBuyer(), { days: 1 });
+    await lab.travel(DAY);
+    const before = await created();
+    lab.gateway.gas = 2_000_001;
+    await tick();
+    expect(await created()).toBe(before);
+    lab.gateway.gas = null;
+    await lab.travel(6 * 60);
+    await tick();
+    expect(await created()).toBe(before + 1n);
   });
 
   it("an unreachable or paused chain is never the end of a trial", async () => {

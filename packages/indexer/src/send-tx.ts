@@ -10,6 +10,7 @@ import {
   type Transaction,
 } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
+import { maxRelayedGas } from "@paylix/config/networks";
 import type { Database } from "@paylix/db/client";
 import { NonceTakenError, withRelayerNonce } from "@paylix/db/relayer-queue";
 import type { Route } from "./chain-subscription";
@@ -63,6 +64,9 @@ export async function sendTx(input: {
       nonce,
       gas: isSameCall ? replace?.gas : undefined,
     });
+    if (prepared.gas > maxRelayedGas(chain.id)) {
+      throw new NotSentError(`This call needs too much gas: ${prepared.gas}`);
+    }
     // Only an upper bound: it must not get stuck when the base fee rises.
     if (prepared.maxFeePerGas !== undefined) prepared.maxFeePerGas *= 2n;
     const request = {

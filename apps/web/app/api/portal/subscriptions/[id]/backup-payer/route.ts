@@ -12,6 +12,7 @@ import {
   SUBSCRIPTION_MANAGER_ABI,
 } from "@/lib/contracts";
 import { requirePortalCustomer } from "@/lib/portal-auth";
+import { checkRateLimitAsync } from "@/lib/rate-limit";
 import { createRelayerClient, safeMessage } from "@/lib/relayer";
 import { findSubscription, payNow } from "@/lib/subscription-actions";
 import { parseWith, readJsonBody } from "../../../../_shared/http";
@@ -28,6 +29,8 @@ import { customerAccess } from "../../../_action";
 const MAX_PERIODS = 12n;
 const MAX_VALID_SECONDS = 60 * 60;
 const RECEIPT_TIMEOUT_MS = 30_000;
+/** The operator pays for each one, and a customer can take a wallet off again. */
+const TRIES_PER_DAY = 10;
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -203,6 +206,8 @@ export async function POST(request: Request, { params }: Params) {
     if (permitValue > allowance + maxAmount * MAX_PERIODS) {
       return apiError("permit_too_large", `The approval may cover ${MAX_PERIODS} payments at most.`);
     }
+    const { ok } = await checkRateLimitAsync(`relay-backup:${sub.customerId}`, TRIES_PER_DAY, 86_400_000);
+    if (!ok) return apiError("rate_limited", "Too many tries for today. Try again tomorrow.", 429);
     const txHash = await client.writeContract({
       address: deployment.subscriptionManager,
       abi: SUBSCRIPTION_MANAGER_ABI,

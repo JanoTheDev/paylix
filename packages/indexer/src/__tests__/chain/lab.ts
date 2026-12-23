@@ -65,10 +65,11 @@ type LabChain = TestClient<"anvil", Transport, Chain, Account> &
 
 /**
  * The RPC address the billing code uses. A gateway can pass a transaction on
- * and still answer with an error of its own: `lies` makes it do so.
+ * and still answer with an error of its own: `lies` makes it do so. `gas` is
+ * what it answers to every estimate.
  */
 async function startGateway() {
-  const gateway = { url: "", lies: false, stop: () => {} };
+  const gateway = { url: "", lies: false, gas: null as number | null, stop: () => {} };
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const part of req) body += part;
@@ -79,6 +80,10 @@ async function startGateway() {
     });
     const text = await answer.text();
     res.setHeader("content-type", "application/json");
+    if (gateway.gas !== null && body.includes("eth_estimateGas")) {
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(body).id, result: numberToHex(gateway.gas) }));
+      return;
+    }
     res.end(
       gateway.lies && body.includes("eth_sendRawTransaction")
         ? JSON.stringify({

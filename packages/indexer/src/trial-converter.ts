@@ -176,6 +176,15 @@ async function convert(route: Route, relayer: PrivateKeyAccount, sub: Subscripti
 
   const token = resolveTokenAddress(getToken(sub.networkKey as NetworkKey, priceSnapshot.tokenSymbol));
   const discount = intent.discountAmount ? BigInt(intent.discountAmount) : 0n;
+  const lacksFunds = async () =>
+    (await readBalance(route, token, sub.subscriberAddress as `0x${string}`)) <
+    BigInt(intent.amount) - discount;
+  // It failed in the block although it looked fine before. We paid for that, so
+  // it counts as a try: a wallet with code can make it happen every time.
+  const failedOnChain = async (row: Subscription) =>
+    fail(row, (await lacksFunds()) ? "insufficient_balance" : "unknown");
+  if (sent?.state === "landed") return failedOnChain(sub);
+
   const terms = {
     token,
     buyer: sub.subscriberAddress as `0x${string}`,
@@ -202,7 +211,7 @@ async function convert(route: Route, relayer: PrivateKeyAccount, sub: Subscripti
         } as const)
       : ({ functionName: "createSubscriptionWithPermit", args: [terms, intent.signature] } as const);
 
-  if ((await readBalance(route, token, terms.buyer)) < terms.amount - discount) {
+  if (await lacksFunds()) {
     return fail(sub, "insufficient_balance");
   }
   try {
@@ -288,9 +297,8 @@ async function convert(route: Route, relayer: PrivateKeyAccount, sub: Subscripti
     return;
   }
   if (hasEvent(receipt.logs, route.manager, "SubscriptionCreated")) return release(current, MINUTE_MS);
-  // Something changed between our look and the block. The next look says what.
-  console.error(`[TrialConverter] ${hash} for ${sub.id} did not go through, checking again`);
-  await release(current, MINUTE_MS, { trialConversionTxHash: null, trialConversionSubmittedAt: null });
+  console.error(`[TrialConverter] ${hash} for ${sub.id} did not go through`);
+  await failedOnChain(current);
 }
 
 const PUBLIC_REASON: Partial<Record<TrialConversionError, string>> = {

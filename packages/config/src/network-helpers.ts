@@ -66,6 +66,15 @@ export function resolveTokenAddress(token: TokenConfig): `0x${string}` {
   );
 }
 
+/**
+ * The most gas the operator pays for in one transaction. A wallet with code of
+ * its own runs it when a token checks its approval, and may burn what it likes.
+ * Arbitrum counts the cost of its data as gas.
+ */
+export function maxRelayedGas(chainId: number): bigint {
+  return chainId === 42161 || chainId === 421614 ? 50_000_000n : 2_000_000n;
+}
+
 export function assertValidNetworkKey(k: string): asserts k is NetworkKey {
   if (!Object.hasOwn(NETWORKS, k)) {
     throw new Error(`Invalid network key '${k}'. Valid: ${Object.keys(NETWORKS).join(", ")}`);
