@@ -224,7 +224,7 @@ describe("the checkout page", { timeout: 120_000 }, () => {
     const page = await (await visit(browser, buyer)).checkout(checkout);
     await page.getByText(/fill in your email address/i).waitFor();
     await page.getByLabel("Email").fill(`${buyer.id}@buyer.test`);
-    await page.getByText(/nothing is charged today/i).waitFor();
+    await page.getByText(/nothing is charged now/i).waitFor();
     await picture(page, "trial-ready");
     await button(page, /start free trial/i).click();
     await page.getByRole("heading", { name: "Your free trial has started" }).waitFor();

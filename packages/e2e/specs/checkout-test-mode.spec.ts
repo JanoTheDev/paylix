@@ -6,7 +6,8 @@ import { button, picture, visit } from "../src/checkout-page";
 import { startLab } from "../src/lab";
 import { createMerchant } from "../src/merchant";
 
-test("a test order says so", { timeout: 180_000 }, async () => {
+// The first run on new sources also builds the app.
+test("a test order says so", { timeout: 600_000 }, async () => {
   const lab = await startLab({ name: "test-mode", network: "base-sepolia" });
   const browser = await openBrowser(lab);
   const shop = await createMerchant(lab, { livemode: false });
