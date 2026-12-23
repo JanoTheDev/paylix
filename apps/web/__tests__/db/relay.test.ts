@@ -44,7 +44,9 @@ Object.assign(process.env, {
 });
 
 const { POST } = await import("@/app/api/checkout/[id]/relay/route");
-const { safeMessage, settleRelay } = await import("@/lib/relayer");
+const { createRelayerClient, safeMessage, settleRelay } = await import("@/lib/relayer");
+const { resolveDeploymentForMode } = await import("@/lib/deployment");
+const { SUBSCRIPTION_MANAGER_ABI } = await import("@/lib/contracts");
 const typed = await import("@/lib/typed-data");
 const { clearContractVersionCache } = await import("@/lib/contract-version");
 const { clearPlatformFeeCache } = await import("@/app/api/_shared/platform-fee");
@@ -410,6 +412,20 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
       expect(node.attempts).toBe(0);
       node.gas = 2_000_000;
       expect((await pay(session)).status).toBe(200);
+    });
+
+    it("sends no more for a wallet than it holds, however many checkouts it signs", async () => {
+      const buyer = newBuyer();
+      const sessions = await Promise.all([makeSession(), makeSession(), makeSession()]);
+      node.balance = 25_000_000n;
+      const answers = await Promise.all(sessions.map((session) => pay(session, buyer)));
+      expect(answers.map((a) => a.code ?? a.status).sort()).toEqual([200, 200, "insufficient_balance"]);
+      expect(node.attempts).toBe(2);
+      // Others are not held up, and neither is this one once a payment has failed.
+      expect((await pay(await makeSession())).status).toBe(200);
+      node.mine(answers.find((a) => a.txHash)!.txHash!, false);
+      const refused = sessions[answers.findIndex((a) => a.code)];
+      expect((await pay(refused, buyer)).status).toBe(200);
     });
 
     it("refuses checkouts that cannot be paid", async () => {
@@ -952,6 +968,23 @@ describe.skipIf(!TEST_DB)("POST /api/checkout/[id]/relay", () => {
     } finally {
       delete process.env.TRUSTED_PROXY_HOPS;
     }
+  });
+
+  it("pays for no call of any size, also outside a checkout", async () => {
+    const client = createRelayerClient(resolveDeploymentForMode(false));
+    const cancel = () =>
+      client.writeContract({
+        address: MANAGER,
+        abi: SUBSCRIPTION_MANAGER_ABI,
+        functionName: "cancelSubscriptionByRelayerForMerchant",
+        args: [1n, MERCHANT],
+      } as never);
+    node.gas = 2_000_001;
+    await expect(cancel()).rejects.toThrow(/gas/);
+    expect(node.attempts).toBe(0);
+    node.gas = 2_000_000;
+    await cancel();
+    expect(node.attempts).toBe(1);
   });
 
   it("stops a team that used up its gas for the day, before anything is sent", async () => {

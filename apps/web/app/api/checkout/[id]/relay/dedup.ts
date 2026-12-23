@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, not, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, like, ne, not, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { isPublicCheckout } from "@paylix/db/public-checkout";
 import {
@@ -13,6 +13,7 @@ import { normalizeEmail } from "@/lib/email-normalize";
 import { orgScope } from "@/lib/org-scope";
 import { settleRelay } from "@/lib/relayer";
 import { findChangesBeingPaid, startedByAnybody } from "@/lib/subscription-change";
+import { RelayError } from "./errors";
 
 interface PlanBuyer {
   organizationId: string;
@@ -121,6 +122,59 @@ export async function settleEarlierPayments(
     session ? findPaymentsForOld(db, session, buyer.buyerWallet) : [],
   ]);
   await Promise.all([...new Set([...samePlan, ...sameOld])].map((id) => settleRelay(id)));
+}
+
+/** Other checkouts this wallet is paying in the same token, sent and not recorded yet. */
+const beingPaidBy = (reader: Reader, session: CheckoutSession, wallet: string) =>
+  reader
+    .select({ id: checkoutSessions.id, amount: checkoutSessions.amount })
+    .from(checkoutSessions)
+    .where(
+      and(
+        eq(checkoutSessions.status, "relaying"),
+        ne(checkoutSessions.id, session.id),
+        eq(checkoutSessions.livemode, session.livemode),
+        eq(checkoutSessions.networkKey, session.networkKey as string),
+        eq(checkoutSessions.tokenSymbol, session.tokenSymbol as string),
+        // The signed call names the payer.
+        like(checkoutSessions.relayRawTx, `%${wallet.slice(2).toLowerCase()}%`),
+      ),
+    );
+
+const lacksFunds = (session: CheckoutSession, others: { amount: bigint }[], balance: bigint) =>
+  others.length > 0 &&
+  others.reduce((sum, { amount }) => sum + amount, session.amount) > balance;
+
+/** Frees those that failed when the wallet does not hold enough for all. Asks the network. */
+export async function settleOtherPayments(
+  session: CheckoutSession,
+  wallet: string,
+  balance: bigint,
+): Promise<void> {
+  const others = await beingPaidBy(db, session, wallet);
+  if (lacksFunds(session, others, balance)) {
+    await Promise.all(others.map(({ id }) => settleRelay(id)));
+  }
+}
+
+/**
+ * Each payment alone looks fine to the network until another one has emptied
+ * the wallet. The operator would pay for all that fail, and the shop's gas for
+ * the day would be gone. Call it while holding the relayer's nonce: payments
+ * are sent one after another there, so none can be missed.
+ */
+export async function requireFunds(
+  tx: Reader,
+  session: CheckoutSession,
+  wallet: string,
+  balance: bigint,
+): Promise<void> {
+  if (!lacksFunds(session, await beingPaidBy(tx, session, wallet), balance)) return;
+  throw new RelayError(
+    "insufficient_balance",
+    "Another payment from this wallet is still on its way, and there is not enough for both. Nothing was charged. Try again in a minute.",
+    409,
+  );
 }
 
 /** Whether this buyer has the plan, or a payment for it on its way. */

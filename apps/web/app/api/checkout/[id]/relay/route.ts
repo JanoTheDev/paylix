@@ -34,7 +34,7 @@ import { readJsonBody } from "../../../_shared/http";
 import { isUuid } from "../../../_shared/pagination";
 import { releaseRelay } from "@paylix/db/relay-state";
 import { checkPaymentOnChain, checkTrialOnChain, paymentCall, permitCall } from "./chain";
-import { settleEarlierPayments } from "./dedup";
+import { requireFunds, settleEarlierPayments, settleOtherPayments } from "./dedup";
 import { chargeRunning, RelayError, unavailable, unreachable } from "./errors";
 import { acquireRelayLock, releaseRelayLock } from "./lock";
 import { replaceRelay, storeRelay } from "./store";
@@ -178,10 +178,11 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
   }
 
   const data = paymentCall(terms, input, intentSignature);
-  const [gas] = await Promise.all([
+  const [{ gas, balance }] = await Promise.all([
     checkPaymentOnChain(terms, input, data, deployment),
     requireNotBlocked(session, input.buyer),
   ]);
+  await settleOtherPayments(session, input.buyer, balance);
   if (change) await limitChanges(change.old.customerId);
   const held = change && (await holdOldCharge(change, input.deadline));
   if (change && !held) {
@@ -189,7 +190,7 @@ async function relay(request: Request, id: string, lock: Date, input: ValidatedR
   }
   try {
     const paid = change ? withoutKeptCoupon(session, change) : session;
-    return { txHash: await send(paid, lock, input, terms, { data, gas }, deployment) };
+    return { txHash: await send(paid, lock, input, terms, { data, gas, balance }, deployment) };
   } catch (err) {
     if (change && held) await releaseOldCharge(change, held);
     throw err;
@@ -224,7 +225,7 @@ async function send(
   lock: Date,
   { buyer, deadline }: ValidatedRelayInput,
   terms: Terms,
-  call: { data: Hex; gas: bigint },
+  { balance, ...call }: { data: Hex; gas: bigint; balance: bigint },
   deployment: WebDeployment,
 ): Promise<Hex> {
   let stored: SignedTransaction | null = null;
@@ -236,6 +237,7 @@ async function send(
         const previous = stored;
         await db.transaction(async (tx) => {
           if (previous) return replaceRelay(tx, session.id, previous.hash, signed);
+          await requireFunds(tx, session, buyer, balance);
           await storeRelay(tx, session, lock, buyer, signed, deadline);
           // Last, so that a refused checkout uses up nothing.
           await requireGasAllowance(session);

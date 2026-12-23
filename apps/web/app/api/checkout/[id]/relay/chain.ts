@@ -1,3 +1,4 @@
+import { maxRelayedGas } from "@paylix/config/networks";
 import { createPublicClient, encodeFunctionData, erc20Abi, type Hex, http } from "viem";
 import { areContractsCurrent } from "@/lib/contract-version";
 import { PAYMENT_VAULT_ABI, SUBSCRIPTION_MANAGER_ABI } from "@/lib/contracts";
@@ -170,20 +171,13 @@ export const permitCall = (terms: Terms, input: ValidatedRelayInput): Hex =>
     ],
   });
 
-/**
- * The operator pays for the gas, and a wallet with code of its own runs it when
- * the token checks the approval. Arbitrum counts the cost of its data as gas.
- */
-const maxGas = (chainId: number) =>
-  chainId === 42161 || chainId === 421614 ? 50_000_000n : 2_000_000n;
-
-/** Runs the payment without sending it. Answers the gas it needs. */
+/** Runs the payment without sending it. Answers the gas it needs and what the wallet holds. */
 export function checkPaymentOnChain(
   terms: Terms,
   input: ValidatedRelayInput,
   data: Hex,
   deployment: WebDeployment,
-): Promise<bigint> {
+): Promise<{ gas: bigint; balance: bigint }> {
   return guarded(async () => {
     const client = clientFor(deployment);
     const account = getRelayerOrRefuse();
@@ -219,7 +213,7 @@ export function checkPaymentOnChain(
       );
     }
     if ("value" in gas) {
-      if (gas.value <= maxGas(deployment.chainId)) return gas.value;
+      if (gas.value <= maxRelayedGas(deployment.chainId)) return { gas: gas.value, balance };
       console.error(`[relay] refused a payment that needs ${gas.value} gas`);
       throw explainRevert("");
     }
