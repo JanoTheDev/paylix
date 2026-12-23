@@ -11,17 +11,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@noble/hashes": "^2.2.0",
+    "@noble/hashes": "^2.5.0",
     "@paylix/config": "workspace:*",
     "@paylix/db": "workspace:*",
-    "@solana/spl-token": "^0.4.8",
+    "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.95.0",
     "drizzle-orm": "^0.45.4",
     "viem": "^2"
   },
   "devDependencies": {
     "@types/node": "^24",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.5",
     "vitest": "^4.1.12"
   }
