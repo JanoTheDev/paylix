@@ -93,6 +93,50 @@ describe("the merchant pages", () => {
     }
   }, 180_000);
 
+  test("G5 Solana, Bitcoin and Litecoin are offered nowhere", async () => {
+    const { page, context } = await signedIn(shop);
+    let seen = "";
+    const check = async (where: string) => {
+      // textContent, because the choices of a plain select are never "visible".
+      const text = (await page.locator(":is(main, [role=listbox], [role=dialog])").allTextContents()).join("\n");
+      if (/ethereum/i.test(text)) seen += `${where}\n`;
+      expect(text, where).not.toMatch(/solana|bitcoin|litecoin|\bBTC\b|\bLTC\b|\bSOL\b/i);
+    };
+    const look = async (where: string) => {
+      await check(where);
+      const form = page.getByRole("dialog");
+      const choosers = ((await form.count()) ? form : page.getByRole("main")).getByRole("combobox");
+      for (let i = 0; i < (await choosers.count()); i++) {
+        const plain = await choosers.nth(i).evaluate((el) => el.tagName === "SELECT");
+        if (plain || !(await choosers.nth(i).isEnabled())) continue;
+        await choosers.nth(i).click();
+        await page.getByRole("listbox").waitFor();
+        await check(`${where}, chooser ${i + 1}`);
+        await page.keyboard.press("Escape");
+        await page.getByRole("listbox").waitFor({ state: "hidden" });
+      }
+    };
+    for (const address of [...PAGES, `products/${productId}/edit`, "payment-requests", "onboarding/wallet", "settings"]) {
+      await visit(page, address);
+      await look(address);
+      const add = page.getByRole("main").getByRole("button", { name: /^New (link|checkout link|request|coupon)$/ }).first();
+      if (!(await add.count())) continue;
+      await add.click();
+      await page.getByRole("dialog").waitFor();
+      await look(`${address}, new`);
+    }
+    for (const tab of await page.getByRole("tab").all()) {
+      await tab.click();
+      await page.waitForLoadState("networkidle");
+      await look(`settings, ${await tab.innerText()}`);
+    }
+    // Proof that the places that do offer networks were really looked at.
+    for (const place of ["products/new", "payment-links, new", "payment-requests, new", "onboarding/wallet", "settings, Payments"]) {
+      expect(seen).toContain(place);
+    }
+    await context.close();
+  }, 180_000);
+
   test("a refund goes from the merchant's wallet to the buyer and is recorded once", async () => {
     const { page, wallet } = await signedIn(shop);
     const before = await shop.balance("USDC", buyer.address);
