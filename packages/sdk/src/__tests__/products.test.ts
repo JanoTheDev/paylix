@@ -53,10 +53,6 @@ describe("createProduct", () => {
   });
 });
 
-// `getProduct` was removed in 0.1.0 — `/api/products/[id]` exports only
-// PATCH and DELETE, so the method returned 405 unconditionally.
-// See audit/_requests-sdk.md; it comes back once the GET handler ships.
-
 describe("updateProduct", () => {
   it("PATCHes /api/products/:id", async () => {
     mockFetch.mockResolvedValueOnce({

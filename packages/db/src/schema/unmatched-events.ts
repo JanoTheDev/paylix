@@ -42,11 +42,7 @@ export const unmatchedEvents = pgTable("unmatched_events", {
   // The retry loop scans in FIFO order.
   index("unmatched_events_created_idx").on(table.createdAt),
   index("unmatched_events_org_idx").on(table.organizationId, table.createdAt),
-  // FORWARD-LOOKING — currently unused. Intended for the backoff-aware sweep
-  // `where status = 'pending' and next_attempt_at <= now()`. The retry scan in
-  // packages/indexer/src/handlers.ts still filters on `attempts` and orders by
-  // `created_at`, so nothing selects on these columns yet; the index only starts
-  // paying for itself once IDX-26 lands (see audit/_schema-followups.md §B).
+  // For the retry sweep: `where status = 'pending' and next_attempt_at <= now()`.
   index("unmatched_events_retry_idx").on(table.status, table.nextAttemptAt),
 ]);
 

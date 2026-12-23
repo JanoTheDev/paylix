@@ -106,10 +106,6 @@ describe("updateCustomer", () => {
   });
 });
 
-// `listCustomers` was removed in 0.1.0 — the API exposes no
-// `GET /api/customers` handler, so the method returned 405 unconditionally.
-// See audit/_requests-sdk.md; it comes back once the route ships.
-
 describe("deleteCustomer", () => {
   it("POSTs to /api/customers/:id/delete", async () => {
     mockFetch.mockResolvedValueOnce({

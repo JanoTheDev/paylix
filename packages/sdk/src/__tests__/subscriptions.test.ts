@@ -92,10 +92,6 @@ describe("listSubscriptions", () => {
   });
 });
 
-// `getSubscription` was removed in 0.1.0 — `/api/subscriptions/[id]`
-// exports only PATCH, so the method returned 405 unconditionally.
-// See audit/_requests-sdk.md; it comes back once the GET handler ships.
-
 describe("listSubscriptions status filter", () => {
   it("accepts 'paused', which the database enum emits", async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] });
